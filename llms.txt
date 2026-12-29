@@ -1,0 +1,57 @@
+# alien-pit
+
+> Pure-Alien PITest-style mutation testing leaf library (`lib/pit_core.aln`), CLI runner (`build/alien-pit`), C99 C-ABI library (`libpit`), and zero-import WebAssembly module (`alien-pit.wasm`). Dual-licensed `MIT OR Apache-2.0`. Zero Python, zero runtime dependencies.
+
+## Verification (1-Line Gate)
+
+```sh
+./tools/repro.sh
+```
+
+Equivalent Make target: `make repro` (also `make fmt`, `make check`, `make test`).
+Standalone pure-core check (0 `--lib-dir`, 0 imports): `alien --check-only --caps none --strict-types --file lib/pit_core.aln`.
+
+## Repository Layout
+
+- `lib/pit_core.aln`: Pure `--caps none --strict-types` leaf library (`0` imports). $O(N)$ S-expr lexer/scanner, inline `; pit:ignore` suppression, 6 mutator families (`boundary`, `cond_neg`, `arith`, `bitwise`, `bool_const`, `branch`), single-mutant patcher, multi-wave Full-Call Mutant Schemata, unified diff parser, JSON v2 / Markdown / SARIF 2.1.0 & directory hotspot reporters.
+- `src/pit_cli.aln`: CLI runner (`!io !fs !exec !try`) with fail-closed baseline + `ID=0` checks, auto-restore, parallel isolated staging, multi-wave schemata, ratchet gating, and self-tests.
+- `src/pit_cabi.aln`, `include/alien_pit.h`: C99 C-ABI v2 leaf (`build/libpit.{o,a,dylib}`, `7` symbols, ASan/UBSan clean).
+- `src/pit_wasm.aln`: Zero-import `wasm32-web` module (`build/alien-pit.wasm`, `0` imports, `< 128 KiB`, `6` exports).
+- `tests/test_cabi.c`, `tests/test_wasm.mjs`: C99/ASan/UBSan and Node ESM WASM test suites.
+- `tools/repro.sh`, `Makefile`: Fail-closed verification script and build rules.
+- `AGENTS.md`, `README.md`, `benchmarks/`: Agentic workflow playbook, docs, and verified benchmark JSON/SARIF artifacts.
+
+## Core CLI Subcommands & Flags
+
+- `alien-pit scan <file|dir> [--top N] [--exclude csv] [--diff <patch>] [--diff-base <ref>] [--lines L1,L2] [--fn f1,f2] [--kinds fast|all|csv] [--json]` (also `scan-dir <dir>`). Default dir excludes: `.git,build,build-cmake,dist,target,node_modules,models,site,web,.cache`.
+- `alien-pit schemata <file.aln> [--id-expr "(pit-active-id)"] [--diff|--diff-base|--lines|--fn|--kinds] [--out <file>]`
+- `alien-pit run --target <file.aln> --test-cmd <cmd> [--build-cmd <cmd>]`
+  - Modes: `--jobs N --stage-dir <dir>` (parallel CoW staging, zero source edits, `--stage-exclude <csv>` / `--no-default-stage-excludes`) OR `--schemata --id-expr "(pit-active-id)" [--env-var ALIEN_PIT_ID] --jobs N` (`1-3` compiles total; supports `{ID}` placeholder).
+  - Filters: `--diff-base <ref>`, `--diff <patch>`, `--lines L1,L2`, `--fn f1,f2`, `--kinds fast|all|csv` (`fast` = `boundary,cond_neg`), `--max N`, `--timeout <sec>`.
+  - Gating & reports: `--min-score <bps>` (`8000` = `80.00%`), `--baseline <prev.json>`, `--max-drop-bps <N>` (default `0`), `--json <file>`, `--json-stdout` (pure RFC 8259 JSON on stdout), `--md <file>`, `--sarif <file>`, `--quiet`.
+- `alien-pit test [--aggressive]` | `version` | `--help`.
+- Inline suppression comments: `; pit:ignore`, `; pit:ignore[boundary,arith]`, `; pit:ignore-next-line[kind]`, `; @pit-ignore`.
+- Exit codes: `0` = pass, `1` = error/IO/bad-arg/bad-ref/baseline-fail, `2` = below `--min-score`, baseline regression, or `100%`-unviable guard (`all_unviable`).
+
+## Machine-Readable Outputs (JSON v2 & SARIF 2.1.0)
+
+- **JSON v2** (`--json` / `--json-stdout`): `target`, `total`, `killed`, `timeout`, `survived`, `unviable`, `equivalent`, `suppressed`, `score_bps`, `threshold_bps`, `mutation_score_pct`, `meets_threshold`, `elapsed_ms`, `unviable_rate_bps`, `unviable_rate_pct`, `all_unviable`, `by_kind` (per-family counts + `score_bps`), `baseline` (`path`, `prev_score_bps`, `delta_bps`, `prev_survived`, `delta_survived`, `passed`), and `survived_mutants[]` with `id`, `kind`, `line`, `col`, `start`, `end`, `fn`, `orig`, `repl`, `source_line`, `elapsed_ms`, `repro_hint` (`--lines L --kinds K`).
+- **SARIF 2.1.0** (`--sarif`): GitHub Code Scanning compatible; includes `tool.driver.rules` (`alien-pit/<family>`), `region.snippet.text` (`source_line`), and `properties.reproHint`.
+
+## C-ABI v2 & Zero-Import WASM Entry Points
+
+- **C-ABI v2** (`include/alien_pit.h`, `ALIEN_PIT_ABI_VERSION == 2`; errors: `-1` invalid arg, `-2` null ptr, `-3` buf too small, `-4` out of range, `-5` internal):
+  - `pit_abi_version()`
+  - `pit_count_mutants(src_ptr, src_len)`
+  - `pit_scan_json(src_ptr, src_len, out_ptr, out_cap)`
+  - `pit_apply_mutant_at(src_ptr, src_len, mutant_id, out_ptr, out_cap)`
+  - `pit_emit_schemata_src(src_ptr, src_len, id_expr_ptr, id_expr_len, out_ptr, out_cap, out_emitted_ptr)`
+  - `pit_scan_diff_json(src_ptr, src_len, diff_ptr, diff_len, sfx_ptr, sfx_len, out_ptr, out_cap)`
+  - `pit_score_bps(killed, timeout, survived)`
+- **Zero-Import WASM** (`build/alien-pit.wasm`, `0` host imports, `< 128 KiB`):
+  - `pit_wasm_abi_version`, `pit_wasm_count_mutants`, `pit_wasm_scan_json`, `pit_wasm_apply_mutant`, `pit_wasm_emit_schemata`, `pit_wasm_scan_diff_json`.
+
+## Docs
+
+- `AGENTS.md`: Hard invariants, exit codes, 7-step agent closed-loop workflow, mode decision matrix, and copy-paste recipes for `dllm-alien`, `alien-candle`, and generic Alien repos.
+- `README.md`: Architecture, mutator tables, live Apple Silicon benchmarks, and quickstart.

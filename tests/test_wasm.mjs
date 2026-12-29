@@ -15,85 +15,298 @@ assert.equal(imports.length, 0, `expected 0 host imports, got ${imports.length}`
 
 const inst = new WebAssembly.Instance(mod);
 const ex = inst.exports;
-assert.equal(ex.pit_wasm_abi_version(), 2);
 
-const enc = new TextEncoder();
-const dec = new TextDecoder();
-
-function withStr(s, fn) {
-  const raw = enc.encode(s);
-  const ptr = ex.alien_wasm_alloc(Math.max(1, raw.length));
-  new Uint8Array(ex.memory.buffer, ptr, raw.length).set(raw);
+let checks = 0;
+function check(label, cond) {
+  assert.ok(cond, `FAIL: ${label}`);
+  checks++;
+}
+function checkEq(label, got, want) {
+  assert.equal(got, want, `FAIL: ${label} (got ${got}, want ${want})`);
+  checks++;
+}
+function noTrap(label, fn) {
   try {
-    return fn(ptr, raw.length);
-  } finally {
-    ex.alien_wasm_free(ptr);
+    return fn();
+  } catch (err) {
+    assert.fail(`TRAP in ${label}: ${err}`);
   }
 }
 
-const sample = `;; comment (fx+ 1 2)
-(module demo
-  (def ok ((x i64) (hi i64)) -> bool
-    (if (and (fx>= x 0) (fx< x hi)) t nil)))
-`;
+checkEq("pit_wasm_abi_version == 2", ex.pit_wasm_abi_version(), 2);
 
-const count = withStr(sample, (p, n) => ex.pit_wasm_count_mutants(p, n));
-assert.ok(count >= 7, `expected >= 7 mutants, got ${count}`);
+const enc = new TextEncoder();
+const dec = new TextDecoder("utf-8", { fatal: true });
 
-const outCap = 32768;
-const outPtr = ex.alien_wasm_alloc(outCap);
-try {
-  const jlen = withStr(sample, (p, n) => ex.pit_wasm_scan_json(p, n, outPtr, outCap));
-  assert.ok(jlen > 20);
-  const scan = JSON.parse(dec.decode(new Uint8Array(ex.memory.buffer, outPtr, jlen)));
-  assert.equal(scan.total, count);
-  assert.equal(scan.mutants.length, count);
-
-  const plen = withStr(sample, (p, n) => ex.pit_wasm_apply_mutant(p, n, 1, outPtr, outCap));
-  assert.ok(plen > 0);
-  const patched = dec.decode(new Uint8Array(ex.memory.buffer, outPtr, plen));
-  assert.notEqual(patched, sample);
-
-  const idExpr = "(pit-id)";
-  const sclen = withStr(sample, (sp, sn) =>
-    withStr(idExpr, (ip, inLen) => ex.pit_wasm_emit_schemata(sp, sn, ip, inLen, outPtr, outCap))
-  );
-  assert.ok(sclen > sample.length);
-  const schemata = dec.decode(new Uint8Array(ex.memory.buffer, outPtr, sclen));
-  assert.ok(schemata.includes("(fx= (pit-id)"));
-  assert.ok(schemata.includes("(or (fx>= x 0)"));
-
-  // Unified-diff incremental scan in zero-import WASM!
-  const udiff = `--- a/lib/demo.aln\n+++ b/lib/demo.aln\n@@ -4 +4 @@\n+    (if (and (fx>= x 0) (fx< x hi)) t nil)))\n`;
-  const dlen = withStr(sample, (sp, sn) =>
-    withStr(udiff, (dp, dn) =>
-      withStr("demo.aln", (xp, xn) =>
-        ex.pit_wasm_scan_diff_json(sp, sn, dp, dn, xp, xn, outPtr, outCap)
-      )
-    )
-  );
-  assert.ok(dlen > 20);
-  const diffScan = JSON.parse(dec.decode(new Uint8Array(ex.memory.buffer, outPtr, dlen)));
-  assert.equal(diffScan.total, count);
-
-  const dlen0 = withStr(sample, (sp, sn) =>
-    withStr(udiff, (dp, dn) =>
-      withStr("untouched.aln", (xp, xn) =>
-        ex.pit_wasm_scan_diff_json(sp, sn, dp, dn, xp, xn, outPtr, outCap)
-      )
-    )
-  );
-  assert.ok(dlen0 > 0);
-  const diffScan0 = JSON.parse(dec.decode(new Uint8Array(ex.memory.buffer, outPtr, dlen0)));
-  assert.equal(diffScan0.total, 0);
-
-  // Adversarial bounds
-  assert.equal(withStr(sample, (p, n) => ex.pit_wasm_apply_mutant(p, n, 0, outPtr, outCap)), -4);
-  assert.equal(withStr(sample, (p, n) => ex.pit_wasm_apply_mutant(p, n, count + 1, outPtr, outCap)), -4);
-} finally {
-  ex.alien_wasm_free(outPtr);
+// NOTE on Alien's WASM FFI allocator:
+// `alien_wasm_alloc` / `alien_wasm_free` uses a linear bump-style FFI arena without
+// coalescing freed regions back to the OS/WASM memory page count. Callers invoking
+// `pit_wasm_*` repeatedly in loops MUST pre-allocate and reuse fixed scratch buffers
+// (inPtr / outPtr) to maintain 0 KiB linear memory growth (verified below!).
+function writeInto(ptr, raw) {
+  new Uint8Array(ex.memory.buffer, ptr, raw.length).set(raw);
+  return raw.length;
+}
+function readStr(ptr, len) {
+  return dec.decode(new Uint8Array(ex.memory.buffer, ptr, len));
 }
 
+const IN_CAP = 65536;
+const DIFF_CAP = 16384;
+const SFX_CAP = 1024;
+const ID_CAP = 256;
+const OUT_CAP = 65536;
+
+const inPtr = ex.alien_wasm_alloc(IN_CAP);
+const diffPtr = ex.alien_wasm_alloc(DIFF_CAP);
+const sfxPtr = ex.alien_wasm_alloc(SFX_CAP);
+const idPtr = ex.alien_wasm_alloc(ID_CAP);
+const outPtr = ex.alien_wasm_alloc(OUT_CAP);
+
+const sample = `;; comment (fx+ 1 2)
+(module sample
+  (export bounded)
+  (def bounded ((x i64) (n i64)) -> bool
+    (if (and (fx>= x 0) (fx< x n)) t nil)))
+`;
+const sampleLen = writeInto(inPtr, enc.encode(sample));
+
+// 1. Core scan / apply / schemata / diff functionality
+const count = ex.pit_wasm_count_mutants(inPtr, sampleLen);
+check("count_mutants >= 7", count >= 7);
+
+const jlen = ex.pit_wasm_scan_json(inPtr, sampleLen, outPtr, OUT_CAP);
+check("scan_json > 20", jlen > 20);
+const scan = JSON.parse(readStr(outPtr, jlen));
+checkEq("scan.total == count", scan.total, count);
+checkEq("scan.mutants.length == count", scan.mutants.length, count);
+
+// Exact-len and exact-len-1 buffer boundaries
+checkEq("scan_json exact_len fits", ex.pit_wasm_scan_json(inPtr, sampleLen, outPtr, jlen), jlen);
+checkEq("scan_json exact_len-1 -> -3", ex.pit_wasm_scan_json(inPtr, sampleLen, outPtr, jlen - 1), -3);
+checkEq("scan_json out_cap=0 -> -3", ex.pit_wasm_scan_json(inPtr, sampleLen, outPtr, 0), -3);
+
+const plen = ex.pit_wasm_apply_mutant(inPtr, sampleLen, 1, outPtr, OUT_CAP);
+check("apply_mutant > 0", plen > 0);
+const patched = readStr(outPtr, plen);
+check("patched differs from original", patched !== sample);
+checkEq("apply_mutant exact_len-1 -> -3", ex.pit_wasm_apply_mutant(inPtr, sampleLen, 1, outPtr, plen - 1), -3);
+
+const idLen = writeInto(idPtr, enc.encode("(pit-active-id)"));
+const sclen = ex.pit_wasm_emit_schemata(inPtr, sampleLen, idPtr, idLen, outPtr, OUT_CAP);
+check("emit_schemata > sampleLen", sclen > sampleLen);
+const schemata = readStr(outPtr, sclen);
+check("schemata contains (fx= (pit-active-id)", schemata.includes("(fx= (pit-active-id)"));
+check("schemata contains (or (fx>= x 0)", schemata.includes("(or (fx>= x 0)"));
+
+// Unified-diff incremental scan + NULL sfx (0,0) + suffix collision + in-hunk +++
+const udiff =
+  "--- a/lib/sample.aln\n" +
+  "+++ b/lib/sample.aln\n" +
+  "@@ -5 +5 @@\n" +
+  "+    (if (and (fx>= x 0) (fx< x n)) t nil)))\n";
+const udiffLen = writeInto(diffPtr, enc.encode(udiff));
+const sfxLen = writeInto(sfxPtr, enc.encode("sample.aln"));
+
+const dlen = ex.pit_wasm_scan_diff_json(inPtr, sampleLen, diffPtr, udiffLen, sfxPtr, sfxLen, outPtr, OUT_CAP);
+check("scan_diff_json > 20", dlen > 20);
+const diffScan = JSON.parse(readStr(outPtr, dlen));
+checkEq("scan_diff_json total == count", diffScan.total, count);
+
+// sfx_ptr=0, sfx_len=0 matches all files (parity with native C-ABI!)
+const dlenAll = ex.pit_wasm_scan_diff_json(inPtr, sampleLen, diffPtr, udiffLen, 0, 0, outPtr, OUT_CAP);
+checkEq("scan_diff_json sfx=(0,0) matches all files", dlenAll, dlen);
+
+// Untouched file -> 0 mutants
+const otherLen = writeInto(sfxPtr, enc.encode("untouched.aln"));
+const dlen0 = ex.pit_wasm_scan_diff_json(inPtr, sampleLen, diffPtr, udiffLen, sfxPtr, otherLen, outPtr, OUT_CAP);
+checkEq("scan_diff_json untouched total == 0", JSON.parse(readStr(outPtr, dlen0)).total, 0);
+
+// Suffix boundary collision: bar_sample.aln MUST NOT match sample.aln!
+const collDiff =
+  "--- a/lib/bar_sample.aln\n" +
+  "+++ b/lib/bar_sample.aln\n" +
+  "@@ -5 +5 @@\n" +
+  "+    (if (and (fx>= x 0) (fx< x n)) t nil)))\n";
+const collLen = writeInto(diffPtr, enc.encode(collDiff));
+const sfxLen2 = writeInto(sfxPtr, enc.encode("sample.aln"));
+const cdiffLen = ex.pit_wasm_scan_diff_json(inPtr, sampleLen, diffPtr, collLen, sfxPtr, sfxLen2, outPtr, OUT_CAP);
+checkEq("bar_sample.aln does NOT match sample.aln", JSON.parse(readStr(outPtr, cdiffLen)).total, 0);
+
+// In-hunk +++ line does NOT truncate hunk!
+const inhunkSrc =
+  "(def f ((x i64)) -> i64\n" +
+  "  (let ((s \"+++ not a header\"))\n" +
+  "    (fx+ x 1)))\n";
+const inhunkDiff =
+  "--- a/lib/hunk.aln\n" +
+  "+++ b/lib/hunk.aln\n" +
+  "@@ -1,3 +1,3 @@\n" +
+  " (def f ((x i64)) -> i64\n" +
+  "++++ not a header\n" +
+  "+    (fx+ x 1)))\n";
+const ihSrcLen = writeInto(inPtr, enc.encode(inhunkSrc));
+const ihDiffLen = writeInto(diffPtr, enc.encode(inhunkDiff));
+const ihSfxLen = writeInto(sfxPtr, enc.encode("hunk.aln"));
+const ihLen = ex.pit_wasm_scan_diff_json(inPtr, ihSrcLen, diffPtr, ihDiffLen, sfxPtr, ihSfxLen, outPtr, OUT_CAP);
+const ihScan = JSON.parse(readStr(outPtr, ihLen));
+check("in-hunk +++ does not truncate line 3 mutant",
+  ihScan.mutants.some((m) => m.line === 3 && m.orig === "fx+"));
+
+// Inline ; pit:ignore and ; pit:ignore[boundary] + f64< -> <=/>=
+const ignSrc =
+  "(def g ((x i64) (y i64)) -> bool\n" +
+  "  (and\n" +
+  "    (fx< x y) ; pit:ignore\n" +
+  "    (fx< x 10))) ; pit:ignore[boundary]\n";
+const ignLen = writeInto(inPtr, enc.encode(ignSrc));
+const ignOut = ex.pit_wasm_scan_json(inPtr, ignLen, outPtr, OUT_CAP);
+const ignJson = JSON.parse(readStr(outPtr, ignOut));
+check("pit:ignore suppresses line 3", !ignJson.mutants.some((m) => m.line === 3));
+check("pit:ignore[boundary] suppresses boundary on line 4",
+  !ignJson.mutants.some((m) => m.line === 4 && m.kind === "boundary"));
+check("pit:ignore[boundary] keeps cond_neg on line 4",
+  ignJson.mutants.some((m) => m.line === 4 && m.kind === "cond_neg"));
+
+const f64Src = "(def flt ((a f64) (b f64)) -> bool (f64< a b))\n";
+const f64Len = writeInto(inPtr, enc.encode(f64Src));
+const f64Out = ex.pit_wasm_scan_json(inPtr, f64Len, outPtr, OUT_CAP);
+const f64Str = readStr(outPtr, f64Out);
+check("f64< emits <= and >=", f64Str.includes('"repl":"<="') && f64Str.includes('"repl":">="'));
+check("f64< never emits f64<= or f64>=", !f64Str.includes("f64<=") && !f64Str.includes("f64>="));
+
+// 2. pit_wasm_score_bps parity with native pit_score_bps
+checkEq("score_bps(2,1,1) == 7500", ex.pit_wasm_score_bps(2, 1, 1), 7500);
+checkEq("score_bps(0,0,0) == 10000", ex.pit_wasm_score_bps(0, 0, 0), 10000);
+checkEq("score_bps(INT32_MAX x3) == 6666", ex.pit_wasm_score_bps(2147483647, 2147483647, 2147483647), 6666);
+checkEq("score_bps(-1,0,0) == -1", ex.pit_wasm_score_bps(-1, 0, 0), -1);
+checkEq("score_bps(0,-1,0) == -1", ex.pit_wasm_score_bps(0, -1, 0), -1);
+checkEq("score_bps(0,0,-1) == -1", ex.pit_wasm_score_bps(0, 0, -1), -1);
+checkEq("score_bps(INT32_MIN,0,0) == -1", ex.pit_wasm_score_bps(-2147483648, 0, 0), -1);
+
+// 3. Adversarial CRIT-3 & MED-12: negative lengths, OOB pointers, parity — ZERO traps!
+writeInto(inPtr, enc.encode(sample));
+const memLen = ex.memory.buffer.byteLength;
+const INT32_MIN = -2147483648;
+const INT32_MAX = 2147483647;
+
+// C-ABI parity checks
+checkEq("count(0,0) == -2", noTrap("count(0,0)", () => ex.pit_wasm_count_mutants(0, 0)), -2);
+checkEq("count(0,-1) == -2", noTrap("count(0,-1)", () => ex.pit_wasm_count_mutants(0, -1)), -2);
+checkEq("count(inPtr,0) == 0", noTrap("count(inPtr,0)", () => ex.pit_wasm_count_mutants(inPtr, 0)), 0);
+checkEq("count(inPtr,-1) == -1", noTrap("count(inPtr,-1)", () => ex.pit_wasm_count_mutants(inPtr, -1)), -1);
+checkEq("count(inPtr,INT32_MIN) == -1", noTrap("count(INT32_MIN)", () => ex.pit_wasm_count_mutants(inPtr, INT32_MIN)), -1);
+checkEq("count(inPtr,INT32_MAX) == -1", noTrap("count(INT32_MAX)", () => ex.pit_wasm_count_mutants(inPtr, INT32_MAX)), -1);
+checkEq("count(-1,10) == -2", noTrap("count(-1,10)", () => ex.pit_wasm_count_mutants(-1, 10)), -2);
+checkEq("count(0x7fffffff,10) == -2", noTrap("count(0x7fffffff,10)", () => ex.pit_wasm_count_mutants(0x7fffffff, 10)), -2);
+checkEq("count(memLen,10) == -2", noTrap("count(memLen,10)", () => ex.pit_wasm_count_mutants(memLen, 10)), -2);
+checkEq("count(memLen,0) == -2", noTrap("count(memLen,0)", () => ex.pit_wasm_count_mutants(memLen, 0)), -2);
+checkEq("count(memLen-4,10) == -2", noTrap("count(memLen-4,10)", () => ex.pit_wasm_count_mutants(memLen - 4, 10)), -2);
+
+checkEq("scan(0,0,out,1024) == -2", noTrap("scan(0,0)", () => ex.pit_wasm_scan_json(0, 0, outPtr, 1024)), -2);
+checkEq("scan(0,-1,out,1024) == -2", noTrap("scan(0,-1)", () => ex.pit_wasm_scan_json(0, -1, outPtr, 1024)), -2);
+checkEq("scan(in,-1,out,1024) == -1", noTrap("scan(in,-1)", () => ex.pit_wasm_scan_json(inPtr, -1, outPtr, 1024)), -1);
+checkEq("scan(in,INT32_MIN,out,1024) == -1", noTrap("scan(INT32_MIN)", () => ex.pit_wasm_scan_json(inPtr, INT32_MIN, outPtr, 1024)), -1);
+checkEq("scan(in,len,out,-1) == -1", noTrap("scan(cap=-1)", () => ex.pit_wasm_scan_json(inPtr, sampleLen, outPtr, -1)), -1);
+checkEq("scan(in,len,out,INT32_MIN) == -1", noTrap("scan(cap=INT32_MIN)", () => ex.pit_wasm_scan_json(inPtr, sampleLen, outPtr, INT32_MIN)), -1);
+checkEq("scan(in,len,0,1024) == -2", noTrap("scan(out=0)", () => ex.pit_wasm_scan_json(inPtr, sampleLen, 0, 1024)), -2);
+checkEq("scan(in,len,-1,1024) == -2", noTrap("scan(out=-1)", () => ex.pit_wasm_scan_json(inPtr, sampleLen, -1, 1024)), -2);
+checkEq("scan(in,len,0x7fffffff,1024) == -2", noTrap("scan(out=0x7fffffff)", () => ex.pit_wasm_scan_json(inPtr, sampleLen, 0x7fffffff, 1024)), -2);
+checkEq("scan(in,len,memLen,1024) == -2", noTrap("scan(out=memLen)", () => ex.pit_wasm_scan_json(inPtr, sampleLen, memLen, 1024)), -2);
+checkEq("scan(in,0,out,1024) == 24", noTrap("scan(in,0)", () => ex.pit_wasm_scan_json(inPtr, 0, outPtr, 1024)), 24);
+
+checkEq("apply(0x7fffffff,10,1,out,1024) == -2",
+  noTrap("apply(0x7fffffff)", () => ex.pit_wasm_apply_mutant(0x7fffffff, 10, 1, outPtr, 1024)), -2);
+checkEq("apply(in,-1,1,out,1024) == -1",
+  noTrap("apply(len=-1)", () => ex.pit_wasm_apply_mutant(inPtr, -1, 1, outPtr, 1024)), -1);
+checkEq("apply(in,len,1,out,-1) == -1",
+  noTrap("apply(cap=-1)", () => ex.pit_wasm_apply_mutant(inPtr, sampleLen, 1, outPtr, -1)), -1);
+checkEq("apply(in,len,0,out,cap) == -4",
+  noTrap("apply(id=0)", () => ex.pit_wasm_apply_mutant(inPtr, sampleLen, 0, outPtr, OUT_CAP)), -4);
+checkEq("apply(in,len,INT32_MIN,out,cap) == -4",
+  noTrap("apply(id=INT32_MIN)", () => ex.pit_wasm_apply_mutant(inPtr, sampleLen, INT32_MIN, outPtr, OUT_CAP)), -4);
+checkEq("apply(in,len,count+1,out,cap) == -4",
+  noTrap("apply(id=cnt+1)", () => ex.pit_wasm_apply_mutant(inPtr, sampleLen, count + 1, outPtr, OUT_CAP)), -4);
+checkEq("apply(in,0,1,out,cap) == -4",
+  noTrap("apply(src_len=0)", () => ex.pit_wasm_apply_mutant(inPtr, 0, 1, outPtr, OUT_CAP)), -4);
+
+checkEq("schemata(in,len,0x7fffffff,4,out,1024) == -2",
+  noTrap("schemata(id=0x7fffffff)", () => ex.pit_wasm_emit_schemata(inPtr, sampleLen, 0x7fffffff, 4, outPtr, 1024)), -2);
+checkEq("schemata(in,-1,id,idLen,out,1024) == -1",
+  noTrap("schemata(len=-1)", () => ex.pit_wasm_emit_schemata(inPtr, -1, idPtr, idLen, outPtr, 1024)), -1);
+checkEq("schemata(in,len,id,0,out,1024) == -1",
+  noTrap("schemata(id_len=0)", () => ex.pit_wasm_emit_schemata(inPtr, sampleLen, idPtr, 0, outPtr, 1024)), -1);
+checkEq("schemata(in,len,id,-1,out,1024) == -1",
+  noTrap("schemata(id_len=-1)", () => ex.pit_wasm_emit_schemata(inPtr, sampleLen, idPtr, -1, outPtr, 1024)), -1);
+checkEq("schemata(in,len,id,idLen,out,-1) == -1",
+  noTrap("schemata(cap=-1)", () => ex.pit_wasm_emit_schemata(inPtr, sampleLen, idPtr, idLen, outPtr, -1)), -1);
+checkEq("schemata(in,0,id,idLen,out,0) == 0",
+  noTrap("schemata(empty)", () => ex.pit_wasm_emit_schemata(inPtr, 0, idPtr, idLen, outPtr, 0)), 0);
+
+checkEq("diff(0,-1,0,-1,0,-1,out,1024) == -2",
+  noTrap("diff(all neg)", () => ex.pit_wasm_scan_diff_json(0, -1, 0, -1, 0, -1, outPtr, 1024)), -2);
+checkEq("diff(in,len,0,0,0,0,out,1024) == -2",
+  noTrap("diff(diff=0,0)", () => ex.pit_wasm_scan_diff_json(inPtr, sampleLen, 0, 0, 0, 0, outPtr, 1024)), -2);
+checkEq("diff(in,-1,diff,dlen,0,0,out,1024) == -1",
+  noTrap("diff(src=-1)", () => ex.pit_wasm_scan_diff_json(inPtr, -1, diffPtr, udiffLen, 0, 0, outPtr, 1024)), -1);
+checkEq("diff(in,len,diff,-1,0,0,out,1024) == -1",
+  noTrap("diff(diff=-1)", () => ex.pit_wasm_scan_diff_json(inPtr, sampleLen, diffPtr, -1, 0, 0, outPtr, 1024)), -1);
+checkEq("diff(in,len,diff,dlen,0,1,out,1024) == -2",
+  noTrap("diff(sfx=0,1)", () => ex.pit_wasm_scan_diff_json(inPtr, sampleLen, diffPtr, udiffLen, 0, 1, outPtr, 1024)), -2);
+checkEq("diff(in,len,diff,dlen,0,-1,out,1024) == -1",
+  noTrap("diff(sfx=0,-1)", () => ex.pit_wasm_scan_diff_json(inPtr, sampleLen, diffPtr, udiffLen, 0, -1, outPtr, 1024)), -1);
+checkEq("diff(in,len,diff,dlen,0x7fffffff,4,out,1024) == -2",
+  noTrap("diff(sfx=0x7fffffff)", () => ex.pit_wasm_scan_diff_json(inPtr, sampleLen, diffPtr, udiffLen, 0x7fffffff, 4, outPtr, 1024)), -2);
+checkEq("diff(in,len,diff,dlen,0,0,out,-1) == -1",
+  noTrap("diff(cap=-1)", () => ex.pit_wasm_scan_diff_json(inPtr, sampleLen, diffPtr, udiffLen, 0, 0, outPtr, -1)), -1);
+
+// 4. Deep nesting stress (D = 500, 2000, 10000 parens) — ZERO traps, fast!
+for (const depth of [500, 2000, 10000]) {
+  const nested = "(".repeat(depth) + "fx+ 1 2" + ")".repeat(depth);
+  const nLen = writeInto(inPtr, enc.encode(nested));
+  const t0 = performance.now();
+  const c = noTrap(`deep count D=${depth}`, () => ex.pit_wasm_count_mutants(inPtr, nLen));
+  const j = noTrap(`deep scan D=${depth}`, () => ex.pit_wasm_scan_json(inPtr, nLen, outPtr, OUT_CAP));
+  const dt = performance.now() - t0;
+  check(`deep D=${depth} succeeds fast (${dt.toFixed(1)}ms)`, c >= 0 && j >= 24 && dt < 2000);
+}
+
+// 5. Control bytes (0x00..0x1f) + invalid non-UTF-8 bytes (0x80..0xff) -> strict UTF-8 + JSON.parse PASS!
+const prefix = enc.encode('(def bad ((x str)) -> i64\n  (if (equal x "');
+const suffix = enc.encode('") 1 0))\n');
+const badPayload = new Uint8Array([
+  0x00, 0x01, 0x07, 0x08, 0x0c, 0x1b, 0x1f,
+  0x80, 0x9f, 0xc0, 0xc1, 0xe0, 0xed, 0xfe, 0xff,
+]);
+const rawSrc = new Uint8Array(prefix.length + badPayload.length + suffix.length);
+rawSrc.set(prefix, 0);
+rawSrc.set(badPayload, prefix.length);
+rawSrc.set(suffix, prefix.length + badPayload.length);
+writeInto(inPtr, rawSrc);
+const rawJlen = noTrap("non-utf8 scan_json", () => ex.pit_wasm_scan_json(inPtr, rawSrc.length, outPtr, OUT_CAP));
+check("non-utf8 scan_json > 20", rawJlen > 20);
+const rawOutBytes = new Uint8Array(ex.memory.buffer, outPtr, rawJlen);
+check("non-utf8 JSON has zero raw ctrl/NUL bytes", rawOutBytes.every((b) => b >= 0x20));
+const rawJsonStr = dec.decode(rawOutBytes); // TextDecoder('utf-8', {fatal: true})!
+const rawParsed = JSON.parse(rawJsonStr);
+check("non-utf8 JSON.parse succeeds with branch mutants", rawParsed.total >= 2);
+check("non-utf8 JSON escapes \\u0000 and \\u00ff",
+  rawJsonStr.includes("\\u0000") && rawJsonStr.includes("\\u0080") && rawJsonStr.includes("\\u00ff"));
+
+// 6. Fixed-buffer reuse stress (500 iterations reusing inPtr + outPtr -> 0 KiB linear memory growth!)
+writeInto(inPtr, enc.encode(sample));
+// Warm up once before measuring steady-state linear memory growth
+assert.ok(ex.pit_wasm_scan_json(inPtr, sampleLen, outPtr, OUT_CAP) === jlen);
+const memBefore = ex.memory.buffer.byteLength;
+for (let i = 0; i < 500; i++) {
+  const n = ex.pit_wasm_scan_json(inPtr, sampleLen, outPtr, OUT_CAP);
+  if (n !== jlen) {
+    assert.fail(`reuse iter ${i}: expected ${jlen}, got ${n}`);
+  }
+}
+const memAfter = ex.memory.buffer.byteLength;
+checkEq("500x fixed-buffer reuse memory growth == 0 B", memAfter - memBefore, 0);
+
 console.log(
-  `ALIEN_PIT_WASM PASS: ${bytes.byteLength} B, 0 imports, ${count} mutants scanned/patched/schemata OK`
+  `ALIEN_PIT_WASM PASS: ${checks} checks, ${bytes.byteLength} B, 0 imports, 0 traps, 0 KiB reuse delta`
 );

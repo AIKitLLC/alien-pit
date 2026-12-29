@@ -46,7 +46,8 @@ int32_t pit_emit_schemata_src(const char *src_ptr, int32_t src_len,
                               int32_t *out_emitted_ptr);
 
 /* Scans src[0..src_len) filtered to lines added/modified in unified diff[0..diff_len)
- * matching target_sfx[0..sfx_len) (or all files when sfx_len == 0), writing JSON into out_ptr.
+ * matching target_sfx[0..sfx_len) (sfx_ptr may be NULL when sfx_len == 0, matching all files),
+ * writing deterministic UTF-8 JSON into out_ptr[0..out_cap).
  * Returns written byte length (>= 0) or negative ALIEN_PIT_ERR_*. */
 int32_t pit_scan_diff_json(const char *src_ptr, int32_t src_len,
                            const char *diff_ptr, int32_t diff_len,

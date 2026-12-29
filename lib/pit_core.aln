@@ -6,21 +6,23 @@
 ;;;   alien --check-only --caps none --strict-types --file lib/pit_core.aln
 ;;;
 ;;; Features:
-;;;   - O(N) comment/string/char-aware S-expression lexer & structural depth tracker
-;;;   - Safe skip zones: never mutates comments, strings, (import ...), (export ...),
-;;;     (struct ...), (data ...), (type ...), (extern-c ...), or parameter/type signatures
-;;;   - 6 PITest mutator families across 28 Alien operators:
-;;;       1. boundary   : fx< <-> fx<=, fx> <-> fx>=, f64< <-> f64<=, f64> <-> f64>=
-;;;       2. cond_neg   : fx< <-> fx>=, fx> <-> fx<=, fx<= <-> fx>, fx>= <-> fx<,
-;;;                       f64< <-> f64>=, f64> <-> f64<=, and <-> or
-;;;       3. arith      : fx+ <-> fx-, fx* <-> fx/, f64+ <-> f64-, f64* <-> f64/
+;;;   - O(N) comment/string/quote-aware S-expression lexer & O(N) paren match table
+;;;   - Stack-safe AST walker (max recursion depth cap = 128) with type-narrowing
+;;;     and polymorphic-nil awareness
+;;;   - Safe skip zones: never mutates comments, strings, quoted/quasiquoted forms,
+;;;     (import ...), (export ...), (struct ...), (data ...), (type ...), (extern-c ...),
+;;;     (defmacro ...), (def-const ...), contracts, or parameter/type signatures
+;;;   - 6 PITest mutator families across Alien operators:
+;;;       1. boundary   : fx< <-> fx<=, fx> <-> fx>=, f64< -> <=, f64> -> >=, < <-> <=, > <-> >=
+;;;       2. cond_neg   : fx< <-> fx>=, fx> <-> fx<=, f64< -> >=, f64> -> <=, and <-> or
+;;;       3. arith      : fx+ <-> fx- (binary), fx* <-> fx/, f64+ <-> f64- (binary), f64* <-> f64/
 ;;;       4. bitwise    : fxand <-> fxor, fxshl <-> fxshr, fxxor -> fxand
-;;;       5. bool_const : t <-> nil (expression positions only, never cond default)
-;;;       6. branch     : (if <cond> <t> <e>) -> (if t <t> <e>) / (if nil <t> <e>)
+;;;       5. bool_const : t -> nil (expression positions), nil -> t (provably boolean contexts)
+;;;       6. branch     : (if <cond> <t> <e>) -> (if t/nil <t> <e>) (preserving type narrowing)
 ;;;   - Exact byte-span single-mutant patcher (pit-apply-mutant)
-;;;   - 1-compile Mutant Schemata emitter (pit-emit-schemata) for 20x-50x faster runs
-;;;   - Incremental line-set filter (pit-filter-lines) for git-diff mutation testing
-;;;   - Deterministic Mutation Score & ratchet report (JSON + Markdown)
+;;;   - 1-compile Mutant Schemata emitter (pit-emit-schemata / pit-emit-schemata-wave[-ex])
+;;;   - O(L log L) Unified diff parser & incremental line/kind/fn filters (fail-closed)
+;;;   - Deterministic Mutation Score, baseline ratchet & JSON v1/v2, Markdown v1/v2, SARIF 2.1.0
 
 (module pit_core
   (export
@@ -39,20 +41,44 @@
     pitsummary-total pitsummary-killed pitsummary-survived
     pitsummary-timeout pitsummary-unviable pitsummary-equivalent
     pitsummary-score-bps pitsummary-meets-threshold
+    PitBaseline make-pitbaseline
+    pitbaseline-valid pitbaseline-score-bps
+    pitbaseline-survived pitbaseline-suppressed
+    PitRunMeta make-pitrunmeta
+    pitrunmeta-src pitrunmeta-threshold-bps pitrunmeta-elapsed-ms
+    pitrunmeta-suppressed pitrunmeta-baseline-path pitrunmeta-has-baseline
+    pitrunmeta-prev-score-bps pitrunmeta-prev-survived
+    pitrunmeta-max-drop-bps pitrunmeta-baseline-passed
+    PitFileScan make-pitfilescan pit-make-file-scan
+    pitfilescan-path pitfilescan-total pitfilescan-suppressed
+    pitfilescan-boundary pitfilescan-cond-neg pitfilescan-arith
+    pitfilescan-bitwise pitfilescan-bool-const pitfilescan-branch
     pit-kind-name pit-status-name
     pit-discover-mutants
     pit-discover-mutants-raw
     pit-parse-unified-diff
     pit-filter-lines
     pit-filter-kinds
+    pit-filter-fns
     pit-apply-mutant
     pit-emit-schemata
     pit-emit-schemata-wave
+    pit-emit-schemata-wave-ex
     pit-score-outcomes
+    pit-all-unviable?
+    pit-unviable-rate-bps
+    pit-extract-source-line
+    pit-parse-baseline-json
+    pit-baseline-check
     pit-sites-to-json
     pit-summary-to-json
     pit-summary-to-markdown
-    pit-summary-to-sarif)
+    pit-summary-to-sarif
+    pit-summary-to-json-v2
+    pit-summary-to-markdown-v2
+    pit-summary-to-sarif-v2
+    pit-dir-scan-to-json
+    pit-dir-scan-to-text)
 
   ;; ---- Mutator Family Constants ----
   (def PIT-KIND-BOUNDARY () -> i64 1)
@@ -68,6 +94,10 @@
   (def PIT-STATUS-TIMEOUT () -> i64 3)
   (def PIT-STATUS-UNVIABLE () -> i64 4)
   (def PIT-STATUS-EQUIVALENT () -> i64 5)
+
+  ;; Maximum AST nesting depth traversed by the walker (prevents native/WASM stack overflow;
+  ;; max depth across real Alien codebases is ~25, and 64 fits safely inside wasm32 shadow stack).
+  (def- PIT-MAX-DEPTH () -> i64 64)
 
   ;; One discovered mutation point in Alien source code.
   ;; [start, end) is the exact byte slice to replace with `repl` (minimal single-mutant patch).
@@ -90,9 +120,11 @@
 
   ;; Inline equivalent-mutant suppression rule parsed from `; pit:ignore` comments.
   ;; kind == 0 suppresses ALL families on `line`; kind == 1..6 suppresses only that family.
+  ;; next-line == t means resolve to the first non-blank, non-comment code line after `line`.
   (struct SuppressRule
     (line i64)
-    (kind i64))
+    (kind i64)
+    (next-line bool))
 
   ;; Result of executing the test suite against one mutant.
   (struct MutantOutcome
@@ -111,8 +143,40 @@
     (score-bps i64)
     (meets-threshold bool))
 
+  ;; Parsed previous-run baseline JSON for regression ratcheting.
+  (struct PitBaseline
+    (valid bool)
+    (score-bps i64)
+    (survived i64)
+    (suppressed i64))
+
+  ;; Additional run metadata for v2 JSON / Markdown / SARIF 2.1.0 agentic reports.
+  (struct PitRunMeta
+    (src str)
+    (threshold-bps i64)
+    (elapsed-ms i64)
+    (suppressed i64)
+    (baseline-path str)
+    (has-baseline bool)
+    (prev-score-bps i64)
+    (prev-survived i64)
+    (max-drop-bps i64)
+    (baseline-passed bool))
+
+  ;; Per-file scan summary for directory hotspot ranking (`scan-dir`).
+  (struct PitFileScan
+    (path str)
+    (total i64)
+    (suppressed i64)
+    (boundary i64)
+    (cond-neg i64)
+    (arith i64)
+    (bitwise i64)
+    (bool-const i64)
+    (branch i64))
+
   ;; Internal lexer token with exact byte span and 1-based line/col.
-  ;; ttype: 1=LPAREN, 2=RPAREN, 3=ATOM, 4=STRING
+  ;; ttype: 1=LPAREN, 2=RPAREN, 3=ATOM, 4=STRING, 5=QUOTE_PREFIX (' / `), 6=UNQUOTE_PREFIX (, / ,@)
   (struct LexTok
     (ttype i64)
     (start i64)
@@ -141,10 +205,13 @@
       (t "UNKNOWN")))
 
   ;; ------------------------------------------------------------------
-  ;; Phase 1: O(N) Comment & String-Aware Alien S-Expression Lexer
+  ;; Phase 1: O(N) Comment, Quote & String-Aware Alien S-Expression Lexer
   ;; ------------------------------------------------------------------
   (def- ws-byte? ((c i64)) -> bool
     (or (fx= c 32) (fx= c 9) (fx= c 10) (fx= c 13)))
+
+  (def- hspace-byte? ((c i64)) -> bool
+    (or (fx= c 32) (fx= c 9)))
 
   (def- delim-byte? ((c i64)) -> bool
     (or (ws-byte? c) (fx= c 40) (fx= c 41) (fx= c 59) (fx= c 34)))
@@ -186,13 +253,6 @@
       ((equal s "branch") (PIT-KIND-BRANCH))
       (t 0)))
 
-  (def- find-substr-from ((s str) (pat str) (i i64) (sn i64) (pn i64)) -> i64
-    (cond
-      ((fx= pn 0) i)
-      ((fx> (fx+ i pn) sn) -1)
-      ((equal (sub s i (fx+ i pn)) pat) i)
-      (t (find-substr-from s pat (fx+ i 1) sn pn))))
-
   (def- trim-ws-l ((s str) (i i64) (n i64)) -> i64
     (if (or (fx>= i n) (not (ws-byte? (byte s i))))
       i
@@ -209,51 +269,93 @@
            (r (trim-ws-r s n)))
       (if (fx>= l r) "" (sub s l r))))
 
-  (def- push-bracket-kinds ((s str) (i i64) (st i64) (en i64) (target-ln i64)
-                            (acc (pvec SuppressRule))) -> (pvec SuppressRule)
-    (cond
-      ((fx>= i en)
-       (let ((k (kind-from-label (trim-str (sub s st en)))))
-         (if (fx> k 0) (pvec-push acc (make-suppressrule target-ln k)) acc)))
-      ((fx= (byte s i) 44)
-       (let* ((k (kind-from-label (trim-str (sub s st i))))
-              (acc2 (if (fx> k 0) (pvec-push acc (make-suppressrule target-ln k)) acc)))
-         (push-bracket-kinds s (fx+ i 1) (fx+ i 1) en target-ln acc2)))
-      (t (push-bracket-kinds s (fx+ i 1) st en target-ln acc))))
-
   (def- find-byte-in ((s str) (ch i64) (i i64) (en i64)) -> i64
     (cond
       ((fx>= i en) -1)
       ((fx= (byte s i) ch) i)
       (t (find-byte-in s ch (fx+ i 1) en))))
 
-  ;; Parses `; pit:ignore`, `; pit:ignore[boundary,arith]`, `; pit:ignore-next-line`,
-  ;; `; @pit-ignore`, `; @pit-ignore-next-line` from a single comment slice.
+  (def- push-bracket-kinds ((s str) (i i64) (st i64) (en i64) (ln i64) (is-next bool)
+                            (acc (pvec SuppressRule))) -> (pvec SuppressRule)
+    (cond
+      ((fx>= i en)
+       (let ((k (kind-from-label (trim-str (sub s st en)))))
+         (if (fx> k 0) (pvec-push acc (make-suppressrule ln k is-next)) acc)))
+      ((fx= (byte s i) 44)
+       (let* ((k (kind-from-label (trim-str (sub s st i))))
+              (acc2 (if (fx> k 0) (pvec-push acc (make-suppressrule ln k is-next)) acc)))
+         (push-bracket-kinds s (fx+ i 1) (fx+ i 1) en ln is-next acc2)))
+      (t (push-bracket-kinds s (fx+ i 1) st en ln is-next acc))))
+
+  (def- str-starts-at? ((s str) (i i64) (n i64) (pat str)) -> bool
+    (let ((pn (len pat)))
+      (and (fx<= (fx+ i pn) n) (equal (sub s i (fx+ i pn)) pat))))
+
+  (def- skip-semis-and-hspace ((s str) (i i64) (n i64)) -> i64
+    (if (and (fx< i n) (or (fx= (byte s i) 59) (hspace-byte? (byte s i))))
+      (skip-semis-and-hspace s (fx+ i 1) n)
+      i))
+
+  (def- skip-hspace ((s str) (i i64) (n i64)) -> i64
+    (if (and (fx< i n) (hspace-byte? (byte s i)))
+      (skip-hspace s (fx+ i 1) n)
+      i))
+
+  ;; True iff byte at `pos` is a valid boundary right after a directive keyword.
+  (def- directive-boundary? ((s str) (pos i64) (n i64)) -> bool
+    (if (fx>= pos n)
+      t
+      (let ((c (byte s pos)))
+        (or (ws-byte? c) (fx= c 91) (fx= c 59)))))
+
+  ;; Parses one or more leading `; pit:ignore` / `; @pit-ignore` / `-next-line` directives
+  ;; strictly anchored at comment start (after `;` and optional horizontal whitespace).
+  ;; Rejects prose comments (`; check pit:ignore docs`), empty `[]`, and unclosed `[` brackets.
+  (def- parse-directive-seq ((cmt str) (i i64) (n i64) (ln i64)
+                             (acc (pvec SuppressRule))) -> (pvec SuppressRule)
+    (let ((p (skip-hspace cmt i n)))
+      (if (fx>= p n)
+        acc
+        (let* ((m-next1 (and (str-starts-at? cmt p n "pit:ignore-next-line")
+                             (directive-boundary? cmt (fx+ p 20) n)))
+               (m-next2 (and (not m-next1)
+                             (str-starts-at? cmt p n "@pit-ignore-next-line")
+                             (directive-boundary? cmt (fx+ p 21) n)))
+               (m-cur1 (and (not m-next1) (not m-next2)
+                            (str-starts-at? cmt p n "pit:ignore")
+                            (directive-boundary? cmt (fx+ p 10) n)))
+               (m-cur2 (and (not m-next1) (not m-next2) (not m-cur1)
+                            (str-starts-at? cmt p n "@pit-ignore")
+                            (directive-boundary? cmt (fx+ p 11) n))))
+          (if (not (or m-next1 m-next2 m-cur1 m-cur2))
+            acc
+            (let* ((is-next (or m-next1 m-next2))
+                   (after (cond
+                            (m-next1 (fx+ p 20))
+                            (m-next2 (fx+ p 21))
+                            (m-cur1 (fx+ p 10))
+                            (t (fx+ p 11)))))
+              (if (and (fx< after n) (fx= (byte cmt after) 91))
+                ;; Bracketed kind list: must have matching ']' and non-empty body!
+                (let ((rb (find-byte-in cmt 93 (fx+ after 1) n)))
+                  (if (fx<= rb (fx+ after 1))
+                    ;; Unclosed '[' or empty '[]' -> reject cleanly (NEVER fall back to kind=0!)
+                    (if (fx>= rb 0)
+                      (parse-directive-seq cmt (fx+ rb 1) n ln acc)
+                      acc)
+                    (let* ((inside (trim-str (sub cmt (fx+ after 1) rb)))
+                           (acc2 (if (fx> (len inside) 0)
+                                   (push-bracket-kinds cmt (fx+ after 1) (fx+ after 1) rb ln is-next acc)
+                                   acc)))
+                      (parse-directive-seq cmt (fx+ rb 1) n ln acc2))))
+                ;; Bare directive (no '[') -> suppress all families on target line
+                (parse-directive-seq cmt after n ln
+                                     (pvec-push acc (make-suppressrule ln 0 is-next))))))))))
+
   (def- parse-comment-suppress ((cmt str) (ln i64) (acc (pvec SuppressRule))) -> (pvec SuppressRule)
     (let* ((n (len cmt))
-           (p-next1 (find-substr-from cmt "pit:ignore-next-line" 0 n 20))
-           (p-next2 (if (fx>= p-next1 0) p-next1 (find-substr-from cmt "@pit-ignore-next-line" 0 n 21)))
-           (p-cur1 (if (fx>= p-next2 0) -1 (find-substr-from cmt "pit:ignore" 0 n 10)))
-           (p-cur2 (if (or (fx>= p-next2 0) (fx>= p-cur1 0)) p-cur1 (find-substr-from cmt "@pit-ignore" 0 n 11))))
-      (cond
-        ((fx>= p-next2 0)
-         (let* ((after (if (fx>= p-next1 0) (fx+ p-next1 20) (fx+ p-next2 21)))
-                (tln (fx+ ln 1)))
-           (if (and (fx< after n) (fx= (byte cmt after) 91))
-             (let ((rb (find-byte-in cmt 93 (fx+ after 1) n)))
-               (if (fx> rb (fx+ after 1))
-                 (push-bracket-kinds cmt (fx+ after 1) (fx+ after 1) rb tln acc)
-                 (pvec-push acc (make-suppressrule tln 0))))
-             (pvec-push acc (make-suppressrule tln 0)))))
-        ((fx>= p-cur2 0)
-         (let ((after (if (fx>= p-cur1 0) (fx+ p-cur1 10) (fx+ p-cur2 11))))
-           (if (and (fx< after n) (fx= (byte cmt after) 91))
-             (let ((rb (find-byte-in cmt 93 (fx+ after 1) n)))
-               (if (fx> rb (fx+ after 1))
-                 (push-bracket-kinds cmt (fx+ after 1) (fx+ after 1) rb ln acc)
-                 (pvec-push acc (make-suppressrule ln 0))))
-             (pvec-push acc (make-suppressrule ln 0)))))
-        (t acc))))
+           (st (skip-semis-and-hspace cmt 0 n)))
+      (parse-directive-seq cmt st n ln acc)))
 
   (def- lex-loop ((s str) (i i64) (n i64) (ln i64) (cl i64)
                   (acc (pvec LexTok)) (sup (pvec SuppressRule)))
@@ -265,7 +367,7 @@
           ((fx= c 10) (lex-loop s (fx+ i 1) n (fx+ ln 1) 1 acc sup))
           ((or (fx= c 32) (fx= c 9) (fx= c 13))
            (lex-loop s (fx+ i 1) n ln (fx+ cl 1) acc sup))
-          ((fx= c 59) ;; ';' comment (also check for pit:ignore directives)
+          ((fx= c 59) ;; ';' comment (also check for anchored pit:ignore directives)
            (let* ((e (skip-line-comment s (fx+ i 1) n))
                   (sup2 (parse-comment-suppress (sub s i e) ln sup)))
              (lex-loop s e n ln (fx+ cl (fx- e i)) acc sup2)))
@@ -282,6 +384,15 @@
                   (cl2 (at res 2)))
              (lex-loop s e n ln2 cl2
                        (pvec-push acc (make-lextok 4 i e ln cl (sub s i e))) sup)))
+          ((or (fx= c 39) (fx= c 96)) ;; '\'' or '`' quote/quasiquote reader prefix
+           (lex-loop s (fx+ i 1) n ln (fx+ cl 1)
+                     (pvec-push acc (make-lextok 5 i (fx+ i 1) ln cl (sub s i (fx+ i 1)))) sup))
+          ((fx= c 44) ;; ',' or ',@' unquote reader prefix
+           (if (and (fx< (fx+ i 1) n) (fx= (byte s (fx+ i 1)) 64))
+             (lex-loop s (fx+ i 2) n ln (fx+ cl 2)
+                       (pvec-push acc (make-lextok 6 i (fx+ i 2) ln cl ",@")) sup)
+             (lex-loop s (fx+ i 1) n ln (fx+ cl 1)
+                       (pvec-push acc (make-lextok 6 i (fx+ i 1) ln cl ",")) sup)))
           (t
            (let* ((e (scan-atom-end s i n))
                   (w (fx- e i)))
@@ -292,32 +403,52 @@
     (lex-loop src 0 (len src) 1 1 (pvec-empty) (pvec-empty)))
 
   ;; ------------------------------------------------------------------
-  ;; Phase 2: S-Expression Structural Navigation Helpers
+  ;; Phase 2: O(N) Precomputed Paren Table & Structural Helpers
   ;; ------------------------------------------------------------------
-  ;; Given token index `idx` pointing at an LPAREN (1), finds the matching RPAREN index,
-  ;; or returns -1 if unbalanced.
-  (def- match-rparen-loop ((toks (pvec LexTok)) (i i64) (n i64) (depth i64)) -> i64
+  (def- fill-neg1-pvec ((i i64) (n i64) (acc (pvec i64))) -> (pvec i64)
     (if (fx>= i n)
-      -1
+      acc
+      (fill-neg1-pvec (fx+ i 1) n (pvec-push acc -1))))
+
+  (def- build-rparen-loop ((toks (pvec LexTok)) (i i64) (n i64)
+                           (stk (list i64)) (tbl (pvec i64))) -> (pvec i64)
+    (if (fx>= i n)
+      tbl
       (let ((tt (lextok-ttype (pvec-ref toks i))))
         (cond
-          ((fx= tt 1) (match-rparen-loop toks (fx+ i 1) n (fx+ depth 1)))
+          ((fx= tt 1)
+           (build-rparen-loop toks (fx+ i 1) n (cons i stk) tbl))
           ((fx= tt 2)
-           (if (fx= depth 1)
-             i
-             (match-rparen-loop toks (fx+ i 1) n (fx- depth 1))))
-          (t (match-rparen-loop toks (fx+ i 1) n depth))))))
+           (if (null stk)
+             (build-rparen-loop toks (fx+ i 1) n stk tbl)
+             (build-rparen-loop toks (fx+ i 1) n (cdr stk) (pvec-set tbl (car stk) i))))
+          (t
+           (build-rparen-loop toks (fx+ i 1) n stk tbl))))))
 
-  ;; Skips one full S-expression (atom, string, or balanced list) starting at `idx`.
-  ;; Returns the index immediately after that form.
-  (def- skip-form ((toks (pvec LexTok)) (idx i64) (n i64)) -> i64
-    (if (fx>= idx n)
+  ;; Builds matching RPAREN index table in a single O(N) tail-recursive stack pass.
+  (def- build-rparen-table ((toks (pvec LexTok))) -> (pvec i64)
+    (let ((n (pvec-len toks)))
+      (build-rparen-loop toks 0 n nil (fill-neg1-pvec 0 n (pvec-empty)))))
+
+  ;; O(1) lookup for matching RPAREN within [0, limit), returning -1 if unbalanced/OOB.
+  (def- rparen-of ((rp-tbl (pvec i64)) (idx i64) (limit i64)) -> i64
+    (if (or (fx< idx 0) (fx>= idx limit) (fx>= idx (pvec-len rp-tbl)))
+      -1
+      (let ((rp (pvec-ref rp-tbl idx)))
+        (if (and (fx> rp idx) (fx< rp limit)) rp -1))))
+
+  ;; O(1) form skipper (handles balanced lists and chained quote/unquote prefixes).
+  (def- skip-form ((toks (pvec LexTok)) (rp-tbl (pvec i64)) (idx i64) (n i64) (depth i64)) -> i64
+    (if (or (fx>= idx n) (fx>= depth (PIT-MAX-DEPTH)))
       n
       (let ((tt (lextok-ttype (pvec-ref toks idx))))
-        (if (fx= tt 1)
-          (let ((rp (match-rparen-loop toks idx n 0)))
-            (if (fx< rp 0) n (fx+ rp 1)))
-          (fx+ idx 1)))))
+        (cond
+          ((fx= tt 1)
+           (let ((rp (rparen-of rp-tbl idx n)))
+             (if (fx< rp 0) n (fx+ rp 1))))
+          ((or (fx= tt 5) (fx= tt 6))
+           (skip-form toks rp-tbl (fx+ idx 1) n (fx+ depth 1)))
+          (t (fx+ idx 1))))))
 
   ;; True iff token `idx` is an atom equal to `kw`.
   (def- tok-is-atom? ((toks (pvec LexTok)) (idx i64) (n i64) (kw str)) -> bool
@@ -326,7 +457,15 @@
       (let ((tk (pvec-ref toks idx)))
         (and (fx= (lextok-ttype tk) 3) (equal (lextok-text tk) kw)))))
 
-  ;; True iff a form head is a non-executable declaration/metadata/formal-contract form we must skip.
+  ;; O(1) check whether a call's argument list starting at `first-arg` has >= 2 arguments.
+  (def- has-at-least-2-args? ((toks (pvec LexTok)) (rp-tbl (pvec i64))
+                              (first-arg i64) (rp i64)) -> bool
+    (if (fx>= first-arg rp)
+      nil
+      (let ((second-arg (skip-form toks rp-tbl first-arg rp 0)))
+        (fx< second-arg rp))))
+
+  ;; True iff a form head is a non-executable declaration/metadata/formal-contract/quote form.
   (def- skip-decl-head? ((head str)) -> bool
     (or (equal head "import")
         (equal head "export")
@@ -335,10 +474,91 @@
         (equal head "struct")
         (equal head "data")
         (equal head "type")
+        (equal head "defmacro")
+        (equal head "def-const")
+        (equal head "quote")
+        (equal head "quasiquote")
         (equal head "requires")
         (equal head "ensures")
         (equal head "invariant")
         (equal head "decreases")))
+
+  ;; True iff `head` is an Alien flow-sensitive type-narrowing predicate.
+  (def- narrowing-pred-head? ((head str)) -> bool
+    (or (equal head "fixnump")
+        (equal head "stringp")
+        (equal head "vecp")
+        (equal head "listp")
+        (equal head "null")
+        (equal head "consp")
+        (equal head "pairp")
+        (equal head "mapp")
+        (equal head "boolp")
+        (equal head "charp")
+        (equal head "symbolp")
+        (equal head "some?")
+        (equal head "none?")
+        (equal head "ok?")
+        (equal head "err?")
+        (equal head "intp")
+        (equal head "floatp")
+        (equal head "numberp")
+        (equal head "nilp")))
+
+  (def- seq-has-narrowing? ((toks (pvec LexTok)) (rp-tbl (pvec i64))
+                            (i i64) (rp i64) (depth i64)) -> bool
+    (cond
+      ((or (fx>= i rp) (fx>= depth 32)) nil)
+      ((expr-has-narrowing? toks rp-tbl i rp (fx+ depth 1)) t)
+      (t
+       (let ((nxt (skip-form toks rp-tbl i rp 0)))
+         (seq-has-narrowing? toks rp-tbl nxt rp depth)))))
+
+  ;; True iff expression at `idx` contains a type-narrowing predicate (or is a narrowing combinator).
+  (def- expr-has-narrowing? ((toks (pvec LexTok)) (rp-tbl (pvec i64))
+                             (idx i64) (limit i64) (depth i64)) -> bool
+    (if (or (fx>= idx limit) (fx>= depth 32))
+      nil
+      (let ((tk (pvec-ref toks idx)))
+        (if (fx= (lextok-ttype tk) 1)
+          (let ((rp (rparen-of rp-tbl idx limit)))
+            (if (or (fx< rp 0) (fx>= (fx+ idx 1) rp))
+              nil
+              (let ((htk (pvec-ref toks (fx+ idx 1))))
+                (if (not (fx= (lextok-ttype htk) 3))
+                  nil
+                  (let ((hd (lextok-text htk)))
+                    (cond
+                      ((narrowing-pred-head? hd) t)
+                      ((or (equal hd "not") (equal hd "and") (equal hd "or"))
+                       (seq-has-narrowing? toks rp-tbl (fx+ idx 2) rp (fx+ depth 1)))
+                      (t nil)))))))
+          nil))))
+
+  ;; True iff an `if` condition at `cond-idx` may perform flow-sensitive type narrowing
+  ;; (narrowing predicate/combinator OR bare identifier that may be `(? T)`).
+  (def- if-cond-is-narrowing? ((toks (pvec LexTok)) (rp-tbl (pvec i64))
+                               (cond-idx i64) (limit i64)) -> bool
+    (if (fx>= cond-idx limit)
+      nil
+      (let ((tk (pvec-ref toks cond-idx)))
+        (cond
+          ((fx= (lextok-ttype tk) 3)
+           (let ((txt (lextok-text tk)))
+             (and (not (equal txt "t")) (not (equal txt "nil")))))
+          ((fx= (lextok-ttype tk) 1)
+           (expr-has-narrowing? toks rp-tbl cond-idx limit 0))
+          (t nil)))))
+
+  ;; True iff any direct argument of `(and ...)` / `(or ...)` contains a type-narrowing
+  ;; predicate or bare identifier that may narrow `(? T)`.
+  (def- bool-comb-has-narrowing? ((toks (pvec LexTok)) (rp-tbl (pvec i64))
+                                  (i i64) (rp i64)) -> bool
+    (cond
+      ((fx>= i rp) nil)
+      ((expr-has-narrowing? toks rp-tbl i rp 0) t)
+      (t
+       (bool-comb-has-narrowing? toks rp-tbl (skip-form toks rp-tbl i rp 0) rp))))
 
   ;; ------------------------------------------------------------------
   ;; Phase 3: Mutator Operator Tables (Boundary, CondNeg, Arith, Bitwise)
@@ -354,11 +574,13 @@
                                   (lextok-start tk) (lextok-end tk) repl))))
 
   (def- push-op-site ((src str) (sites (pvec MutantSite)) (kind i64) (tk LexTok)
-                      (repl str) (fn-name str) (call-st i64) (call-en i64)) -> (pvec MutantSite)
+                      (repl str) (fn-name str) (call-st i64) (call-en i64)
+                      (allow-sc bool)) -> (pvec MutantSite)
     (let* ((next-id (fx+ (pvec-len sites) 1))
            (h-st (lextok-start tk))
            (h-en (lextok-end tk))
-           (ok-call (and (fx>= call-st 0) (fx<= call-st h-st) (fx<= h-en call-en) (fx<= call-en (len src))))
+           (ok-call (and allow-sc (fx>= call-st 0) (fx<= call-st h-st)
+                         (fx<= h-en call-en) (fx<= call-en (len src))))
            (e-repl (if ok-call
                      (cat (sub src call-st h-st) repl (sub src h-en call-en))
                      repl)))
@@ -377,104 +599,146 @@
                                   st en repl))))
 
   ;; Emits operator mutations for a call head token `head-tk` at `(head-tk args...)`.
-  ;; `call-st`/`call-en` span the whole `(op a b)` form so Schemata wraps ALL 6 families cleanly,
-  ;; while single-mutant sites store the exact operator token span for minimal clean diffs.
+  ;; - Never emits non-existent `f64<=`/`f64>=` (uses valid `<=`/`>=` for `f64<`/`f64>`).
+  ;; - Guards unary `fx-`/`-`/`f64-` -> `+` via `binary-ok`.
+  ;; - Guards `and`/`or` mutation against destroying type narrowing via `allow-bool-comb`.
+  ;; - Marks direct threading-macro steps with `allow-sc = nil` so Schemata skips them cleanly.
   (def- mutate-op-head ((src str) (head-tk LexTok) (call-st i64) (call-en i64)
-                        (fn-name str) (sites (pvec MutantSite)))
+                        (fn-name str) (allow-sc bool) (binary-ok bool)
+                        (allow-bool-comb bool) (sites (pvec MutantSite)))
     -> (pvec MutantSite)
     (let ((op (lextok-text head-tk)))
       (cond
         ;; Boundary + Negation for fixnum comparisons
         ((equal op "fx<")
-         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "fx<=" fn-name call-st call-en)
-                       (PIT-KIND-COND-NEG) head-tk "fx>=" fn-name call-st call-en))
+         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "fx<=" fn-name call-st call-en allow-sc)
+                       (PIT-KIND-COND-NEG) head-tk "fx>=" fn-name call-st call-en allow-sc))
         ((equal op "fx<=")
-         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "fx<" fn-name call-st call-en)
-                       (PIT-KIND-COND-NEG) head-tk "fx>" fn-name call-st call-en))
+         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "fx<" fn-name call-st call-en allow-sc)
+                       (PIT-KIND-COND-NEG) head-tk "fx>" fn-name call-st call-en allow-sc))
         ((equal op "fx>")
-         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "fx>=" fn-name call-st call-en)
-                       (PIT-KIND-COND-NEG) head-tk "fx<=" fn-name call-st call-en))
+         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "fx>=" fn-name call-st call-en allow-sc)
+                       (PIT-KIND-COND-NEG) head-tk "fx<=" fn-name call-st call-en allow-sc))
         ((equal op "fx>=")
-         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "fx>" fn-name call-st call-en)
-                       (PIT-KIND-COND-NEG) head-tk "fx<" fn-name call-st call-en))
-        ;; Boundary + Negation for f64 comparisons
+         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "fx>" fn-name call-st call-en allow-sc)
+                       (PIT-KIND-COND-NEG) head-tk "fx<" fn-name call-st call-en allow-sc))
+        ;; Boundary + Negation for f64 comparisons (Alien has `<=`/`>=`, NOT `f64<=`/`f64>=`!)
         ((equal op "f64<")
-         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "f64<=" fn-name call-st call-en)
-                       (PIT-KIND-COND-NEG) head-tk "f64>=" fn-name call-st call-en))
+         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "<=" fn-name call-st call-en allow-sc)
+                       (PIT-KIND-COND-NEG) head-tk ">=" fn-name call-st call-en allow-sc))
         ((equal op "f64<=")
-         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "f64<" fn-name call-st call-en)
-                       (PIT-KIND-COND-NEG) head-tk "f64>" fn-name call-st call-en))
+         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "f64<" fn-name call-st call-en allow-sc)
+                       (PIT-KIND-COND-NEG) head-tk "f64>" fn-name call-st call-en allow-sc))
         ((equal op "f64>")
-         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "f64>=" fn-name call-st call-en)
-                       (PIT-KIND-COND-NEG) head-tk "f64<=" fn-name call-st call-en))
+         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk ">=" fn-name call-st call-en allow-sc)
+                       (PIT-KIND-COND-NEG) head-tk "<=" fn-name call-st call-en allow-sc))
         ((equal op "f64>=")
-         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "f64>" fn-name call-st call-en)
-                       (PIT-KIND-COND-NEG) head-tk "f64<" fn-name call-st call-en))
-        ;; Boolean combinators
-        ((equal op "and") (push-op-site src sites (PIT-KIND-COND-NEG) head-tk "or" fn-name call-st call-en))
-        ((equal op "or") (push-op-site src sites (PIT-KIND-COND-NEG) head-tk "and" fn-name call-st call-en))
-        ;; Fixnum arithmetic
-        ((equal op "fx+") (push-op-site src sites (PIT-KIND-ARITH) head-tk "fx-" fn-name call-st call-en))
-        ((equal op "fx-") (push-op-site src sites (PIT-KIND-ARITH) head-tk "fx+" fn-name call-st call-en))
-        ((equal op "fx*") (push-op-site src sites (PIT-KIND-ARITH) head-tk "fx/" fn-name call-st call-en))
-        ((equal op "fx/") (push-op-site src sites (PIT-KIND-ARITH) head-tk "fx*" fn-name call-st call-en))
-        ;; Float arithmetic
-        ((equal op "f64+") (push-op-site src sites (PIT-KIND-ARITH) head-tk "f64-" fn-name call-st call-en))
-        ((equal op "f64-") (push-op-site src sites (PIT-KIND-ARITH) head-tk "f64+" fn-name call-st call-en))
-        ((equal op "f64*") (push-op-site src sites (PIT-KIND-ARITH) head-tk "f64/" fn-name call-st call-en))
-        ((equal op "f64/") (push-op-site src sites (PIT-KIND-ARITH) head-tk "f64*" fn-name call-st call-en))
-        ;; Generic int/polymorphic comparisons & arithmetic (used in Lean-extracted contracts)
+         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "f64>" fn-name call-st call-en allow-sc)
+                       (PIT-KIND-COND-NEG) head-tk "f64<" fn-name call-st call-en allow-sc))
+        ;; Boolean combinators (skipped when narrowing predicates are present!)
+        ((equal op "and")
+         (if allow-bool-comb
+           (push-op-site src sites (PIT-KIND-COND-NEG) head-tk "or" fn-name call-st call-en allow-sc)
+           sites))
+        ((equal op "or")
+         (if allow-bool-comb
+           (push-op-site src sites (PIT-KIND-COND-NEG) head-tk "and" fn-name call-st call-en allow-sc)
+           sites))
+        ;; Fixnum arithmetic (unary `fx-` must NOT become `fx+`)
+        ((equal op "fx+") (push-op-site src sites (PIT-KIND-ARITH) head-tk "fx-" fn-name call-st call-en allow-sc))
+        ((equal op "fx-")
+         (if binary-ok
+           (push-op-site src sites (PIT-KIND-ARITH) head-tk "fx+" fn-name call-st call-en allow-sc)
+           sites))
+        ((equal op "fx*") (push-op-site src sites (PIT-KIND-ARITH) head-tk "fx/" fn-name call-st call-en allow-sc))
+        ((equal op "fx/") (push-op-site src sites (PIT-KIND-ARITH) head-tk "fx*" fn-name call-st call-en allow-sc))
+        ;; Float arithmetic (unary `f64-` must NOT become `f64+`)
+        ((equal op "f64+") (push-op-site src sites (PIT-KIND-ARITH) head-tk "f64-" fn-name call-st call-en allow-sc))
+        ((equal op "f64-")
+         (if binary-ok
+           (push-op-site src sites (PIT-KIND-ARITH) head-tk "f64+" fn-name call-st call-en allow-sc)
+           sites))
+        ((equal op "f64*") (push-op-site src sites (PIT-KIND-ARITH) head-tk "f64/" fn-name call-st call-en allow-sc))
+        ((equal op "f64/") (push-op-site src sites (PIT-KIND-ARITH) head-tk "f64*" fn-name call-st call-en allow-sc))
+        ;; Generic comparisons & arithmetic
         ((equal op "<")
-         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "<=" fn-name call-st call-en)
-                       (PIT-KIND-COND-NEG) head-tk ">=" fn-name call-st call-en))
+         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "<=" fn-name call-st call-en allow-sc)
+                       (PIT-KIND-COND-NEG) head-tk ">=" fn-name call-st call-en allow-sc))
         ((equal op "<=")
-         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "<" fn-name call-st call-en)
-                       (PIT-KIND-COND-NEG) head-tk ">" fn-name call-st call-en))
+         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk "<" fn-name call-st call-en allow-sc)
+                       (PIT-KIND-COND-NEG) head-tk ">" fn-name call-st call-en allow-sc))
         ((equal op ">")
-         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk ">=" fn-name call-st call-en)
-                       (PIT-KIND-COND-NEG) head-tk "<=" fn-name call-st call-en))
+         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk ">=" fn-name call-st call-en allow-sc)
+                       (PIT-KIND-COND-NEG) head-tk "<=" fn-name call-st call-en allow-sc))
         ((equal op ">=")
-         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk ">" fn-name call-st call-en)
-                       (PIT-KIND-COND-NEG) head-tk "<" fn-name call-st call-en))
-        ((equal op "+") (push-op-site src sites (PIT-KIND-ARITH) head-tk "-" fn-name call-st call-en))
-        ((equal op "-") (push-op-site src sites (PIT-KIND-ARITH) head-tk "+" fn-name call-st call-en))
+         (push-op-site src (push-op-site src sites (PIT-KIND-BOUNDARY) head-tk ">" fn-name call-st call-en allow-sc)
+                       (PIT-KIND-COND-NEG) head-tk "<" fn-name call-st call-en allow-sc))
+        ((equal op "+") (push-op-site src sites (PIT-KIND-ARITH) head-tk "-" fn-name call-st call-en allow-sc))
+        ((equal op "-")
+         (if binary-ok
+           (push-op-site src sites (PIT-KIND-ARITH) head-tk "+" fn-name call-st call-en allow-sc)
+           sites))
         ;; Bitwise operators
-        ((equal op "fxand") (push-op-site src sites (PIT-KIND-BITWISE) head-tk "fxor" fn-name call-st call-en))
-        ((equal op "fxor") (push-op-site src sites (PIT-KIND-BITWISE) head-tk "fxand" fn-name call-st call-en))
-        ((equal op "fxxor") (push-op-site src sites (PIT-KIND-BITWISE) head-tk "fxand" fn-name call-st call-en))
-        ((equal op "fxshl") (push-op-site src sites (PIT-KIND-BITWISE) head-tk "fxshr" fn-name call-st call-en))
-        ((equal op "fxshr") (push-op-site src sites (PIT-KIND-BITWISE) head-tk "fxshl" fn-name call-st call-en))
+        ((equal op "fxand") (push-op-site src sites (PIT-KIND-BITWISE) head-tk "fxor" fn-name call-st call-en allow-sc))
+        ((equal op "fxor") (push-op-site src sites (PIT-KIND-BITWISE) head-tk "fxand" fn-name call-st call-en allow-sc))
+        ((equal op "fxxor") (push-op-site src sites (PIT-KIND-BITWISE) head-tk "fxand" fn-name call-st call-en allow-sc))
+        ((equal op "fxshl") (push-op-site src sites (PIT-KIND-BITWISE) head-tk "fxshr" fn-name call-st call-en allow-sc))
+        ((equal op "fxshr") (push-op-site src sites (PIT-KIND-BITWISE) head-tk "fxshl" fn-name call-st call-en allow-sc))
         (t sites))))
 
   ;; ------------------------------------------------------------------
-  ;; Phase 4: Recursive AST Expression Walker (Context-Aware!)
+  ;; Phase 4: Stack-Safe Context-Aware Recursive AST Expression Walker
   ;; ------------------------------------------------------------------
-  ;; Walks an expression starting at token index `idx`, collecting MutantSites.
-  ;; Returns (pair next-idx updated-sites).
-
-  ;; Finds the body start index of `(def name ((p T)...) -> Ret [!cap] body...)`
-  ;; or `(def- (name a) ((p T)...) -> Ret body...)`.
-  (def- def-body-start ((toks (pvec LexTok)) (i i64) (rp i64)) -> i64
+  ;; Skips optional capability annotation (`!io` or `(!io !fs)`) at `idx`.
+  (def- skip-opt-cap ((toks (pvec LexTok)) (rp-tbl (pvec i64)) (idx i64) (rp i64)) -> i64
     (cond
-      ((fx>= i rp) rp)
-      ((tok-is-atom? toks i rp "->")
-       ;; Skip '->' and return type form; also skip optional capability atom or list starting with '!'
-       (let* ((after-ret (skip-form toks (fx+ i 1) rp)))
-         (cond
-           ((and (fx< after-ret rp)
-                 (fx= (lextok-ttype (pvec-ref toks after-ret)) 3)
-                 (fx> (len (lextok-text (pvec-ref toks after-ret))) 0)
-                 (fx= (byte (lextok-text (pvec-ref toks after-ret)) 0) 33))
-            (fx+ after-ret 1))
-           ((and (fx< after-ret rp)
-                 (fx= (lextok-ttype (pvec-ref toks after-ret)) 1)
-                 (fx< (fx+ after-ret 1) rp)
-                 (fx= (lextok-ttype (pvec-ref toks (fx+ after-ret 1))) 3)
-                 (fx> (len (lextok-text (pvec-ref toks (fx+ after-ret 1)))) 0)
-                 (fx= (byte (lextok-text (pvec-ref toks (fx+ after-ret 1))) 0) 33))
-            (skip-form toks after-ret rp))
-           (t after-ret))))
-      (t (def-body-start toks (skip-form toks i rp) rp))))
+      ((and (fx< idx rp)
+            (fx= (lextok-ttype (pvec-ref toks idx)) 3)
+            (fx> (len (lextok-text (pvec-ref toks idx))) 0)
+            (fx= (byte (lextok-text (pvec-ref toks idx)) 0) 33))
+       (fx+ idx 1))
+      ((and (fx< idx rp)
+            (fx= (lextok-ttype (pvec-ref toks idx)) 1)
+            (fx< (fx+ idx 1) rp)
+            (fx= (lextok-ttype (pvec-ref toks (fx+ idx 1))) 3)
+            (fx> (len (lextok-text (pvec-ref toks (fx+ idx 1)))) 0)
+            (fx= (byte (lextok-text (pvec-ref toks (fx+ idx 1))) 0) 33))
+       (skip-form toks rp-tbl idx rp 0))
+      (t idx)))
+
+  ;; Parses signature after parameter list: optional `-> RetType [!cap]`.
+  ;; Returns `(body-start . is-bool-ret)`.
+  (def- parse-ret-sig ((toks (pvec LexTok)) (rp-tbl (pvec i64)) (after-params i64) (rp i64))
+    -> (pair i64 bool)
+    (if (tok-is-atom? toks after-params rp "->")
+      (let* ((ret-idx (fx+ after-params 1))
+             (is-bool (tok-is-atom? toks ret-idx rp "bool"))
+             (after-ret (skip-form toks rp-tbl ret-idx rp 0))
+             (b-start (skip-opt-cap toks rp-tbl after-ret rp)))
+        (cons b-start is-bool))
+      (cons after-params nil)))
+
+  ;; Computes `(body-start . is-bool-ret)` for `(def/def-/def-inline name params [-> Ret [!cap]] body...)`.
+  ;; Supports both typed (`-> Ret`) and untyped (`(def f ((x i64)) body)`) definitions!
+  (def- def-body-info ((toks (pvec LexTok)) (rp-tbl (pvec i64)) (name-idx i64) (rp i64)) -> (pair i64 bool)
+    (if (fx>= name-idx rp)
+      (cons rp nil)
+      (let ((params-idx (skip-form toks rp-tbl name-idx rp 0)))
+        (cond
+          ((fx>= params-idx rp) (cons rp nil))
+          ((fx= (lextok-ttype (pvec-ref toks params-idx)) 1)
+           (let ((after-params (skip-form toks rp-tbl params-idx rp 0)))
+             (parse-ret-sig toks rp-tbl after-params rp)))
+          ;; Value definition `(def X [-> T] val)` without param list
+          (t (parse-ret-sig toks rp-tbl params-idx rp))))))
+
+  ;; Computes `(body-start . is-bool-ret)` for `(lambda params [-> Ret [!cap]] body...)`.
+  (def- lambda-body-info ((toks (pvec LexTok)) (rp-tbl (pvec i64)) (params-idx i64) (rp i64))
+    -> (pair i64 bool)
+    (if (fx>= params-idx rp)
+      (cons rp nil)
+      (let ((after-params (skip-form toks rp-tbl params-idx rp 0)))
+        (parse-ret-sig toks rp-tbl after-params rp))))
 
   ;; Extracts function name from `(def fname ...)` or `(def- (fname ty) ...)`.
   (def- extract-def-name ((toks (pvec LexTok)) (name-idx i64) (rp i64)) -> str
@@ -488,81 +752,116 @@
           (t "<anon>")))))
 
   ;; Walks a sequence of expressions in `[i, end-idx)`.
-  (def- walk-seq ((src str) (toks (pvec LexTok)) (i i64) (end-idx i64)
-                  (fn-name str) (sites (pvec MutantSite))) -> (pvec MutantSite)
-    (if (fx>= i end-idx)
+  ;; When `tail-bool` is t, only the LAST expression in the sequence receives `bool-ctx = t`.
+  ;; When `all-bool` is t (e.g. args of `and`/`or`/`not`), EVERY expression receives `bool-ctx = t`.
+  (def- walk-seq ((src str) (toks (pvec LexTok)) (rp-tbl (pvec i64))
+                  (i i64) (end-idx i64) (fn-name str)
+                  (tail-bool bool) (all-bool bool) (in-thread bool) (depth i64)
+                  (sites (pvec MutantSite))) -> (pvec MutantSite)
+    (if (or (fx>= i end-idx) (fx>= depth (PIT-MAX-DEPTH)))
       sites
-      (let* ((pr (walk-expr src toks i end-idx fn-name sites))
+      (let* ((after-i (skip-form toks rp-tbl i end-idx 0))
+             (is-last (fx>= after-i end-idx))
+             (bctx (or all-bool (and tail-bool is-last)))
+             (pr (walk-expr src toks rp-tbl i end-idx fn-name bctx in-thread depth sites))
              (next-i (car pr))
              (s2 (cdr pr)))
-        (walk-seq src toks next-i end-idx fn-name s2))))
+        (if (fx<= next-i i)
+          s2
+          (walk-seq src toks rp-tbl next-i end-idx fn-name tail-bool all-bool in-thread depth s2)))))
 
-  ;; Walks let / let* binding pairs: `((var val-expr) ...)` — only mutates `val-expr`!
-  (def- walk-let-bindings ((src str) (toks (pvec LexTok)) (i i64) (rp i64)
-                           (fn-name str) (sites (pvec MutantSite))) -> (pvec MutantSite)
-    (if (fx>= i rp)
+  ;; Walks let / let* / letrec binding pairs: `((var val-expr) ...)` — only mutates `val-expr`!
+  (def- walk-let-bindings ((src str) (toks (pvec LexTok)) (rp-tbl (pvec i64))
+                           (i i64) (rp i64) (fn-name str) (depth i64)
+                           (sites (pvec MutantSite))) -> (pvec MutantSite)
+    (if (or (fx>= i rp) (fx>= depth (PIT-MAX-DEPTH)))
       sites
       (let ((tk (pvec-ref toks i)))
         (if (fx= (lextok-ttype tk) 1)
-          (let ((b-rp (match-rparen-loop toks i rp 0)))
+          (let ((b-rp (rparen-of rp-tbl i rp)))
             (if (fx< b-rp 0)
               sites
-              ;; Inside binding `(lhs rhs...)`: skip lhs (could be `x` or `(x !T)`), walk rhs!
-              (let* ((rhs-start (skip-form toks (fx+ i 1) b-rp))
-                     (s1 (walk-seq src toks rhs-start b-rp fn-name sites)))
-                (walk-let-bindings src toks (fx+ b-rp 1) rp fn-name s1))))
-          (walk-let-bindings src toks (fx+ i 1) rp fn-name sites)))))
+              ;; Inside binding `(lhs rhs...)`: skip lhs (`x` or `(x !T)`), walk rhs!
+              (let* ((rhs-start (skip-form toks rp-tbl (fx+ i 1) b-rp 0))
+                     (s1 (walk-seq src toks rp-tbl rhs-start b-rp fn-name nil nil nil (fx+ depth 1) sites)))
+                (walk-let-bindings src toks rp-tbl (fx+ b-rp 1) rp fn-name depth s1))))
+          (walk-let-bindings src toks rp-tbl (fx+ i 1) rp fn-name depth sites)))))
 
-  ;; Walks `(cond (test1 body1...) (t default...))` — skips mutating the literal `t` in default clause `(t ...)`!
-  (def- walk-cond-clauses ((src str) (toks (pvec LexTok)) (i i64) (rp i64)
-                           (fn-name str) (sites (pvec MutantSite))) -> (pvec MutantSite)
-    (if (fx>= i rp)
+  ;; Walks `(cond (test1 body1...) (t default...))` — skips mutating literal `t` in default clause!
+  (def- walk-cond-clauses ((src str) (toks (pvec LexTok)) (rp-tbl (pvec i64))
+                           (i i64) (rp i64) (fn-name str) (tail-bool bool) (depth i64)
+                           (sites (pvec MutantSite))) -> (pvec MutantSite)
+    (if (or (fx>= i rp) (fx>= depth (PIT-MAX-DEPTH)))
       sites
       (let ((tk (pvec-ref toks i)))
         (if (fx= (lextok-ttype tk) 1)
-          (let ((c-rp (match-rparen-loop toks i rp 0)))
+          (let ((c-rp (rparen-of rp-tbl i rp)))
             (if (fx< c-rp 0)
               sites
               (let* ((test-idx (fx+ i 1))
                      (is-default (tok-is-atom? toks test-idx c-rp "t"))
-                     (body-start (skip-form toks test-idx c-rp)))
+                     (body-start (skip-form toks rp-tbl test-idx c-rp 0)))
                 (->>
                   (if is-default
                     sites
-                    (cdr (walk-expr src toks test-idx c-rp fn-name sites)))
-                  (walk-seq src toks body-start c-rp fn-name)
-                  (walk-cond-clauses src toks (fx+ c-rp 1) rp fn-name)))))
-          (walk-cond-clauses src toks (fx+ i 1) rp fn-name sites)))))
+                    (cdr (walk-expr src toks rp-tbl test-idx c-rp fn-name t nil (fx+ depth 1) sites)))
+                  (walk-seq src
+                    toks
+                    rp-tbl
+                    body-start
+                    c-rp
+                    fn-name
+                    tail-bool
+                    nil
+                    nil
+                    (fx+ depth 1))
+                  (walk-cond-clauses src
+                    toks
+                    rp-tbl
+                    (fx+ c-rp 1)
+                    rp
+                    fn-name
+                    tail-bool
+                    depth)))))
+          (walk-cond-clauses src toks rp-tbl (fx+ i 1) rp fn-name tail-bool depth sites)))))
 
-  ;; Walks `(match scrutinee (pattern body...)...)` — walks scrutinee and each branch body, NOT pattern!
-  (def- walk-match-arms ((src str) (toks (pvec LexTok)) (i i64) (rp i64)
-                         (fn-name str) (sites (pvec MutantSite))) -> (pvec MutantSite)
-    (if (fx>= i rp)
+  ;; Walks `(match scrutinee (pattern body...)...)` — walks each branch body, NOT pattern!
+  (def- walk-match-arms ((src str) (toks (pvec LexTok)) (rp-tbl (pvec i64))
+                         (i i64) (rp i64) (fn-name str) (tail-bool bool) (depth i64)
+                         (sites (pvec MutantSite))) -> (pvec MutantSite)
+    (if (or (fx>= i rp) (fx>= depth (PIT-MAX-DEPTH)))
       sites
       (let ((tk (pvec-ref toks i)))
         (if (fx= (lextok-ttype tk) 1)
-          (let ((a-rp (match-rparen-loop toks i rp 0)))
+          (let ((a-rp (rparen-of rp-tbl i rp)))
             (if (fx< a-rp 0)
               sites
-              (let* ((body-start (skip-form toks (fx+ i 1) a-rp))
-                     (s1 (walk-seq src toks body-start a-rp fn-name sites)))
-                (walk-match-arms src toks (fx+ a-rp 1) rp fn-name s1))))
-          (walk-match-arms src toks (fx+ i 1) rp fn-name sites)))))
+              (let* ((body-start (skip-form toks rp-tbl (fx+ i 1) a-rp 0))
+                     (s1 (walk-seq src toks rp-tbl body-start a-rp fn-name tail-bool nil nil (fx+ depth 1) sites)))
+                (walk-match-arms src toks rp-tbl (fx+ a-rp 1) rp fn-name tail-bool depth s1))))
+          (walk-match-arms src toks rp-tbl (fx+ i 1) rp fn-name tail-bool depth sites)))))
 
   ;; Walks a single expression starting at `idx`, returning `(next-idx . updated-sites)`.
-  (def- walk-expr ((src str) (toks (pvec LexTok)) (idx i64) (limit i64)
-                   (fn-name str) (sites (pvec MutantSite))) -> (pair i64 (pvec MutantSite))
-    (if (fx>= idx limit)
+  (def- walk-expr ((src str) (toks (pvec LexTok)) (rp-tbl (pvec i64))
+                   (idx i64) (limit i64) (fn-name str)
+                   (bool-ctx bool) (in-thread bool) (depth i64)
+                   (sites (pvec MutantSite))) -> (pair i64 (pvec MutantSite))
+    (if (or (fx>= idx limit) (fx>= depth (PIT-MAX-DEPTH)))
       (cons limit sites)
       (let ((tk (pvec-ref toks idx)))
         (cond
-          ;; Atom in expression position: mutate boolean literals `t` <-> `nil`
+          ;; Quoted / quasiquoted / unquoted reader prefix: skip ENTIRE target form!
+          ((or (fx= (lextok-ttype tk) 5) (fx= (lextok-ttype tk) 6))
+           (cons (skip-form toks rp-tbl idx limit 0) sites))
+          ;; Atom in expression position:
+          ;;   - `t -> nil` in expression position (never in threading step)
+          ;;   - `nil -> t` ONLY when provably in boolean context (`bool-ctx == t`)!
           ((fx= (lextok-ttype tk) 3)
            (let ((txt (lextok-text tk)))
              (cond
-               ((equal txt "t")
+               ((and (not in-thread) (equal txt "t"))
                 (cons (fx+ idx 1) (push-site sites (PIT-KIND-BOOL-CONST) tk "nil" fn-name t)))
-               ((equal txt "nil")
+               ((and (not in-thread) bool-ctx (equal txt "nil"))
                 (cons (fx+ idx 1) (push-site sites (PIT-KIND-BOOL-CONST) tk "t" fn-name t)))
                (t (cons (fx+ idx 1) sites)))))
           ;; String literal: never mutate string content blindly
@@ -570,93 +869,210 @@
            (cons (fx+ idx 1) sites))
           ;; Balanced list form `(...)`
           ((fx= (lextok-ttype tk) 1)
-           (let ((rp (match-rparen-loop toks idx limit 0)))
+           (let ((rp (rparen-of rp-tbl idx limit)))
              (if (fx< rp 0)
                (cons limit sites)
                (let ((h-idx (fx+ idx 1)))
                  (if (or (fx>= h-idx rp) (not (fx= (lextok-ttype (pvec-ref toks h-idx)) 3)))
                    ;; Non-symbol head: walk children
-                   (cons (fx+ rp 1) (walk-seq src toks h-idx rp fn-name sites))
+                   (cons (fx+ rp 1) (walk-seq src toks rp-tbl h-idx rp fn-name nil nil nil (fx+ depth 1) sites))
                    (let* ((h-tk (pvec-ref toks h-idx))
                           (head (lextok-text h-tk)))
                      (cond
-                       ;; Skip non-executable declarations & module header metadata
+                       ;; Skip non-executable declarations, macros, quotes & formal contracts
                        ((skip-decl-head? head)
                         (cons (fx+ rp 1) sites))
                        ;; Module wrapper: walk its forms starting after module name
                        ((equal head "module")
-                        (let ((after-name (skip-form toks (fx+ h-idx 1) rp)))
-                          (cons (fx+ rp 1) (walk-seq src toks after-name rp fn-name sites))))
-                       ;; Function definition: skip params/types/caps, walk body with updated fn-name!
-                       ((or (equal head "def") (equal head "def-"))
+                        (let ((after-name (skip-form toks rp-tbl (fx+ h-idx 1) rp 0)))
+                          (cons (fx+ rp 1)
+                                (walk-seq src toks rp-tbl after-name rp fn-name nil nil nil (fx+ depth 1) sites))))
+                       ;; Function definition: skip params/types/caps, walk body with updated fn-name & bool-ret!
+                       ((or (equal head "def") (equal head "def-") (equal head "def-inline"))
                         (let* ((nm (extract-def-name toks (fx+ h-idx 1) rp))
-                               (b-start (def-body-start toks (fx+ h-idx 1) rp)))
-                          (cons (fx+ rp 1) (walk-seq src toks b-start rp nm sites))))
-                       ;; Lambda: skip params/return type, walk body
+                               (binfo (def-body-info toks rp-tbl (fx+ h-idx 1) rp))
+                               (b-start (car binfo))
+                               (is-bool-ret (cdr binfo)))
+                          (cons (fx+ rp 1)
+                                (walk-seq src toks rp-tbl b-start rp nm is-bool-ret nil nil (fx+ depth 1) sites))))
+                       ;; Lambda: skip params/return type, walk body (supports untyped lambda too!)
                        ((equal head "lambda")
-                        (let ((b-start (def-body-start toks (fx+ h-idx 1) rp)))
-                          (cons (fx+ rp 1) (walk-seq src toks b-start rp fn-name sites))))
-                       ;; Let / Let*: walk binding RHS expressions + body
-                       ((or (equal head "let") (equal head "let*"))
+                        (let* ((binfo (lambda-body-info toks rp-tbl (fx+ h-idx 1) rp))
+                               (b-start (car binfo))
+                               (is-bool-ret (cdr binfo)))
+                          (cons (fx+ rp 1)
+                                (walk-seq src toks rp-tbl b-start rp fn-name is-bool-ret nil nil (fx+ depth 1) sites))))
+                       ;; Let / Let* / Letrec: walk binding RHS expressions + body (inheriting bool-ctx!)
+                       ((or (equal head "let") (equal head "let*") (equal head "letrec"))
                         (let ((bind-idx (fx+ h-idx 1)))
                           (if (and (fx< bind-idx rp) (fx= (lextok-ttype (pvec-ref toks bind-idx)) 1))
-                            (let ((bind-rp (match-rparen-loop toks bind-idx rp 0)))
+                            (let ((bind-rp (rparen-of rp-tbl bind-idx rp)))
                               (if (fx< bind-rp 0)
                                 (cons (fx+ rp 1) sites)
                                 (->> sites
                                   (walk-let-bindings src
                                     toks
+                                    rp-tbl
                                     (fx+ bind-idx 1)
                                     bind-rp
-                                    fn-name)
-                                  (walk-seq src toks (fx+ bind-rp 1) rp fn-name)
+                                    fn-name
+                                    (fx+ depth 1))
+                                  (walk-seq src
+                                    toks
+                                    rp-tbl
+                                    (fx+ bind-rp 1)
+                                    rp
+                                    fn-name
+                                    bool-ctx
+                                    nil
+                                    nil
+                                    (fx+ depth 1))
                                   (cons (fx+ rp 1)))))
                             (cons (fx+ rp 1) sites))))
                        ;; Bind (multiple values): `(bind ((a T) (b T)) expr body...)`
                        ((equal head "bind")
-                        (let ((after-vars (skip-form toks (fx+ h-idx 1) rp)))
-                          (cons (fx+ rp 1) (walk-seq src toks after-vars rp fn-name sites))))
-                       ;; Cond: walk clause tests (except default `t`) & bodies
+                        (let ((after-vars (skip-form toks rp-tbl (fx+ h-idx 1) rp 0)))
+                          (cons (fx+ rp 1)
+                                (walk-seq src toks rp-tbl after-vars rp fn-name bool-ctx nil nil (fx+ depth 1) sites))))
+                       ;; Progn / begin: last expression inherits bool-ctx
+                       ((or (equal head "progn") (equal head "begin"))
+                        (cons (fx+ rp 1)
+                              (walk-seq src toks rp-tbl (fx+ h-idx 1) rp fn-name bool-ctx nil nil (fx+ depth 1) sites)))
+                       ;; Threading macros `->` / `->>`:
+                       ;; Walk `init` normally; mark direct step forms with `in-thread = t` (schemata-safe = nil)!
+                       ((or (equal head "->") (equal head "->>"))
+                        (let* ((init-idx (fx+ h-idx 1))
+                               (init-end (skip-form toks rp-tbl init-idx rp 0)))
+                          (->>
+                            (if (fx< init-idx rp)
+                              (cdr (walk-expr src toks rp-tbl init-idx rp fn-name nil nil (fx+ depth 1) sites))
+                              sites)
+                            (walk-seq src
+                              toks
+                              rp-tbl
+                              init-end
+                              rp
+                              fn-name
+                              nil
+                              nil
+                              t
+                              (fx+ depth 1))
+                            (cons (fx+ rp 1)))))
+                       ;; Cond: walk clause tests (except default `t`) & bodies (inheriting bool-ctx!)
                        ((equal head "cond")
-                        (cons (fx+ rp 1) (walk-cond-clauses src toks (fx+ h-idx 1) rp fn-name sites)))
-                       ;; Match: walk scrutinee + arm bodies (never patterns)
+                        (cons (fx+ rp 1)
+                              (walk-cond-clauses src toks rp-tbl (fx+ h-idx 1) rp fn-name bool-ctx (fx+ depth 1) sites)))
+                       ;; Match: walk scrutinee + arm bodies (never patterns; arms inherit bool-ctx!)
                        ((equal head "match")
                         (let* ((scrut-idx (fx+ h-idx 1))
-                               (scrut-end (skip-form toks scrut-idx rp)))
-                          (->> (cdr (walk-expr src toks scrut-idx rp fn-name sites))
-                            (walk-match-arms src toks scrut-end rp fn-name)
+                               (scrut-end (skip-form toks rp-tbl scrut-idx rp 0)))
+                          (->> (cdr (walk-expr src toks rp-tbl scrut-idx rp fn-name nil nil (fx+ depth 1) sites))
+                            (walk-match-arms src
+                              toks
+                              rp-tbl
+                              scrut-end
+                              rp
+                              fn-name
+                              bool-ctx
+                              (fx+ depth 1))
                             (cons (fx+ rp 1)))))
-                       ;; If: emit branch-force mutations on non-literal condition + walk cond/then/else!
+                       ;; If: emit branch-force mutations on non-literal, non-narrowing condition + walk cond/then/else!
                        ((equal head "if")
                         (let* ((cond-idx (fx+ h-idx 1))
-                               (cond-end (skip-form toks cond-idx rp))
+                               (cond-end (skip-form toks rp-tbl cond-idx rp 0))
+                               (then-idx cond-end)
+                               (then-end (skip-form toks rp-tbl then-idx rp 0))
+                               (else-idx then-end)
+                               (else-end (skip-form toks rp-tbl else-idx rp 0))
                                (cond-is-lit (or (tok-is-atom? toks cond-idx rp "t")
-                                                (tok-is-atom? toks cond-idx rp "nil"))))
-                          (->>
-                            (if (and (not cond-is-lit) (fx< cond-idx rp) (fx<= cond-end rp))
-                              (let* ((c0 (pvec-ref toks cond-idx))
-                                     (c-last (pvec-ref toks (fx- cond-end 1)))
-                                     (c-st (lextok-start c0))
-                                     (c-en (lextok-end c-last))
-                                     (c-orig (sub src c-st c-en))
-                                     (s-t (push-span-site sites (PIT-KIND-BRANCH)
-                                                          (lextok-line c0) (lextok-col c0)
-                                                          c-st c-en c-orig "t" fn-name t)))
-                                (push-span-site s-t (PIT-KIND-BRANCH)
-                                                (lextok-line c0) (lextok-col c0)
-                                                c-st c-en c-orig "nil" fn-name t))
-                              sites)
-                            (walk-seq src toks cond-idx rp fn-name)
-                            (cons (fx+ rp 1)))))
+                                                (tok-is-atom? toks cond-idx rp "nil")))
+                               (cond-narrow (if-cond-is-narrowing? toks rp-tbl cond-idx rp))
+                               (then-is-t (tok-is-atom? toks then-idx rp "t"))
+                               (else-is-t (tok-is-atom? toks else-idx rp "t"))
+                               (s0 (if (and (not in-thread) (not cond-is-lit) (not cond-narrow)
+                                            (fx< cond-idx rp) (fx<= cond-end rp) (fx> cond-end cond-idx))
+                                     (let* ((c0 (pvec-ref toks cond-idx))
+                                            (c-last (pvec-ref toks (fx- cond-end 1)))
+                                            (c-st (lextok-start c0))
+                                            (c-en (lextok-end c-last))
+                                            (c-orig (sub src c-st c-en))
+                                            (s-t (push-span-site sites (PIT-KIND-BRANCH)
+                                                                 (lextok-line c0) (lextok-col c0)
+                                                                 c-st c-en c-orig "t" fn-name t)))
+                                       (push-span-site s-t (PIT-KIND-BRANCH)
+                                                       (lextok-line c0) (lextok-col c0)
+                                                       c-st c-en c-orig "nil" fn-name t))
+                                     sites))
+                               (s1 (if (fx< cond-idx rp)
+                                     (cdr (walk-expr src toks rp-tbl cond-idx cond-end fn-name t nil (fx+ depth 1) s0))
+                                     s0))
+                               (s2 (if (fx< then-idx rp)
+                                     (cdr (walk-expr src toks rp-tbl then-idx then-end fn-name
+                                                     (or bool-ctx else-is-t) nil (fx+ depth 1) s1))
+                                     s1))
+                               (s3 (if (fx< else-idx rp)
+                                     (cdr (walk-expr src toks rp-tbl else-idx else-end fn-name
+                                                     (or bool-ctx then-is-t) nil (fx+ depth 1) s2))
+                                     s2)))
+                          (cons (fx+ rp 1) s3)))
                        ;; Standard call: emit operator mutations on head + walk arguments!
                        (t
-                        (let ((call-st (lextok-start tk))
-                              (call-en (lextok-end (pvec-ref toks rp))))
+                        (let* ((call-st (lextok-start tk))
+                               (call-en (lextok-end (pvec-ref toks rp)))
+                               (arg-start (fx+ h-idx 1))
+                               (allow-sc (not in-thread))
+                               (binary-ok (if in-thread
+                                            (fx< arg-start rp)
+                                            (has-at-least-2-args? toks rp-tbl arg-start rp)))
+                               (is-bool-op (or (equal head "and") (equal head "or") (equal head "not")))
+                               (allow-bool-comb (not (bool-comb-has-narrowing? toks rp-tbl arg-start rp))))
                           (->> sites
-                            (mutate-op-head src h-tk call-st call-en fn-name)
-                            (walk-seq src toks (fx+ h-idx 1) rp fn-name)
+                            (mutate-op-head src
+                              h-tk
+                              call-st
+                              call-en
+                              fn-name
+                              allow-sc
+                              binary-ok
+                              allow-bool-comb)
+                            (walk-seq src
+                              toks
+                              rp-tbl
+                              arg-start
+                              rp
+                              fn-name
+                              nil
+                              is-bool-op
+                              nil
+                              (fx+ depth 1))
                             (cons (fx+ rp 1))))))))))))
           (t (cons (fx+ idx 1) sites))))))
+
+  ;; Binary search in `toks` for the first token with `lextok-line > after-ln`.
+  ;; Returns that token's line number, or `-1` if none exists.
+  (def- next-code-line-bsearch ((toks (pvec LexTok)) (after-ln i64)
+                                 (lo i64) (hi i64) (ans i64)) -> i64
+    (if (fx>= lo hi)
+      ans
+      (let* ((mid (fx+ lo (fxshr (fx- hi lo) 1)))
+             (mln (lextok-line (pvec-ref toks mid))))
+        (if (fx> mln after-ln)
+          (next-code-line-bsearch toks after-ln lo mid mln)
+          (next-code-line-bsearch toks after-ln (fx+ mid 1) hi ans)))))
+
+  (def- resolve-suppress-rules ((toks (pvec LexTok)) (rules (pvec SuppressRule))
+                                (i i64) (n i64) (tn i64)
+                                (acc (pvec SuppressRule))) -> (pvec SuppressRule)
+    (if (fx>= i n)
+      acc
+      (let ((r (pvec-ref rules i)))
+        (if (suppressrule-next-line r)
+          (let ((tln (next-code-line-bsearch toks (suppressrule-line r) 0 tn -1)))
+            (if (fx> tln 0)
+              (resolve-suppress-rules toks rules (fx+ i 1) n tn
+                                      (pvec-push acc (make-suppressrule tln (suppressrule-kind r) nil)))
+              (resolve-suppress-rules toks rules (fx+ i 1) n tn acc)))
+          (resolve-suppress-rules toks rules (fx+ i 1) n tn (pvec-push acc r))))))
 
   (def- suppressed? ((rules (pvec SuppressRule)) (ln i64) (kind i64) (i i64) (n i64)) -> bool
     (if (fx>= i n)
@@ -687,22 +1103,79 @@
   ;; Discovers ALL mutation sites ignoring `; pit:ignore` suppression comments.
   (def pit-discover-mutants-raw ((src str)) -> (pvec MutantSite)
     (let* ((lr (lex-alien-with-suppress src))
-           (toks (car lr)))
-      (walk-seq src toks 0 (pvec-len toks) "<top>" (pvec-empty))))
+           (toks (car lr))
+           (rp-tbl (build-rparen-table toks)))
+      (walk-seq src toks rp-tbl 0 (pvec-len toks) "<top>" nil nil nil 0 (pvec-empty))))
 
   ;; Discovers all valid mutation sites in an Alien source file, honoring `; pit:ignore` directives.
   (def pit-discover-mutants ((src str)) -> (pvec MutantSite)
     (let* ((lr (lex-alien-with-suppress src))
            (toks (car lr))
-           (rules (cdr lr))
-           (raw (walk-seq src toks 0 (pvec-len toks) "<top>" (pvec-empty))))
-      (if (fx<= (pvec-len rules) 0)
+           (raw-rules (cdr lr))
+           (rp-tbl (build-rparen-table toks))
+           (raw (walk-seq src toks rp-tbl 0 (pvec-len toks) "<top>" nil nil nil 0 (pvec-empty))))
+      (if (fx<= (pvec-len raw-rules) 0)
         raw
-        (apply-suppress-loop raw rules 0 (pvec-len raw) (pvec-len rules) (pvec-empty)))))
+        (let ((rules (resolve-suppress-rules toks raw-rules 0 (pvec-len raw-rules) (pvec-len toks) (pvec-empty))))
+          (if (fx<= (pvec-len rules) 0)
+            raw
+            (apply-suppress-loop raw rules 0 (pvec-len raw) (pvec-len rules) (pvec-empty)))))))
 
   ;; ------------------------------------------------------------------
-  ;; Phase 5: Unified Diff Parser & Filtering (git-diff incremental CI)
+  ;; Phase 5: O(L log L) Unified Diff Parser & Fail-Closed Filters
   ;; ------------------------------------------------------------------
+  ;; O(L log L) merge sort + deduplicate + O(log L) binary search for i64 pvecs.
+  (def- merge-i64-loop ((a (pvec i64)) (b (pvec i64)) (ia i64) (ib i64)
+                        (na i64) (nb i64) (acc (pvec i64))) -> (pvec i64)
+    (cond
+      ((fx>= ia na)
+       (if (fx>= ib nb)
+         acc
+         (merge-i64-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib)))))
+      ((fx>= ib nb)
+       (merge-i64-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      ((fx<= (pvec-ref a ia) (pvec-ref b ib))
+       (merge-i64-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      (t
+       (merge-i64-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib))))))
+
+  (def- msort-i64 ((xs (pvec i64)) (lo i64) (hi i64)) -> (pvec i64)
+    (let ((len-seg (fx- hi lo)))
+      (cond
+        ((fx<= len-seg 0) (pvec-empty))
+        ((fx= len-seg 1) (pvec-push (pvec-empty) (pvec-ref xs lo)))
+        (t
+         (let* ((mid (fx+ lo (fxshr len-seg 1)))
+                (l (msort-i64 xs lo mid))
+                (r (msort-i64 xs mid hi)))
+           (merge-i64-loop l r 0 0 (pvec-len l) (pvec-len r) (pvec-empty)))))))
+
+  (def- dedup-sorted-i64-loop ((xs (pvec i64)) (i i64) (n i64)
+                               (prev i64) (has-prev bool) (acc (pvec i64))) -> (pvec i64)
+    (if (fx>= i n)
+      acc
+      (let ((v (pvec-ref xs i)))
+        (if (and has-prev (fx= v prev))
+          (dedup-sorted-i64-loop xs (fx+ i 1) n prev t acc)
+          (dedup-sorted-i64-loop xs (fx+ i 1) n v t (pvec-push acc v))))))
+
+  (def- sort-dedup-i64 ((xs (pvec i64))) -> (pvec i64)
+    (let ((n (pvec-len xs)))
+      (if (fx<= n 1)
+        xs
+        (let ((sorted (msort-i64 xs 0 n)))
+          (dedup-sorted-i64-loop sorted 0 (pvec-len sorted) 0 nil (pvec-empty))))))
+
+  (def- bsearch-i64? ((xs (pvec i64)) (v i64) (lo i64) (hi i64)) -> bool
+    (if (fx>= lo hi)
+      nil
+      (let* ((mid (fx+ lo (fxshr (fx- hi lo) 1)))
+             (mv (pvec-ref xs mid)))
+        (cond
+          ((fx= mv v) t)
+          ((fx< mv v) (bsearch-i64? xs v (fx+ mid 1) hi))
+          (t (bsearch-i64? xs v lo mid))))))
+
   (def- str-ends-with? ((s str) (sfx str)) -> bool
     (let ((sn (len s))
           (pn (len sfx)))
@@ -711,6 +1184,19 @@
         ((fx> pn sn) nil)
         (t (equal (sub s (fx- sn pn) sn) sfx)))))
 
+  ;; Requires exact match OR `/` path boundary (`bar_foo.aln` NEVER matches `foo.aln`!).
+  (def- path-matches-suffix? ((p str) (sfx str)) -> bool
+    (let ((pn (len p))
+          (sn (len sfx)))
+      (cond
+        ((fx= sn 0) t)
+        ((equal p sfx) t)
+        ((and (fx= (byte sfx 0) 47) (str-ends-with? p sfx)) t)
+        ((and (fx> pn sn)
+              (fx= (byte p (fx- pn (fx+ sn 1))) 47)
+              (equal (sub p (fx- pn sn) pn) sfx)) t)
+        (t nil))))
+
   (def- diff-parse-uint ((s str) (i i64) (en i64) (acc i64) (seen bool)) -> (pair i64 i64)
     (if (fx>= i en)
       (cons (if seen acc -1) i)
@@ -718,6 +1204,28 @@
         (if (and (fx>= c 48) (fx<= c 57))
           (diff-parse-uint s (fx+ i 1) en (fx+ (fx* acc 10) (fx- c 48)) t)
           (cons (if seen acc -1) i)))))
+
+  ;; Unescapes optional git double-quoted path `"b/my dir/a.aln"` -> `b/my dir/a.aln`.
+  (def- unescape-git-quoted-loop ((s str) (i i64) (en i64) (sb !strbuf)) -> str
+    (if (fx>= i en)
+      (strbuf-to-str sb)
+      (let ((c (byte s i)))
+        (if (and (fx= c 92) (fx< (fx+ i 1) en))
+          (let* ((c2 (byte s (fx+ i 1)))
+                 (out-b (cond
+                          ((fx= c2 110) 10)
+                          ((fx= c2 116) 9)
+                          ((fx= c2 114) 13)
+                          (t c2))))
+            (unescape-git-quoted-loop s (fx+ i 2) en (strbuf-push-byte! sb out-b)))
+          (unescape-git-quoted-loop s (fx+ i 1) en (strbuf-push-byte! sb c))))))
+
+  (def- diff-unquote-path ((p str)) -> str
+    (let ((n (len p)))
+      (if (and (fx>= n 2) (fx= (byte p 0) 34) (fx= (byte p (fx- n 1)) 34))
+        (let (((sb !strbuf) (strbuf-new n)))
+          (unescape-git-quoted-loop p 1 (fx- n 1) sb))
+        p)))
 
   (def- diff-strip-prefix ((p str)) -> str
     (let ((n (len p)))
@@ -730,21 +1238,93 @@
     (let ((tpos (find-byte-in s 9 0 (len s))))
       (if (fx>= tpos 0) (sub s 0 tpos) s)))
 
-  ;; Parses `@@ -old_s[,old_c] +new_s[,new_c] @@` returning `new_s` (>= 0) or -1.
-  (def- diff-parse-hunk-new-start ((line str)) -> i64
-    (let* ((n (len line))
-           (plus-pos (find-byte-in line 43 2 n)))
-      (if (fx< plus-pos 0)
-        -1
-        (car (diff-parse-uint line (fx+ plus-pos 1) n 0 nil)))))
+  ;; Parses `start[,count]` after `-` or `+`, returning `(start . count)` (count defaults to 1).
+  (def- diff-parse-range ((line str) (pos i64) (n i64)) -> (pair i64 i64)
+    (let* ((sp (diff-parse-uint line pos n 0 nil))
+           (st (car sp))
+           (after (cdr sp)))
+      (cond
+        ((fx< st 0) (cons -1 0))
+        ((and (fx< after n) (fx= (byte line after) 44))
+         (let ((cp (diff-parse-uint line (fx+ after 1) n 0 nil)))
+           (if (fx< (car cp) 0) (cons -1 0) (cons st (car cp)))))
+        (t (cons st 1)))))
 
-  (def- push-unique-line ((acc (pvec i64)) (ln i64)) -> (pvec i64)
-    (if (or (fx<= ln 0) (i64-in-pvec? acc ln 0 (pvec-len acc)))
-      acc
-      (pvec-push acc ln)))
+  ;; Counts leading `@` characters in a hunk header (`@@` -> 2, `@@@` -> 3).
+  (def- count-leading-at ((s str) (i i64) (n i64)) -> i64
+    (if (and (fx< i n) (fx= (byte s i) 64))
+      (count-leading-at s (fx+ i 1) n)
+      i))
+
+  ;; Parses `@@ -a[,b] +c[,d] @@` or `@@@ -a[,b] -e[,f] +c[,d] @@@`.
+  ;; Returns `(vec ok new_start old_rem new_rem comb_cols)`.
+  (def- diff-parse-hunk-header ((line str)) -> (tuple i64 i64 i64 i64 i64)
+    (let* ((n (len line))
+           (ats (count-leading-at line 0 n)))
+      (if (or (fx< ats 2) (fx>= ats n) (not (fx= (byte line ats) 32)))
+        (vec 0 0 0 0 1)
+        (let* ((comb-cols (fx- ats 1))
+               (minus-pos (find-byte-in line 45 ats n))
+               (plus-pos (find-byte-in line 43 ats n)))
+          (if (fx< plus-pos 0)
+            (vec 0 0 0 0 1)
+            (let* ((new-r (diff-parse-range line (fx+ plus-pos 1) n))
+                   (old-r (if (and (fx= comb-cols 1) (fx>= minus-pos 0) (fx< minus-pos plus-pos))
+                            (diff-parse-range line (fx+ minus-pos 1) n)
+                            (cons 0 0))))
+              (if (fx< (car new-r) 0)
+                (vec 0 0 0 0 1)
+                (vec 1 (car new-r) (cdr old-r) (cdr new-r) comb-cols))))))))
+
+  ;; Classifies prefix of a combined-diff hunk line (first `cols` bytes):
+  ;; 1 = contains '+' (added in merge), 2 = all spaces (context), 3 = deleted/other.
+  (def- comb-prefix-kind ((line str) (i i64) (cols i64) (ln-len i64) (all-sp bool)) -> i64
+    (cond
+      ((fx>= i cols) (if all-sp 2 3))
+      ((fx>= i ln-len) (if all-sp 2 3))
+      (t
+       (let ((c (byte line i)))
+         (cond
+           ((fx= c 43) 1)
+           ((fx= c 32) (comb-prefix-kind line (fx+ i 1) cols ln-len all-sp))
+           ((fx= c 45) (comb-prefix-kind line (fx+ i 1) cols ln-len nil))
+           (t 0))))))
+
+  (def- parse-diff-header-line ((s str) (next-i i64) (n i64) (target-sfx str)
+                                (file-match bool) (line str) (ln-len i64)
+                                (acc (pvec i64))) -> (pvec i64)
+    (cond
+      ;; New file diff header resets hunk state
+      ((and (fx>= ln-len 11) (equal (sub line 0 11) "diff --git "))
+       (parse-diff-loop s next-i n target-sfx nil nil 0 0 0 1 acc))
+      ;; Target new-file header: `+++ b/path/to/file.aln` or `+++ "b/my dir/a.aln"`
+      ((and (fx>= ln-len 4) (equal (sub line 0 4) "+++ "))
+       (let* ((raw-p (trim-str (diff-strip-tab (sub line 4 ln-len))))
+              (unq (diff-unquote-path raw-p))
+              (p (diff-strip-prefix unq))
+              (matched (and (not (equal raw-p "/dev/null"))
+                            (path-matches-suffix? p target-sfx))))
+         (parse-diff-loop s next-i n target-sfx matched nil 0 0 0 1 acc)))
+      ;; Old-file header `--- `
+      ((and (fx>= ln-len 4) (equal (sub line 0 4) "--- "))
+       (parse-diff-loop s next-i n target-sfx file-match nil 0 0 0 1 acc))
+      ;; Hunk header `@@ ... @@` or combined merge hunk `@@@ ... @@@`
+      ((and (fx>= ln-len 4) (equal (sub line 0 2) "@@"))
+       (let ((hh (diff-parse-hunk-header line)))
+         (if (fx= (at hh 0) 1)
+           (let ((ns (at hh 1))
+                 (oc (at hh 2))
+                 (nc (at hh 3))
+                 (cc (at hh 4)))
+             (parse-diff-loop s next-i n target-sfx file-match
+                              (or (fx> oc 0) (fx> nc 0)) ns oc nc cc acc))
+           (parse-diff-loop s next-i n target-sfx file-match nil 0 0 0 1 acc))))
+      (t
+       (parse-diff-loop s next-i n target-sfx file-match nil 0 0 0 1 acc))))
 
   (def- parse-diff-loop ((s str) (i i64) (n i64) (target-sfx str)
                          (file-match bool) (in-hunk bool) (new-ln i64)
+                         (old-rem i64) (new-rem i64) (comb-cols i64)
                          (acc (pvec i64))) -> (pvec i64)
     (if (fx>= i n)
       acc
@@ -754,44 +1334,65 @@
              (next-i (if (fx< nl 0) n (fx+ nl 1)))
              (line (sub s i clean-en))
              (ln-len (len line)))
-        (cond
-          ;; New file diff header resets hunk state
-          ((and (fx>= ln-len 11) (equal (sub line 0 11) "diff --git "))
-           (parse-diff-loop s next-i n target-sfx nil nil 0 acc))
-          ;; Target new-file header: `+++ b/path/to/file.aln`
-          ((and (fx>= ln-len 4) (equal (sub line 0 4) "+++ "))
-           (let* ((raw-p (trim-str (diff-strip-tab (sub line 4 ln-len))))
-                  (p (diff-strip-prefix raw-p))
-                  (matched (and (not (equal raw-p "/dev/null"))
-                                (str-ends-with? p target-sfx))))
-             (parse-diff-loop s next-i n target-sfx matched nil 0 acc)))
-          ;; Old-file header `--- `
-          ((and (fx>= ln-len 4) (equal (sub line 0 4) "--- "))
-           (parse-diff-loop s next-i n target-sfx file-match nil 0 acc))
-          ;; Hunk header `@@ -a,b +c,d @@`
-          ((and (fx>= ln-len 4) (equal (sub line 0 3) "@@ "))
-           (let ((ns (diff-parse-hunk-new-start line)))
-             (if (fx>= ns 0)
-               (parse-diff-loop s next-i n target-sfx file-match t ns acc)
-               (parse-diff-loop s next-i n target-sfx file-match nil 0 acc))))
-          ;; Added line `+...` inside a matching file hunk
-          ((and in-hunk (fx>= ln-len 1) (fx= (byte line 0) 43))
-           (let ((acc2 (if (or file-match (fx= (len target-sfx) 0))
-                         (push-unique-line acc new-ln)
-                         acc)))
-             (parse-diff-loop s next-i n target-sfx file-match t (fx+ new-ln 1) acc2)))
-          ;; Context line ` ...` advances new line counter
-          ((and in-hunk (or (fx= ln-len 0) (fx= (byte line 0) 32)))
-           (parse-diff-loop s next-i n target-sfx file-match t (fx+ new-ln 1) acc))
-          ;; Deleted line `-...` or `\ No newline at end of file` keeps new-ln unchanged
-          (t
-           (parse-diff-loop s next-i n target-sfx file-match in-hunk new-ln acc))))))
+        (if (and in-hunk (or (fx> old-rem 0) (fx> new-rem 0)))
+          (cond
+            ((fx= comb-cols 1)
+             ;; Standard 2-way unified diff hunk body
+             (cond
+               ;; Added line `+...` (including `+++ `!) while new_rem > 0
+               ((and (fx> new-rem 0) (fx>= ln-len 1) (fx= (byte line 0) 43))
+                (let* ((acc2 (if (and (fx> new-ln 0) (or file-match (fx= (len target-sfx) 0)))
+                               (pvec-push acc new-ln)
+                               acc))
+                       (nr2 (fx- new-rem 1)))
+                  (parse-diff-loop s next-i n target-sfx file-match
+                                   (or (fx> old-rem 0) (fx> nr2 0)) (fx+ new-ln 1) old-rem nr2 1 acc2)))
+               ;; Deleted line `-...` (including `--- `!) while old_rem > 0
+               ((and (fx> old-rem 0) (fx>= ln-len 1) (fx= (byte line 0) 45))
+                (let ((or2 (fx- old-rem 1)))
+                  (parse-diff-loop s next-i n target-sfx file-match
+                                   (or (fx> or2 0) (fx> new-rem 0)) new-ln or2 new-rem 1 acc)))
+               ;; Context line ` ...` or empty line
+               ((or (fx= ln-len 0) (fx= (byte line 0) 32))
+                (let ((or2 (if (fx> old-rem 0) (fx- old-rem 1) 0))
+                      (nr2 (if (fx> new-rem 0) (fx- new-rem 1) 0)))
+                  (parse-diff-loop s next-i n target-sfx file-match
+                                   (or (fx> or2 0) (fx> nr2 0)) (fx+ new-ln 1) or2 nr2 1 acc)))
+               ;; `\ No newline at end of file`
+               ((and (fx>= ln-len 1) (fx= (byte line 0) 92))
+                (parse-diff-loop s next-i n target-sfx file-match in-hunk new-ln old-rem new-rem 1 acc))
+               ;; Non-hunk line (e.g. `diff --git ` or `@@ ` after short hunk): parse as header
+               (t (parse-diff-header-line s next-i n target-sfx file-match line ln-len acc))))
+            ;; Combined merge diff (`@@@ ... @@@`) hunk body
+            ((and (fx>= ln-len 1) (fx= (byte line 0) 92))
+             (parse-diff-loop s next-i n target-sfx file-match in-hunk new-ln old-rem new-rem comb-cols acc))
+            (t
+             (let ((ck (comb-prefix-kind line 0 comb-cols ln-len t)))
+               (cond
+                 ((and (fx= ck 1) (fx> new-rem 0))
+                  (let* ((acc2 (if (and (fx> new-ln 0) (or file-match (fx= (len target-sfx) 0)))
+                                 (pvec-push acc new-ln)
+                                 acc))
+                         (nr2 (fx- new-rem 1)))
+                    (parse-diff-loop s next-i n target-sfx file-match (fx> nr2 0)
+                                     (fx+ new-ln 1) 0 nr2 comb-cols acc2)))
+                 ((and (fx= ck 2) (fx> new-rem 0))
+                  (let ((nr2 (fx- new-rem 1)))
+                    (parse-diff-loop s next-i n target-sfx file-match (fx> nr2 0)
+                                     (fx+ new-ln 1) 0 nr2 comb-cols acc)))
+                 ((fx= ck 3)
+                  (parse-diff-loop s next-i n target-sfx file-match (fx> new-rem 0)
+                                   new-ln 0 new-rem comb-cols acc))
+                 (t (parse-diff-header-line s next-i n target-sfx file-match line ln-len acc))))))
+          ;; Outside active hunk: parse diff/file/hunk headers
+          (parse-diff-header-line s next-i n target-sfx file-match line ln-len acc)))))
 
-  ;; Parses a standard Unified Diff (e.g. `git diff -U0` or `git diff`) and returns
-  ;; the 1-based line numbers added/modified in `target-suffix` (or all files when "").
+  ;; Parses a Unified Diff (standard `git diff`, `-U0`, or combined merge `@@@`) and returns
+  ;; sorted, deduplicated 1-based line numbers added/modified in `target-suffix` (or all files when "").
   (def pit-parse-unified-diff ((diff-text str) (target-suffix str)) -> (pvec i64)
-    (let ((init-match (fx= (len target-suffix) 0)))
-      (parse-diff-loop diff-text 0 (len diff-text) target-suffix init-match nil 0 (pvec-empty))))
+    (let* ((init-match (fx= (len target-suffix) 0))
+           (raw (parse-diff-loop diff-text 0 (len diff-text) target-suffix init-match nil 0 0 0 1 (pvec-empty))))
+      (sort-dedup-i64 raw)))
 
   (def- i64-in-pvec? ((xs (pvec i64)) (v i64) (i i64) (n i64)) -> bool
     (cond
@@ -799,14 +1400,20 @@
       ((fx= (pvec-ref xs i) v) t)
       (t (i64-in-pvec? xs v (fx+ i 1) n))))
 
-  (def- filter-lines-loop ((sites (pvec MutantSite)) (lines (pvec i64))
+  (def- str-in-pvec? ((xs (pvec str)) (v str) (i i64) (n i64)) -> bool
+    (cond
+      ((fx>= i n) nil)
+      ((equal (pvec-ref xs i) v) t)
+      (t (str-in-pvec? xs v (fx+ i 1) n))))
+
+  (def- filter-lines-loop ((sites (pvec MutantSite)) (sorted-lines (pvec i64))
                            (i i64) (n i64) (ln-n i64) (acc (pvec MutantSite))) -> (pvec MutantSite)
     (if (fx>= i n)
       acc
       (let ((ms (pvec-ref sites i)))
-        (if (i64-in-pvec? lines (mutantsite-line ms) 0 ln-n)
+        (if (bsearch-i64? sorted-lines (mutantsite-line ms) 0 ln-n)
           (let ((nid (fx+ (pvec-len acc) 1)))
-            (filter-lines-loop sites lines (fx+ i 1) n ln-n
+            (filter-lines-loop sites sorted-lines (fx+ i 1) n ln-n
               (pvec-push acc
                 (make-mutantsite nid (mutantsite-kind ms) (mutantsite-line ms) (mutantsite-col ms)
                                  (mutantsite-start ms) (mutantsite-end ms)
@@ -814,14 +1421,16 @@
                                  (mutantsite-fn-name ms) (mutantsite-schemata-safe ms)
                                  (mutantsite-expr-start ms) (mutantsite-expr-end ms)
                                  (mutantsite-expr-repl ms)))))
-          (filter-lines-loop sites lines (fx+ i 1) n ln-n acc)))))
+          (filter-lines-loop sites sorted-lines (fx+ i 1) n ln-n acc)))))
 
   ;; Retains only mutants whose 1-based line number appears in `lines` (renumbered 1..K).
+  ;; Fail-closed: empty `lines` returns empty pvec! O((L + M) log L).
   (def pit-filter-lines ((sites (pvec MutantSite)) (lines (pvec i64))) -> (pvec MutantSite)
     (let ((ln-n (pvec-len lines)))
       (if (fx<= ln-n 0)
-        sites
-        (filter-lines-loop sites lines 0 (pvec-len sites) ln-n (pvec-empty)))))
+        (pvec-empty)
+        (let ((sorted (sort-dedup-i64 lines)))
+          (filter-lines-loop sites sorted 0 (pvec-len sites) (pvec-len sorted) (pvec-empty))))))
 
   (def- filter-kinds-loop ((sites (pvec MutantSite)) (kinds (pvec i64))
                            (i i64) (n i64) (kn i64) (acc (pvec MutantSite))) -> (pvec MutantSite)
@@ -841,11 +1450,37 @@
           (filter-kinds-loop sites kinds (fx+ i 1) n kn acc)))))
 
   ;; Retains only mutants whose family kind appears in `kinds` (renumbered 1..K).
+  ;; Fail-closed: empty `kinds` returns empty pvec!
   (def pit-filter-kinds ((sites (pvec MutantSite)) (kinds (pvec i64))) -> (pvec MutantSite)
     (let ((kn (pvec-len kinds)))
       (if (fx<= kn 0)
-        sites
+        (pvec-empty)
         (filter-kinds-loop sites kinds 0 (pvec-len sites) kn (pvec-empty)))))
+
+  (def- filter-fns-loop ((sites (pvec MutantSite)) (fns (pvec str))
+                         (i i64) (n i64) (fn-n i64) (acc (pvec MutantSite))) -> (pvec MutantSite)
+    (if (fx>= i n)
+      acc
+      (let ((ms (pvec-ref sites i)))
+        (if (str-in-pvec? fns (mutantsite-fn-name ms) 0 fn-n)
+          (let ((nid (fx+ (pvec-len acc) 1)))
+            (filter-fns-loop sites fns (fx+ i 1) n fn-n
+              (pvec-push acc
+                (make-mutantsite nid (mutantsite-kind ms) (mutantsite-line ms) (mutantsite-col ms)
+                                 (mutantsite-start ms) (mutantsite-end ms)
+                                 (mutantsite-orig ms) (mutantsite-repl ms)
+                                 (mutantsite-fn-name ms) (mutantsite-schemata-safe ms)
+                                 (mutantsite-expr-start ms) (mutantsite-expr-end ms)
+                                 (mutantsite-expr-repl ms)))))
+          (filter-fns-loop sites fns (fx+ i 1) n fn-n acc)))))
+
+  ;; Retains only mutants inside one of the named functions `fns` (renumbered 1..K).
+  ;; Fail-closed: empty `fns` returns empty pvec!
+  (def pit-filter-fns ((sites (pvec MutantSite)) (fns (pvec str))) -> (pvec MutantSite)
+    (let ((fn-n (pvec-len fns)))
+      (if (fx<= fn-n 0)
+        (pvec-empty)
+        (filter-fns-loop sites fns 0 (pvec-len sites) fn-n (pvec-empty)))))
 
   ;; ------------------------------------------------------------------
   ;; Phase 6: Single-Mutant Patcher & Full-Call Multi-Wave Mutant Schemata
@@ -861,12 +1496,6 @@
         ((not (equal (sub src st en) (mutantsite-orig site))) "")
         (t (cat (sub src 0 st) (mutantsite-repl site) (sub src en n))))))
 
-  ;; Full-Call Multi-Wave Mutant Schemata:
-  ;; Wraps ALL 6 mutator families (boundary, cond_neg, arith, bitwise, bool_const, branch)
-  ;; using their enclosing expression span `[expr-start, expr-end)` -> `expr-repl`.
-  ;; Multiple mutations sharing the exact same span fuse into a single `(cond ...)` chain;
-  ;; nested inner sites that overlap an emitted outer span are returned in `deferred`
-  ;; so callers achieve 100% coverage in just 1-3 compiles with strictly O(N) code size!
   (def- push-str-bytes ((sb !strbuf) (s str) (i i64) (n i64)) -> !strbuf
     (if (fx>= i n)
       sb
@@ -891,52 +1520,69 @@
                                        (pvec-push emitted-sites ms) (cat acc cl)))
           (vec j emitted-sites acc)))))
 
-  (def- emit-schemata-wave-loop ((src str) (slen i64) (sites (pvec MutantSite)) (id-expr str)
-                                 (i i64) (n i64) (cursor i64)
-                                 (emitted (pvec MutantSite)) (deferred (pvec MutantSite))
-                                 (sb !strbuf))
-    -> (tuple str (pvec MutantSite) (pvec MutantSite))
+  (def- emit-schemata-wave-ex-loop ((src str) (slen i64) (sites (pvec MutantSite)) (id-expr str)
+                                    (i i64) (n i64) (cursor i64)
+                                    (emitted (pvec MutantSite)) (deferred (pvec MutantSite))
+                                    (unschematable (pvec MutantSite)) (sb !strbuf))
+    -> (tuple str (pvec MutantSite) (pvec MutantSite) (pvec MutantSite))
     (if (fx>= i n)
       (let (((sb-end !strbuf) (push-slice sb src cursor slen)))
-        (vec (strbuf-to-str sb-end) emitted deferred))
+        (vec (strbuf-to-str sb-end) emitted deferred unschematable))
       (let* ((ms (pvec-ref sites i))
              (est (mutantsite-expr-start ms))
-             (een (mutantsite-expr-end ms)))
-        (if (and (mutantsite-schemata-safe ms)
-                 (fx>= est cursor) (fx<= een slen) (fx< est een))
-          (let* ((grp (collect-same-expr-clauses sites id-expr i n est een emitted ""))
-                 (next-i (at grp 0))
-                 (em2 (at grp 1))
-                 (clauses (at grp 2))
-                 (orig-expr (sub src est een))
-                 (cnt (fx- (pvec-len em2) (pvec-len emitted)))
-                 (wrap (if (fx= cnt 1)
-                         (cat "(if (fx= " id-expr " " (number-to-string (mutantsite-id ms))
-                              ") " (mutantsite-expr-repl ms) " " orig-expr ")")
-                         (cat "(cond " clauses "(t " orig-expr "))")))
-                 ((sb1 !strbuf) (push-slice sb src cursor est))
-                 ((sb2 !strbuf) (push-str-bytes sb1 wrap 0 (len wrap))))
-            (emit-schemata-wave-loop src slen sites id-expr next-i n een em2 deferred sb2))
-          (emit-schemata-wave-loop src slen sites id-expr (fx+ i 1) n cursor
-                                   emitted (pvec-push deferred ms) sb)))))
+             (een (mutantsite-expr-end ms))
+             (span-valid (and (mutantsite-schemata-safe ms)
+                              (fx>= est 0) (fx<= een slen) (fx< est een))))
+        (cond
+          ((not span-valid)
+           ;; Non-schemata-safe or OOB site: never put in `deferred` (prevents infinite wave loops!)
+           (emit-schemata-wave-ex-loop src slen sites id-expr (fx+ i 1) n cursor
+                                       emitted deferred (pvec-push unschematable ms) sb))
+          ((fx>= est cursor)
+           (let* ((grp (collect-same-expr-clauses sites id-expr i n est een emitted ""))
+                  (next-i (at grp 0))
+                  (em2 (at grp 1))
+                  (clauses (at grp 2))
+                  (orig-expr (sub src est een))
+                  (cnt (fx- (pvec-len em2) (pvec-len emitted)))
+                  (wrap (if (fx= cnt 1)
+                          (cat "(if (fx= " id-expr " " (number-to-string (mutantsite-id ms))
+                               ") " (mutantsite-expr-repl ms) " " orig-expr ")")
+                          (cat "(cond " clauses "(t " orig-expr "))")))
+                  ((sb1 !strbuf) (push-slice sb src cursor est))
+                  ((sb2 !strbuf) (push-str-bytes sb1 wrap 0 (len wrap))))
+             (emit-schemata-wave-ex-loop src slen sites id-expr next-i n een em2 deferred unschematable sb2)))
+          (t
+           ;; Overlapping schemata-safe site: defer to next wave (guaranteed strict progress!)
+           (emit-schemata-wave-ex-loop src slen sites id-expr (fx+ i 1) n cursor
+                                       emitted (pvec-push deferred ms) unschematable sb))))))
 
-  ;; Emits one conflict-free wave of Full-Call Mutant Schemata covering ALL 6 mutator families.
-  ;; Returns `(vec schemata-src emitted-sites deferred-sites)`.
-  (def pit-emit-schemata-wave ((src str) (sites (pvec MutantSite)) (id-expr str))
-    -> (tuple str (pvec MutantSite) (pvec MutantSite))
+  ;; Emits one conflict-free wave of Full-Call Mutant Schemata, separating `unschematable`
+  ;; sites so callers can run them via single-mutant patch without infinite deferral.
+  ;; Returns `(vec schemata-src emitted-sites deferred-sites unschematable-sites)`.
+  (def pit-emit-schemata-wave-ex ((src str) (sites (pvec MutantSite)) (id-expr str))
+    -> (tuple str (pvec MutantSite) (pvec MutantSite) (pvec MutantSite))
     (let* ((slen (len src))
            ((sb !strbuf) (strbuf-new (fx+ slen 512))))
-      (emit-schemata-wave-loop src slen sites id-expr 0 (pvec-len sites) 0
-                               (pvec-empty) (pvec-empty) sb)))
+      (emit-schemata-wave-ex-loop src slen sites id-expr 0 (pvec-len sites) 0
+                                  (pvec-empty) (pvec-empty) (pvec-empty) sb)))
 
-  ;; Emits a 1-compile Mutant Schemata source string for all non-overlapping sites across all 6 families.
+  ;; Emits one conflict-free wave of Full-Call Mutant Schemata covering schemata-safe sites.
+  ;; Returns `(vec schemata-src emitted-sites deferred-sites)` where `deferred` only holds
+  ;; overlapping schemata-safe sites (strict wave progress guaranteed).
+  (def pit-emit-schemata-wave ((src str) (sites (pvec MutantSite)) (id-expr str))
+    -> (tuple str (pvec MutantSite) (pvec MutantSite))
+    (let ((w (pit-emit-schemata-wave-ex src sites id-expr)))
+      (vec (at w 0) (at w 1) (at w 2))))
+
+  ;; Emits a 1-compile Mutant Schemata source string for all non-overlapping schemata-safe sites.
   ;; Returns `(schemata-src . emitted-count)`.
   (def pit-emit-schemata ((src str) (sites (pvec MutantSite)) (id-expr str)) -> (pair str i64)
-    (let ((w (pit-emit-schemata-wave src sites id-expr)))
+    (let ((w (pit-emit-schemata-wave-ex src sites id-expr)))
       (cons (at w 0) (pvec-len (at w 1)))))
 
   ;; ------------------------------------------------------------------
-  ;; Phase 7: Scoring, Ratchet & Deterministic JSON / Markdown Reports
+  ;; Phase 7: Scoring, Unviable Guard, Source Context & Baseline Parser
   ;; ------------------------------------------------------------------
   (def- score-loop ((outs (pvec MutantOutcome)) (i i64) (n i64)
                     (k i64) (s i64) (tm i64) (uv i64) (eq i64)) -> (tuple i64 i64 i64 i64 i64)
@@ -952,9 +1598,9 @@
           (t (score-loop outs (fx+ i 1) n k s tm (fx+ uv 1) eq))))))
 
   ;; Computes PITest Mutation Score in basis points (0..10000; 10000 = 100.00%).
-  ;; TIMEOUT counts as KILLED (standard PITest semantics: infinite-loop mutant caught!).
-  ;; Denominator = killed + timeout + survived (excludes unviable & equivalent).
-  ;; `min-score-bps`: required minimum mutation score in basis points (e.g., 8000 = 80.00%).
+  ;; TIMEOUT counts as KILLED. Denominator = killed + timeout + survived.
+  ;; Fail-closed: when total > 0 and denom == 0 (100% unviable/equivalent), score-bps = 0
+  ;; and meets-threshold = nil (NEVER fakes 100.00% PASS!). Empty total == 0 stays 10000.
   (def pit-score-outcomes ((outs (pvec MutantOutcome)) (min-score-bps i64)) -> PitSummary
     (let* ((n (pvec-len outs))
            (cnt (score-loop outs 0 n 0 0 0 0 0))
@@ -965,11 +1611,186 @@
            (eq (at cnt 4))
            (caught (fx+ k tm))
            (denom (fx+ caught s))
-           (bps (if (fx<= denom 0) 10000 (fx/ (fx* caught 10000) denom)))
-           (ok (fx>= bps min-score-bps)))
+           (bps (cond
+                  ((fx<= n 0) 10000)
+                  ((fx<= denom 0) 0)
+                  (t (fx/ (fx* caught 10000) denom))))
+           (ok (cond
+                 ((fx<= n 0) (fx>= bps min-score-bps))
+                 ((fx<= denom 0) nil)
+                 (t (fx>= bps min-score-bps)))))
       (make-pitsummary n k s tm uv eq bps ok)))
 
-  ;; Escapes a string safely for RFC 8259 JSON output.
+  ;; True iff total > 0 and 0 viable outcomes exist (100% unviable/equivalent fail-closed guard).
+  (def pit-all-unviable? ((sum PitSummary)) -> bool
+    (let ((viable (fx+ (fx+ (pitsummary-killed sum) (pitsummary-timeout sum))
+                       (pitsummary-survived sum))))
+      (and (fx> (pitsummary-total sum) 0) (fx<= viable 0))))
+
+  ;; Returns unviable percentage in basis points (0..10000).
+  (def pit-unviable-rate-bps ((sum PitSummary)) -> i64
+    (let ((tot (pitsummary-total sum)))
+      (if (fx<= tot 0)
+        0
+        (fx/ (fx* (pitsummary-unviable sum) 10000) tot))))
+
+  ;; Extracts the trimmed source line containing `byte-pos`, capped at `max-len` (default/max 240B).
+  (def- find-line-start ((src str) (i i64)) -> i64
+    (cond
+      ((fx<= i 0) 0)
+      ((fx= (byte src (fx- i 1)) 10) i)
+      (t (find-line-start src (fx- i 1)))))
+
+  (def- find-line-end ((src str) (i i64) (n i64)) -> i64
+    (cond
+      ((fx>= i n) n)
+      ((or (fx= (byte src i) 10) (fx= (byte src i) 13)) i)
+      (t (find-line-end src (fx+ i 1) n))))
+
+  ;; Backs off from UTF-8 continuation bytes (0x80..0xBF) so truncation never splits a codepoint.
+  (def- utf8-safe-cut ((s str) (cut i64)) -> i64
+    (if (and (fx> cut 0)
+             (fx= (fxand (byte s cut) 192) 128))
+      (utf8-safe-cut s (fx- cut 1))
+      cut))
+
+  (def pit-extract-source-line ((src str) (byte-pos i64) (max-len i64)) -> str
+    (let ((n (len src)))
+      (if (or (fx<= n 0) (fx< byte-pos 0) (fx> byte-pos n))
+        ""
+        (let* ((pos (if (fx= byte-pos n) (fx- n 1) byte-pos))
+               (ls (find-line-start src pos))
+               (le (find-line-end src pos n))
+               (trimmed (trim-str (sub src ls le)))
+               (tlen (len trimmed))
+               (cap (cond
+                      ((fx<= max-len 0) 240)
+                      ((fx> max-len 240) 240)
+                      (t max-len))))
+          (cond
+            ((fx<= tlen cap) trimmed)
+            ((fx<= cap 3) (sub trimmed 0 (utf8-safe-cut trimmed cap)))
+            (t
+             (cat (sub trimmed 0 (utf8-safe-cut trimmed (fx- cap 3))) "...")))))))
+
+  ;; Zero-dep top-level JSON extractor for PitBaseline (`score_bps`/`mutation_score_pct`, `survived`, `suppressed`).
+  (def- skip-json-ws ((s str) (i i64) (n i64)) -> i64
+    (if (and (fx< i n) (ws-byte? (byte s i)))
+      (skip-json-ws s (fx+ i 1) n)
+      i))
+
+  (def- skip-json-str ((s str) (i i64) (n i64)) -> i64
+    (if (fx>= i n)
+      n
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 92) (if (fx< (fx+ i 1) n) (skip-json-str s (fx+ i 2) n) n))
+          ((fx= c 34) (fx+ i 1))
+          (t (skip-json-str s (fx+ i 1) n))))))
+
+  ;; Scans a JSON object at brace depth 1 for top-level `"key": <val>` returning start index of `<val>` or -1.
+  (def- find-json-top-key-loop ((s str) (n i64) (key str) (i i64) (depth i64)) -> i64
+    (if (fx>= i n)
+      -1
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 34)
+           (let ((en (skip-json-str s (fx+ i 1) n)))
+             (if (and (fx= depth 1) (equal (sub s (fx+ i 1) (fx- en 1)) key))
+               (let ((col (skip-json-ws s en n)))
+                 (if (and (fx< col n) (fx= (byte s col) 58))
+                   (skip-json-ws s (fx+ col 1) n)
+                   (find-json-top-key-loop s n key en depth)))
+               (find-json-top-key-loop s n key en depth))))
+          ((or (fx= c 123) (fx= c 91))
+           (find-json-top-key-loop s n key (fx+ i 1) (fx+ depth 1)))
+          ((or (fx= c 125) (fx= c 93))
+           (find-json-top-key-loop s n key (fx+ i 1) (fx- depth 1)))
+          (t (find-json-top-key-loop s n key (fx+ i 1) depth))))))
+
+  ;; Parses a decimal percentage like `75.00`, `100`, `85.5` into basis points `7500`, `10000`, `8550` (or -1).
+  (def- parse-pct-to-bps ((s str) (pos i64) (n i64)) -> i64
+    (let* ((wp (diff-parse-uint s pos n 0 nil))
+           (whole (car wp))
+           (after (cdr wp)))
+      (cond
+        ((or (fx< whole 0) (fx> whole 100)) -1)
+        ((and (fx< after n) (fx= (byte s after) 46))
+         (let* ((p1 (fx+ after 1))
+                (d1 (if (and (fx< p1 n) (fx>= (byte s p1) 48) (fx<= (byte s p1) 57))
+                      (fx- (byte s p1) 48)
+                      -1))
+                (p2 (fx+ after 2))
+                (d2 (if (and (fx>= d1 0) (fx< p2 n) (fx>= (byte s p2) 48) (fx<= (byte s p2) 57))
+                      (fx- (byte s p2) 48)
+                      0)))
+           (if (fx< d1 0)
+             -1
+             (fx+ (fx* whole 100) (fx+ (fx* d1 10) d2)))))
+        (t (fx* whole 100)))))
+
+  (def pit-parse-baseline-json ((js str)) -> PitBaseline
+    (let* ((tr (trim-str js))
+           (n (len tr)))
+      (if (or (fx< n 2) (not (fx= (byte tr 0) 123)) (not (fx= (byte tr (fx- n 1)) 125)))
+        (make-pitbaseline nil 0 0 0)
+        (let* ((bps-pos (find-json-top-key-loop tr n "score_bps" 0 0))
+               (pct-pos (find-json-top-key-loop tr n "mutation_score_pct" 0 0))
+               (surv-pos (find-json-top-key-loop tr n "survived" 0 0))
+               (sup-pos (find-json-top-key-loop tr n "suppressed" 0 0))
+               (bps (cond
+                      ((fx>= bps-pos 0) (car (diff-parse-uint tr bps-pos n 0 nil)))
+                      ((fx>= pct-pos 0) (parse-pct-to-bps tr pct-pos n))
+                      (t -1)))
+               (surv (if (fx>= surv-pos 0) (car (diff-parse-uint tr surv-pos n 0 nil)) -1))
+               (sup (if (fx>= sup-pos 0) (car (diff-parse-uint tr sup-pos n 0 nil)) 0)))
+          (if (and (fx>= bps 0) (fx<= bps 10000) (fx>= surv 0) (fx>= sup 0))
+            (make-pitbaseline t bps surv sup)
+            (make-pitbaseline nil 0 0 0))))))
+
+  ;; True iff current `sum` satisfies baseline ratchet within `max-drop-bps` (and is not all-unviable).
+  (def pit-baseline-check ((sum PitSummary) (base PitBaseline) (max-drop-bps i64)) -> bool
+    (cond
+      ((pit-all-unviable? sum) nil)
+      ((not (pitbaseline-valid base)) t)
+      (t (fx>= (pitsummary-score-bps sum) (fx- (pitbaseline-score-bps base) max-drop-bps)))))
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 8: RFC 8259 / Strict-UTF-8 JSON, Markdown & SARIF 2.1.0 Reports
+  ;; ------------------------------------------------------------------
+  (def- hex-digit-byte ((v i64)) -> i64
+    (if (fx< v 10) (fx+ 48 v) (fx+ 87 v)))
+
+  (def- push-u00xx ((sb !strbuf) (c i64)) -> !strbuf
+    (let* (((sb1 !strbuf) (push-str-bytes sb "\\u00" 0 4))
+           ((sb2 !strbuf) (strbuf-push-byte! sb1 (hex-digit-byte (fxand (fxshr c 4) 15)))))
+      (strbuf-push-byte! sb2 (hex-digit-byte (fxand c 15)))))
+
+  (def- utf8-cont? ((b i64)) -> bool
+    (and (fx>= b 128) (fx<= b 191)))
+
+  ;; Validates UTF-8 sequence length starting at `i` (0 if invalid/truncated).
+  (def- valid-utf8-seq-len ((s str) (i i64) (n i64)) -> i64
+    (let ((c0 (byte s i)))
+      (cond
+        ((and (fx>= c0 194) (fx<= c0 223) (fx< (fx+ i 1) n)
+              (utf8-cont? (byte s (fx+ i 1))))
+         2)
+        ((and (fx>= c0 224) (fx<= c0 239) (fx< (fx+ i 2) n)
+              (utf8-cont? (byte s (fx+ i 1))) (utf8-cont? (byte s (fx+ i 2)))
+              (not (and (fx= c0 224) (fx< (byte s (fx+ i 1)) 160)))
+              (not (and (fx= c0 237) (fx>= (byte s (fx+ i 1)) 160))))
+         3)
+        ((and (fx>= c0 240) (fx<= c0 244) (fx< (fx+ i 3) n)
+              (utf8-cont? (byte s (fx+ i 1))) (utf8-cont? (byte s (fx+ i 2)))
+              (utf8-cont? (byte s (fx+ i 3)))
+              (not (and (fx= c0 240) (fx< (byte s (fx+ i 1)) 144)))
+              (not (and (fx= c0 244) (fx>= (byte s (fx+ i 1)) 144))))
+         4)
+        (t 0))))
+
+  ;; Escapes a string strictly for RFC 8259 JSON & valid UTF-8 output (all control chars < 32
+  ;; and invalid high bytes >= 128 emit `\u00XX`; valid UTF-8 sequences pass through intact).
   (def- push-json-esc-loop ((sb !strbuf) (s str) (i i64) (n i64)) -> !strbuf
     (if (fx>= i n)
       sb
@@ -977,11 +1798,18 @@
         (cond
           ((fx= c 34) (push-json-esc-loop (push-str-bytes sb "\\\"" 0 2) s (fx+ i 1) n))
           ((fx= c 92) (push-json-esc-loop (push-str-bytes sb "\\\\" 0 2) s (fx+ i 1) n))
-          ((fx= c 10) (push-json-esc-loop (push-str-bytes sb "\\n" 0 2) s (fx+ i 1) n))
-          ((fx= c 13) (push-json-esc-loop (push-str-bytes sb "\\r" 0 2) s (fx+ i 1) n))
+          ((fx= c 8) (push-json-esc-loop (push-str-bytes sb "\\b" 0 2) s (fx+ i 1) n))
           ((fx= c 9) (push-json-esc-loop (push-str-bytes sb "\\t" 0 2) s (fx+ i 1) n))
-          ((fx< c 32) (push-json-esc-loop (push-str-bytes sb " " 0 1) s (fx+ i 1) n))
-          (t (push-json-esc-loop (strbuf-push-byte! sb c) s (fx+ i 1) n))))))
+          ((fx= c 10) (push-json-esc-loop (push-str-bytes sb "\\n" 0 2) s (fx+ i 1) n))
+          ((fx= c 12) (push-json-esc-loop (push-str-bytes sb "\\f" 0 2) s (fx+ i 1) n))
+          ((fx= c 13) (push-json-esc-loop (push-str-bytes sb "\\r" 0 2) s (fx+ i 1) n))
+          ((fx< c 32) (push-json-esc-loop (push-u00xx sb c) s (fx+ i 1) n))
+          ((fx< c 128) (push-json-esc-loop (strbuf-push-byte! sb c) s (fx+ i 1) n))
+          (t
+           (let ((ulen (valid-utf8-seq-len s i n)))
+             (if (fx> ulen 0)
+               (push-json-esc-loop (push-slice sb s i (fx+ i ulen)) s (fx+ i ulen) n)
+               (push-json-esc-loop (push-u00xx sb c) s (fx+ i 1) n))))))))
 
   (def- json-quote ((s str)) -> str
     (let* (((sb0 !strbuf) (strbuf-new (fx+ (len s) 8)))
@@ -995,6 +1823,32 @@
            (frac (fxmod bps 100))
            (fstr (if (fx< frac 10) (cat "0" (number-to-string frac)) (number-to-string frac))))
       (cat (number-to-string whole) "." fstr)))
+
+  ;; Sanitizes text for Markdown inline-code table cells: collapses newlines/CR/tabs to single
+  ;; spaces, escapes `|`, replaces `` ` `` with `'`, and caps length at 160 bytes.
+  (def- md-clean-cell-loop ((s str) (i i64) (n i64) (prev-sp bool) (out-len i64) (sb !strbuf)) -> str
+    (cond
+      ((fx>= i n) (strbuf-to-str sb))
+      ((fx>= out-len 157) (strbuf-to-str (push-str-bytes sb "..." 0 3)))
+      (t
+       (let ((c (byte s i)))
+         (cond
+           ((or (fx= c 10) (fx= c 13) (fx= c 9) (fx= c 32))
+            (if prev-sp
+              (md-clean-cell-loop s (fx+ i 1) n t out-len sb)
+              (md-clean-cell-loop s (fx+ i 1) n t (fx+ out-len 1) (strbuf-push-byte! sb 32))))
+           ((fx= c 124) ;; '|' -> '\|'
+            (md-clean-cell-loop s (fx+ i 1) n nil (fx+ out-len 2) (push-str-bytes sb "\\|" 0 2)))
+           ((fx= c 96) ;; '`' -> '\''
+            (md-clean-cell-loop s (fx+ i 1) n nil (fx+ out-len 1) (strbuf-push-byte! sb 39)))
+           (t
+            (md-clean-cell-loop s (fx+ i 1) n nil (fx+ out-len 1) (strbuf-push-byte! sb c))))))))
+
+  (def- md-clean-cell ((s str)) -> str
+    (let* ((tr (trim-str s))
+           (n (len tr))
+           ((sb !strbuf) (strbuf-new (fx+ n 16))))
+      (md-clean-cell-loop tr 0 n nil 0 sb)))
 
   (def- site-to-json ((ms MutantSite)) -> str
     (cat "{\"id\":" (number-to-string (mutantsite-id ms))
@@ -1035,7 +1889,7 @@
             (survived-json-loop outs (fx+ i 1) n (fx+ emitted 1) sb2))
           (survived-json-loop outs (fx+ i 1) n emitted sb)))))
 
-  ;; Serializes PitSummary + survived mutants list to deterministic JSON.
+  ;; Serializes PitSummary + survived mutants list to deterministic JSON (v1 compatible).
   (def pit-summary-to-json ((target str) (sum PitSummary) (outs (pvec MutantOutcome))) -> str
     (let* (((sb0 !strbuf) (strbuf-new 256))
            ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
@@ -1058,17 +1912,17 @@
         (if (fx= (mutantoutcome-status mo) (PIT-STATUS-SURVIVED))
           (let* ((ms (mutantoutcome-site mo))
                  (row (cat "| #" (number-to-string (mutantsite-id ms))
-                           " | `" (mutantsite-fn-name ms) "`"
+                           " | `" (md-clean-cell (mutantsite-fn-name ms)) "`"
                            " | L" (number-to-string (mutantsite-line ms)) ":" (number-to-string (mutantsite-col ms))
                            " | `" (pit-kind-name (mutantsite-kind ms)) "`"
-                           " | `" (mutantsite-orig ms) "` -> `" (mutantsite-repl ms) "` |\n"))
+                           " | `" (md-clean-cell (mutantsite-orig ms)) "` -> `" (md-clean-cell (mutantsite-repl ms)) "` |\n"))
                  ((sb1 !strbuf) (push-str-bytes sb row 0 (len row))))
             (survived-md-loop outs (fx+ i 1) n sb1))
           (survived-md-loop outs (fx+ i 1) n sb)))))
 
-  ;; Serializes PitSummary + survived mutants table to Markdown.
+  ;; Serializes PitSummary + survived mutants table to Markdown (v1 compatible, sanitized cells).
   (def pit-summary-to-markdown ((target str) (sum PitSummary) (outs (pvec MutantOutcome))) -> str
-    (let* ((hdr (cat "## Alien-PIT Mutation Report: `" target "`\n\n"
+    (let* ((hdr (cat "## Alien-PIT Mutation Report: `" (md-clean-cell target) "`\n\n"
                      "- **Mutation Score**: **" (fmt-bps (pitsummary-score-bps sum)) "%** ("
                      (if (pitsummary-meets-threshold sum) "PASS" "FAIL") ")\n"
                      "- **Total**: " (number-to-string (pitsummary-total sum))
@@ -1077,13 +1931,28 @@
                      " | **Survived**: " (number-to-string (pitsummary-survived sum))
                      " | **Unviable**: " (number-to-string (pitsummary-unviable sum)) "\n"))
            (s-cnt (pitsummary-survived sum)))
-      (if (fx<= s-cnt 0)
-        (cat hdr "\nAll viable mutants killed (0 survivors).\n")
-        (let* (((sb0 !strbuf) (strbuf-new 256))
-               (tbl-hdr "\n### Survived Mutants\n\n| ID | Function | Location | Family | Mutation |\n|---|---|---|---|---|\n")
-               ((sb1 !strbuf) (push-str-bytes sb0 tbl-hdr 0 (len tbl-hdr)))
-               (rows (survived-md-loop outs 0 (pvec-len outs) sb1)))
-          (cat hdr rows)))))
+      (cond
+        ((pit-all-unviable? sum)
+         (cat hdr "\nWARNING: 100% of mutants were unviable/equivalent (fail-closed FAIL).\n"))
+        ((fx<= s-cnt 0)
+         (cat hdr "\nAll viable mutants killed (0 survivors).\n"))
+        (t
+         (let* (((sb0 !strbuf) (strbuf-new 256))
+                (tbl-hdr "\n### Survived Mutants\n\n| ID | Function | Location | Family | Mutation |\n|---|---|---|---|---|\n")
+                ((sb1 !strbuf) (push-str-bytes sb0 tbl-hdr 0 (len tbl-hdr)))
+                (rows (survived-md-loop outs 0 (pvec-len outs) sb1)))
+           (cat hdr rows))))))
+
+  ;; SARIF 2.1.0 driver.rules array covering all 6 mutator families.
+  (def- sarif-driver-rules-json () -> str
+    (cat "["
+         "{\"id\":\"alien-pit/boundary\",\"name\":\"BoundaryMutation\",\"shortDescription\":{\"text\":\"Survived boundary comparison mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/cond_neg\",\"name\":\"ConditionalNegationMutation\",\"shortDescription\":{\"text\":\"Survived conditional negation or boolean combinator mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/arith\",\"name\":\"ArithmeticMutation\",\"shortDescription\":{\"text\":\"Survived arithmetic operator mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/bitwise\",\"name\":\"BitwiseMutation\",\"shortDescription\":{\"text\":\"Survived bitwise operator mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/bool_const\",\"name\":\"BooleanConstantMutation\",\"shortDescription\":{\"text\":\"Survived boolean constant mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/branch\",\"name\":\"BranchForceMutation\",\"shortDescription\":{\"text\":\"Survived branch condition force mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}}"
+         "]"))
 
   (def- sarif-result-json ((target str) (ms MutantSite)) -> str
     (let* ((kname (pit-kind-name (mutantsite-kind ms)))
@@ -1109,14 +1978,390 @@
             (sarif-results-loop target outs (fx+ i 1) n (fx+ emitted 1) sb2))
           (sarif-results-loop target outs (fx+ i 1) n emitted sb)))))
 
-  ;; Serializes survived mutants to SARIF 2.1.0 for GitHub Code Scanning / PR annotations.
+  ;; Serializes survived mutants to SARIF 2.1.0 with full tool.driver.rules (v1 compatible).
   (def pit-summary-to-sarif ((target str) (sum PitSummary) (outs (pvec MutantOutcome))) -> str
     (let* (((sb0 !strbuf) (strbuf-new 256))
            ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
            (results (sarif-results-loop target outs 0 (pvec-len outs) 0 sb1)))
-      (cat "{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"alien-pit\",\"version\":\"0.2.0\",\"informationUri\":\"https://github.com/AIKitLLC/alien-pit\"}},\"properties\":{\"mutationScorePct\":"
+      (cat "{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"alien-pit\",\"version\":\"0.2.0\",\"informationUri\":\"https://github.com/AIKitLLC/alien-pit\",\"rules\":"
+           (sarif-driver-rules-json)
+           "}},\"properties\":{\"mutationScorePct\":"
            (fmt-bps (pitsummary-score-bps sum))
            ",\"killed\":" (number-to-string (pitsummary-killed sum))
            ",\"timeout\":" (number-to-string (pitsummary-timeout sum))
            ",\"survived\":" (number-to-string (pitsummary-survived sum))
-           "},\"results\":" results "}]}"))))
+           "},\"results\":" results "}]}")))
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 9: Agentic DX v2 Reports & Directory Hotspot Ranking
+  ;; ------------------------------------------------------------------
+  (def- repro-hint-for ((ms MutantSite)) -> str
+    (cat "--lines " (number-to-string (mutantsite-line ms))
+         " --kinds " (pit-kind-name (mutantsite-kind ms))))
+
+  (def- kind-stats-loop ((outs (pvec MutantOutcome)) (kind i64) (i i64) (n i64)
+                         (tot i64) (k i64) (tm i64) (s i64) (uv i64)) -> (tuple i64 i64 i64 i64 i64)
+    (if (fx>= i n)
+      (vec tot k tm s uv)
+      (let* ((mo (pvec-ref outs i))
+             (ms (mutantoutcome-site mo)))
+        (if (not (fx= (mutantsite-kind ms) kind))
+          (kind-stats-loop outs kind (fx+ i 1) n tot k tm s uv)
+          (let ((st (mutantoutcome-status mo)))
+            (cond
+              ((fx= st (PIT-STATUS-KILLED))
+               (kind-stats-loop outs kind (fx+ i 1) n (fx+ tot 1) (fx+ k 1) tm s uv))
+              ((fx= st (PIT-STATUS-TIMEOUT))
+               (kind-stats-loop outs kind (fx+ i 1) n (fx+ tot 1) k (fx+ tm 1) s uv))
+              ((fx= st (PIT-STATUS-SURVIVED))
+               (kind-stats-loop outs kind (fx+ i 1) n (fx+ tot 1) k tm (fx+ s 1) uv))
+              ((fx= st (PIT-STATUS-EQUIVALENT))
+               (kind-stats-loop outs kind (fx+ i 1) n (fx+ tot 1) k tm s uv))
+              (t
+               (kind-stats-loop outs kind (fx+ i 1) n (fx+ tot 1) k tm s (fx+ uv 1)))))))))
+
+  (def- kind-stats-json ((outs (pvec MutantOutcome)) (kind i64)) -> str
+    (let* ((st (kind-stats-loop outs kind 0 (pvec-len outs) 0 0 0 0 0))
+           (tot (at st 0))
+           (k (at st 1))
+           (tm (at st 2))
+           (s (at st 3))
+           (uv (at st 4))
+           (caught (fx+ k tm))
+           (denom (fx+ caught s))
+           (bps (cond
+                  ((fx<= tot 0) 10000)
+                  ((fx<= denom 0) 0)
+                  (t (fx/ (fx* caught 10000) denom)))))
+      (cat "{\"total\":" (number-to-string tot)
+           ",\"killed\":" (number-to-string k)
+           ",\"timeout\":" (number-to-string tm)
+           ",\"survived\":" (number-to-string s)
+           ",\"unviable\":" (number-to-string uv)
+           ",\"score_bps\":" (number-to-string bps) "}")))
+
+  (def- by-kind-json ((outs (pvec MutantOutcome))) -> str
+    (cat "{\"boundary\":" (kind-stats-json outs (PIT-KIND-BOUNDARY))
+         ",\"cond_neg\":" (kind-stats-json outs (PIT-KIND-COND-NEG))
+         ",\"arith\":" (kind-stats-json outs (PIT-KIND-ARITH))
+         ",\"bitwise\":" (kind-stats-json outs (PIT-KIND-BITWISE))
+         ",\"bool_const\":" (kind-stats-json outs (PIT-KIND-BOOL-CONST))
+         ",\"branch\":" (kind-stats-json outs (PIT-KIND-BRANCH)) "}"))
+
+  (def- survivor-v2-json ((src str) (mo MutantOutcome)) -> str
+    (let* ((ms (mutantoutcome-site mo))
+           (sline (pit-extract-source-line src (mutantsite-start ms) 240)))
+      (cat "{\"id\":" (number-to-string (mutantsite-id ms))
+           ",\"kind\":" (json-quote (pit-kind-name (mutantsite-kind ms)))
+           ",\"line\":" (number-to-string (mutantsite-line ms))
+           ",\"col\":" (number-to-string (mutantsite-col ms))
+           ",\"start\":" (number-to-string (mutantsite-start ms))
+           ",\"end\":" (number-to-string (mutantsite-end ms))
+           ",\"fn\":" (json-quote (mutantsite-fn-name ms))
+           ",\"orig\":" (json-quote (mutantsite-orig ms))
+           ",\"repl\":" (json-quote (mutantsite-repl ms))
+           ",\"source_line\":" (json-quote sline)
+           ",\"elapsed_ms\":" (number-to-string (mutantoutcome-elapsed-ms mo))
+           ",\"repro_hint\":" (json-quote (repro-hint-for ms)) "}")))
+
+  (def- survived-v2-json-loop ((src str) (outs (pvec MutantOutcome)) (i i64) (n i64)
+                               (emitted i64) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str (strbuf-push-byte! sb 93))
+      (let ((mo (pvec-ref outs i)))
+        (if (fx= (mutantoutcome-status mo) (PIT-STATUS-SURVIVED))
+          (let* ((entry (survivor-v2-json src mo))
+                 ((sb1 !strbuf) (if (fx> emitted 0) (strbuf-push-byte! sb 44) sb))
+                 ((sb2 !strbuf) (push-str-bytes sb1 entry 0 (len entry))))
+            (survived-v2-json-loop src outs (fx+ i 1) n (fx+ emitted 1) sb2))
+          (survived-v2-json-loop src outs (fx+ i 1) n emitted sb)))))
+
+  (def- baseline-meta-json ((sum PitSummary) (meta PitRunMeta)) -> str
+    (if (not (pitrunmeta-has-baseline meta))
+      "null"
+      (let ((delta-bps (fx- (pitsummary-score-bps sum) (pitrunmeta-prev-score-bps meta)))
+            (delta-surv (fx- (pitsummary-survived sum) (pitrunmeta-prev-survived meta))))
+        (cat "{\"path\":" (json-quote (pitrunmeta-baseline-path meta))
+             ",\"prev_score_bps\":" (number-to-string (pitrunmeta-prev-score-bps meta))
+             ",\"delta_bps\":" (number-to-string delta-bps)
+             ",\"prev_survived\":" (number-to-string (pitrunmeta-prev-survived meta))
+             ",\"delta_survived\":" (number-to-string delta-surv)
+             ",\"max_drop_bps\":" (number-to-string (pitrunmeta-max-drop-bps meta))
+             ",\"passed\":" (if (pitrunmeta-baseline-passed meta) "true" "false") "}"))))
+
+  ;; Agentic DX v2 JSON report with score_bps, timing, by_kind, baseline ratchet, source_line & repro_hint.
+  (def pit-summary-to-json-v2 ((target str) (sum PitSummary)
+                               (outs (pvec MutantOutcome)) (meta PitRunMeta)) -> str
+    (let* (((sb0 !strbuf) (strbuf-new 512))
+           ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
+           (surv-arr (survived-v2-json-loop (pitrunmeta-src meta) outs 0 (pvec-len outs) 0 sb1))
+           (uv-bps (pit-unviable-rate-bps sum)))
+      (cat "{\"target\":" (json-quote target)
+           ",\"total\":" (number-to-string (pitsummary-total sum))
+           ",\"killed\":" (number-to-string (pitsummary-killed sum))
+           ",\"timeout\":" (number-to-string (pitsummary-timeout sum))
+           ",\"survived\":" (number-to-string (pitsummary-survived sum))
+           ",\"unviable\":" (number-to-string (pitsummary-unviable sum))
+           ",\"equivalent\":" (number-to-string (pitsummary-equivalent sum))
+           ",\"suppressed\":" (number-to-string (pitrunmeta-suppressed meta))
+           ",\"score_bps\":" (number-to-string (pitsummary-score-bps sum))
+           ",\"threshold_bps\":" (number-to-string (pitrunmeta-threshold-bps meta))
+           ",\"mutation_score_pct\":" (fmt-bps (pitsummary-score-bps sum))
+           ",\"unviable_rate_bps\":" (number-to-string uv-bps)
+           ",\"unviable_rate_pct\":" (fmt-bps uv-bps)
+           ",\"all_unviable\":" (if (pit-all-unviable? sum) "true" "false")
+           ",\"elapsed_ms\":" (number-to-string (pitrunmeta-elapsed-ms meta))
+           ",\"meets_threshold\":" (if (pitsummary-meets-threshold sum) "true" "false")
+           ",\"by_kind\":" (by-kind-json outs)
+           ",\"baseline\":" (baseline-meta-json sum meta)
+           ",\"survived_mutants\":" surv-arr "}")))
+
+  (def- survived-md-v2-loop ((src str) (outs (pvec MutantOutcome)) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str sb)
+      (let ((mo (pvec-ref outs i)))
+        (if (fx= (mutantoutcome-status mo) (PIT-STATUS-SURVIVED))
+          (let* ((ms (mutantoutcome-site mo))
+                 (sline (pit-extract-source-line src (mutantsite-start ms) 120))
+                 (row (cat "| #" (number-to-string (mutantsite-id ms))
+                           " | `" (md-clean-cell (mutantsite-fn-name ms)) "`"
+                           " | L" (number-to-string (mutantsite-line ms)) ":" (number-to-string (mutantsite-col ms))
+                           " | `" (pit-kind-name (mutantsite-kind ms)) "`"
+                           " | `" (md-clean-cell (mutantsite-orig ms)) "` -> `" (md-clean-cell (mutantsite-repl ms)) "`"
+                           " | `" (md-clean-cell sline) "`"
+                           " | `" (repro-hint-for ms) "` |\n"))
+                 ((sb1 !strbuf) (push-str-bytes sb row 0 (len row))))
+            (survived-md-v2-loop src outs (fx+ i 1) n sb1))
+          (survived-md-v2-loop src outs (fx+ i 1) n sb)))))
+
+  ;; Agentic DX v2 Markdown report with elapsed time, suppressed count, baseline delta & repro hints.
+  (def pit-summary-to-markdown-v2 ((target str) (sum PitSummary)
+                                   (outs (pvec MutantOutcome)) (meta PitRunMeta)) -> str
+    (let* ((uv-bps (pit-unviable-rate-bps sum))
+           (base-line
+             (if (pitrunmeta-has-baseline meta)
+               (let ((dbps (fx- (pitsummary-score-bps sum) (pitrunmeta-prev-score-bps meta))))
+                 (cat "- **Baseline**: `" (md-clean-cell (pitrunmeta-baseline-path meta))
+                      "` (prev=" (fmt-bps (pitrunmeta-prev-score-bps meta)) "%, delta="
+                      (if (fx>= dbps 0) "+" "") (number-to-string dbps) " bps, "
+                      (if (pitrunmeta-baseline-passed meta) "PASS" "REGRESSION") ")\n"))
+               ""))
+           (hdr (cat "## Alien-PIT Mutation Report: `" (md-clean-cell target) "`\n\n"
+                     "- **Mutation Score**: **" (fmt-bps (pitsummary-score-bps sum)) "%** ("
+                     (number-to-string (pitsummary-score-bps sum)) "/"
+                     (number-to-string (pitrunmeta-threshold-bps meta)) " bps — "
+                     (if (pitsummary-meets-threshold sum) "PASS" "FAIL") ")\n"
+                     "- **Total**: " (number-to-string (pitsummary-total sum))
+                     " | **Killed**: " (number-to-string (pitsummary-killed sum))
+                     " | **Timeout**: " (number-to-string (pitsummary-timeout sum))
+                     " | **Survived**: " (number-to-string (pitsummary-survived sum))
+                     " | **Unviable**: " (number-to-string (pitsummary-unviable sum))
+                     " (" (fmt-bps uv-bps) "%)"
+                     " | **Suppressed**: " (number-to-string (pitrunmeta-suppressed meta))
+                     " | **Elapsed**: " (number-to-string (pitrunmeta-elapsed-ms meta)) " ms\n"
+                     base-line))
+           (s-cnt (pitsummary-survived sum)))
+      (cond
+        ((pit-all-unviable? sum)
+         (cat hdr "\nWARNING: 100% of mutants were unviable/equivalent (fail-closed FAIL).\n"))
+        ((fx<= s-cnt 0)
+         (cat hdr "\nAll viable mutants killed (0 survivors).\n"))
+        (t
+         (let* (((sb0 !strbuf) (strbuf-new 512))
+                (tbl-hdr "\n### Survived Mutants\n\n| ID | Function | Location | Family | Mutation | Source | Repro |\n|---|---|---|---|---|---|---|\n")
+                ((sb1 !strbuf) (push-str-bytes sb0 tbl-hdr 0 (len tbl-hdr)))
+                (rows (survived-md-v2-loop (pitrunmeta-src meta) outs 0 (pvec-len outs) sb1)))
+           (cat hdr rows))))))
+
+  (def- sarif-result-v2-json ((target str) (src str) (mo MutantOutcome)) -> str
+    (let* ((ms (mutantoutcome-site mo))
+           (kname (pit-kind-name (mutantsite-kind ms)))
+           (sline (pit-extract-source-line src (mutantsite-start ms) 240))
+           (msg (cat "Survived " kname " mutant #" (number-to-string (mutantsite-id ms))
+                     " in " (mutantsite-fn-name ms) ": `" (mutantsite-orig ms)
+                     "` -> `" (mutantsite-repl ms) "`")))
+      (cat "{\"ruleId\":" (json-quote (cat "alien-pit/" kname))
+           ",\"level\":\"warning\",\"message\":{\"text\":" (json-quote msg)
+           "},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":"
+           (json-quote target)
+           "},\"region\":{\"startLine\":" (number-to-string (mutantsite-line ms))
+           ",\"startColumn\":" (number-to-string (mutantsite-col ms))
+           ",\"snippet\":{\"text\":" (json-quote sline) "}}}}]"
+           ",\"properties\":{\"reproHint\":" (json-quote (repro-hint-for ms))
+           ",\"fn\":" (json-quote (mutantsite-fn-name ms))
+           ",\"elapsedMs\":" (number-to-string (mutantoutcome-elapsed-ms mo)) "}}")))
+
+  (def- sarif-results-v2-loop ((target str) (src str) (outs (pvec MutantOutcome))
+                               (i i64) (n i64) (emitted i64) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str (strbuf-push-byte! sb 93))
+      (let ((mo (pvec-ref outs i)))
+        (if (fx= (mutantoutcome-status mo) (PIT-STATUS-SURVIVED))
+          (let* ((entry (sarif-result-v2-json target src mo))
+                 ((sb1 !strbuf) (if (fx> emitted 0) (strbuf-push-byte! sb 44) sb))
+                 ((sb2 !strbuf) (push-str-bytes sb1 entry 0 (len entry))))
+            (sarif-results-v2-loop target src outs (fx+ i 1) n (fx+ emitted 1) sb2))
+          (sarif-results-v2-loop target src outs (fx+ i 1) n emitted sb)))))
+
+  ;; Agentic DX v2 SARIF 2.1.0 report with driver.rules, region.snippet.text & properties.reproHint.
+  (def pit-summary-to-sarif-v2 ((target str) (sum PitSummary)
+                                (outs (pvec MutantOutcome)) (meta PitRunMeta)) -> str
+    (let* (((sb0 !strbuf) (strbuf-new 512))
+           ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
+           (results (sarif-results-v2-loop target (pitrunmeta-src meta) outs 0 (pvec-len outs) 0 sb1)))
+      (cat "{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"alien-pit\",\"version\":\"0.2.0\",\"informationUri\":\"https://github.com/AIKitLLC/alien-pit\",\"rules\":"
+           (sarif-driver-rules-json)
+           "}},\"properties\":{\"mutationScorePct\":" (fmt-bps (pitsummary-score-bps sum))
+           ",\"scoreBps\":" (number-to-string (pitsummary-score-bps sum))
+           ",\"killed\":" (number-to-string (pitsummary-killed sum))
+           ",\"timeout\":" (number-to-string (pitsummary-timeout sum))
+           ",\"survived\":" (number-to-string (pitsummary-survived sum))
+           ",\"unviable\":" (number-to-string (pitsummary-unviable sum))
+           ",\"suppressed\":" (number-to-string (pitrunmeta-suppressed meta))
+           ",\"elapsedMs\":" (number-to-string (pitrunmeta-elapsed-ms meta))
+           ",\"allUnviable\":" (if (pit-all-unviable? sum) "true" "false")
+           "},\"results\":" results "}]}")))
+
+  ;; ---- Directory Hotspot Scan (`PitFileScan`) ----
+  (def- count-site-kinds-loop ((sites (pvec MutantSite)) (i i64) (n i64)
+                               (b i64) (cn i64) (ar i64) (bw i64) (bc i64) (br i64))
+    -> (tuple i64 i64 i64 i64 i64 i64)
+    (if (fx>= i n)
+      (vec b cn ar bw bc br)
+      (let ((k (mutantsite-kind (pvec-ref sites i))))
+        (cond
+          ((fx= k (PIT-KIND-BOUNDARY)) (count-site-kinds-loop sites (fx+ i 1) n (fx+ b 1) cn ar bw bc br))
+          ((fx= k (PIT-KIND-COND-NEG)) (count-site-kinds-loop sites (fx+ i 1) n b (fx+ cn 1) ar bw bc br))
+          ((fx= k (PIT-KIND-ARITH)) (count-site-kinds-loop sites (fx+ i 1) n b cn (fx+ ar 1) bw bc br))
+          ((fx= k (PIT-KIND-BITWISE)) (count-site-kinds-loop sites (fx+ i 1) n b cn ar (fx+ bw 1) bc br))
+          ((fx= k (PIT-KIND-BOOL-CONST)) (count-site-kinds-loop sites (fx+ i 1) n b cn ar bw (fx+ bc 1) br))
+          ((fx= k (PIT-KIND-BRANCH)) (count-site-kinds-loop sites (fx+ i 1) n b cn ar bw bc (fx+ br 1)))
+          (t (count-site-kinds-loop sites (fx+ i 1) n b cn ar bw bc br))))))
+
+  ;; Convenience constructor computing per-family counts from `sites`.
+  (def pit-make-file-scan ((path str) (sites (pvec MutantSite)) (suppressed i64)) -> PitFileScan
+    (let* ((n (pvec-len sites))
+           (c (count-site-kinds-loop sites 0 n 0 0 0 0 0 0)))
+      (make-pitfilescan path n suppressed
+                        (at c 0) (at c 1) (at c 2) (at c 3) (at c 4) (at c 5))))
+
+  (def- str-lt-loop ((a str) (b str) (i i64) (na i64) (nb i64)) -> bool
+    (cond
+      ((and (fx>= i na) (fx>= i nb)) nil)
+      ((fx>= i na) t)
+      ((fx>= i nb) nil)
+      ((fx< (byte a i) (byte b i)) t)
+      ((fx> (byte a i) (byte b i)) nil)
+      (t (str-lt-loop a b (fx+ i 1) na nb))))
+
+  (def- scan-before? ((a PitFileScan) (b PitFileScan)) -> bool
+    (let ((ta (pitfilescan-total a))
+          (tb (pitfilescan-total b)))
+      (cond
+        ((fx> ta tb) t)
+        ((fx< ta tb) nil)
+        (t (str-lt-loop (pitfilescan-path a) (pitfilescan-path b) 0
+                        (len (pitfilescan-path a)) (len (pitfilescan-path b)))))))
+
+  (def- merge-scans-loop ((a (pvec PitFileScan)) (b (pvec PitFileScan))
+                          (ia i64) (ib i64) (na i64) (nb i64)
+                          (acc (pvec PitFileScan))) -> (pvec PitFileScan)
+    (cond
+      ((fx>= ia na)
+       (if (fx>= ib nb)
+         acc
+         (merge-scans-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib)))))
+      ((fx>= ib nb)
+       (merge-scans-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      ((scan-before? (pvec-ref a ia) (pvec-ref b ib))
+       (merge-scans-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      (t
+       (merge-scans-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib))))))
+
+  (def- msort-scans ((xs (pvec PitFileScan)) (lo i64) (hi i64)) -> (pvec PitFileScan)
+    (let ((seg (fx- hi lo)))
+      (cond
+        ((fx<= seg 0) (pvec-empty))
+        ((fx= seg 1) (pvec-push (pvec-empty) (pvec-ref xs lo)))
+        (t
+         (let* ((mid (fx+ lo (fxshr seg 1)))
+                (l (msort-scans xs lo mid))
+                (r (msort-scans xs mid hi)))
+           (merge-scans-loop l r 0 0 (pvec-len l) (pvec-len r) (pvec-empty)))))))
+
+  (def- sum-scans-loop ((scans (pvec PitFileScan)) (i i64) (n i64)
+                        (tot-m i64) (tot-s i64)) -> (pair i64 i64)
+    (if (fx>= i n)
+      (cons tot-m tot-s)
+      (let ((fs (pvec-ref scans i)))
+        (sum-scans-loop scans (fx+ i 1) n
+                        (fx+ tot-m (pitfilescan-total fs))
+                        (fx+ tot-s (pitfilescan-suppressed fs))))))
+
+  (def- file-scan-to-json ((fs PitFileScan)) -> str
+    (cat "{\"path\":" (json-quote (pitfilescan-path fs))
+         ",\"total\":" (number-to-string (pitfilescan-total fs))
+         ",\"suppressed\":" (number-to-string (pitfilescan-suppressed fs))
+         ",\"by_kind\":{\"boundary\":" (number-to-string (pitfilescan-boundary fs))
+         ",\"cond_neg\":" (number-to-string (pitfilescan-cond-neg fs))
+         ",\"arith\":" (number-to-string (pitfilescan-arith fs))
+         ",\"bitwise\":" (number-to-string (pitfilescan-bitwise fs))
+         ",\"bool_const\":" (number-to-string (pitfilescan-bool-const fs))
+         ",\"branch\":" (number-to-string (pitfilescan-branch fs)) "}}"))
+
+  (def- dir-scan-json-loop ((scans (pvec PitFileScan)) (i i64) (lim i64) (sb !strbuf)) -> str
+    (if (fx>= i lim)
+      (strbuf-to-str (strbuf-push-byte! sb 93))
+      (let* ((entry (file-scan-to-json (pvec-ref scans i)))
+             ((sb1 !strbuf) (if (fx> i 0) (strbuf-push-byte! sb 44) sb))
+             ((sb2 !strbuf) (push-str-bytes sb1 entry 0 (len entry))))
+        (dir-scan-json-loop scans (fx+ i 1) lim sb2))))
+
+  ;; Serializes directory hotspot scans sorted descending by total mutants (capped at `top-n` when > 0).
+  (def pit-dir-scan-to-json ((root str) (scans (pvec PitFileScan)) (top-n i64)) -> str
+    (let* ((n (pvec-len scans))
+           (sorted (if (fx<= n 1) scans (msort-scans scans 0 n)))
+           (lim (if (and (fx> top-n 0) (fx< top-n n)) top-n n))
+           (tots (sum-scans-loop sorted 0 n 0 0))
+           ((sb0 !strbuf) (strbuf-new (fx+ (fx* lim 128) 64)))
+           ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
+           (arr (dir-scan-json-loop sorted 0 lim sb1)))
+      (cat "{\"root\":" (json-quote root)
+           ",\"total_files\":" (number-to-string n)
+           ",\"total_mutants\":" (number-to-string (car tots))
+           ",\"total_suppressed\":" (number-to-string (cdr tots))
+           ",\"shown\":" (number-to-string lim)
+           ",\"files\":" arr "}")))
+
+  (def- dir-scan-text-loop ((scans (pvec PitFileScan)) (i i64) (lim i64) (sb !strbuf)) -> str
+    (if (fx>= i lim)
+      (strbuf-to-str sb)
+      (let* ((fs (pvec-ref scans i))
+             (row (cat "  " (number-to-string (fx+ i 1)) ". "
+                       (number-to-string (pitfilescan-total fs)) " mutants"
+                       (if (fx> (pitfilescan-suppressed fs) 0)
+                         (cat " (" (number-to-string (pitfilescan-suppressed fs)) " suppressed)")
+                         "")
+                       " [bnd=" (number-to-string (pitfilescan-boundary fs))
+                       " cneg=" (number-to-string (pitfilescan-cond-neg fs))
+                       " arith=" (number-to-string (pitfilescan-arith fs))
+                       " bit=" (number-to-string (pitfilescan-bitwise fs))
+                       " bool=" (number-to-string (pitfilescan-bool-const fs))
+                       " br=" (number-to-string (pitfilescan-branch fs))
+                       "]  " (pitfilescan-path fs) "\n"))
+             ((sb1 !strbuf) (push-str-bytes sb row 0 (len row))))
+        (dir-scan-text-loop scans (fx+ i 1) lim sb1))))
+
+  ;; Renders directory hotspot scans as readable text sorted descending by total mutants.
+  (def pit-dir-scan-to-text ((root str) (scans (pvec PitFileScan)) (top-n i64)) -> str
+    (let* ((n (pvec-len scans))
+           (sorted (if (fx<= n 1) scans (msort-scans scans 0 n)))
+           (lim (if (and (fx> top-n 0) (fx< top-n n)) top-n n))
+           (tots (sum-scans-loop sorted 0 n 0 0))
+           (hdr (cat "alien-pit scan-dir: " root " (" (number-to-string n) " files, "
+                     (number-to-string (car tots)) " mutants, "
+                     (number-to-string (cdr tots)) " suppressed"
+                     (if (fx< lim n) (cat ", top " (number-to-string lim)) "") ")\n"))
+           ((sb0 !strbuf) (strbuf-new (fx+ (fx* lim 96) 128)))
+           ((sb1 !strbuf) (push-str-bytes sb0 hdr 0 (len hdr))))
+      (dir-scan-text-loop sorted 0 lim sb1))))

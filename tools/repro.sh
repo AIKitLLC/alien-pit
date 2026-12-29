@@ -1,0 +1,400 @@
+#!/bin/sh
+# Fail-closed reproducibility, hygiene, sanitizer, WASM, and E2E Agentic/Red-Team smoke gate for alien-pit.
+# POSIX sh only. Zero Python. Zero hardcoded host user paths.
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+cd "$REPO_ROOT"
+
+if [ -d "$HOME/.cache/alien-src/build" ]; then
+  PATH="$HOME/.cache/alien-src/build:$PATH"
+  export PATH
+fi
+
+PASSED=0
+FAILED=0
+
+pass() {
+  PASSED=$((PASSED + 1))
+  printf '[PASS] %s\n' "$1"
+}
+
+fail() {
+  FAILED=$((FAILED + 1))
+  printf '[FAIL] %s\n' "$1" >&2
+  printf '=== ALIEN-PIT REPRO FAILED: %d passed, %d failed ===\n' "$PASSED" "$FAILED" >&2
+  exit 1
+}
+
+run_expect_rc() {
+  expected_rc=$1
+  label=$2
+  shift 2
+  set +e
+  "$@" >/dev/null 2>&1
+  actual_rc=$?
+  set -e
+  if [ "$actual_rc" -eq "$expected_rc" ]; then
+    pass "$label (rc=$actual_rc)"
+  else
+    fail "$label: expected rc=$expected_rc, got rc=$actual_rc"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# 1. Shell syntax & repo hygiene gates
+# ---------------------------------------------------------------------------
+if sh -n "$REPO_ROOT/tools/repro.sh"; then
+  pass "sh -n tools/repro.sh"
+else
+  fail "sh -n tools/repro.sh"
+fi
+
+PY_FILES=$(find . \( -path './.git' -o -path './build' \) -prune -o -type f -name '*.py' -print)
+if [ -z "$PY_FILES" ]; then
+  pass "Hygiene: 0 Python (.py) files in repository"
+else
+  printf '%s\n' "$PY_FILES" >&2
+  fail "Hygiene: found forbidden .py files in repository"
+fi
+
+# Construct host-path needle dynamically so this script itself never contains the literal substring.
+LEAK_NEEDLE=$(printf '/%s/' 'Users')
+set +e
+LEAK_HITS=$(grep -rnI --exclude-dir=.git --exclude-dir=build "$LEAK_NEEDLE" . 2>/dev/null)
+LEAK_RC=$?
+set -e
+if [ "$LEAK_RC" -eq 1 ] && [ -z "$LEAK_HITS" ]; then
+  pass "Hygiene: 0 host home path leaks in repository"
+else
+  printf '%s\n' "$LEAK_HITS" >&2
+  fail "Hygiene: found hardcoded host home path leaks"
+fi
+
+# ---------------------------------------------------------------------------
+# 2. Format, standalone pure-core check, build, and test suites
+# ---------------------------------------------------------------------------
+ALIEN_BIN=${ALIEN:-$(command -v alien 2>/dev/null || printf '%s' "$HOME/.cache/alien-src/build/alien")}
+ALIEN_FMT_BIN=${ALIEN_FMT:-$(command -v alien-fmt 2>/dev/null || printf '%s' "$HOME/.cache/alien-src/build/alien-fmt")}
+
+if "$ALIEN_FMT_BIN" --check lib/pit_core.aln src/pit_cli.aln src/pit_cabi.aln src/pit_wasm.aln; then
+  pass "alien-fmt --check (core, cli, cabi, wasm)"
+else
+  fail "alien-fmt --check"
+fi
+
+if "$ALIEN_BIN" --check-only --caps none --strict-types --file lib/pit_core.aln; then
+  pass "Standalone pure core: alien --check-only --caps none --strict-types --file lib/pit_core.aln (0 --lib-dir)"
+else
+  fail "Standalone pure core check failed"
+fi
+
+if make check; then
+  pass "make check"
+else
+  fail "make check"
+fi
+
+if make all; then
+  pass "make all (CLI, libpit.a/dylib|so, alien-pit.wasm, test_cabi, test_cabi_asan)"
+else
+  fail "make all"
+fi
+
+if make test; then
+  pass "make test (unit, aggressive, test_cabi, test_cabi_asan, test_wasm.mjs)"
+else
+  fail "make test"
+fi
+
+WASM_BYTES=$(wc -c < build/alien-pit.wasm | tr -d ' ')
+if [ "$WASM_BYTES" -gt 0 ] && [ "$WASM_BYTES" -lt 131072 ]; then
+  pass "WASM binary budget: ${WASM_BYTES} B (< 131072 B / 128 KiB)"
+else
+  fail "WASM binary budget violated: ${WASM_BYTES} B"
+fi
+
+WASM_OUT=$(node tests/test_wasm.mjs)
+case "$WASM_OUT" in
+  *"0 imports"*)
+    pass "WASM zero-import check verified ($WASM_OUT)"
+    ;;
+  *)
+    fail "WASM output missing '0 imports': $WASM_OUT"
+    ;;
+esac
+
+# ---------------------------------------------------------------------------
+# 3. Agentic documentation presence
+# ---------------------------------------------------------------------------
+if [ -s AGENTS.md ] && [ -s llms.txt ]; then
+  pass "AGENTS.md and llms.txt exist and are non-empty"
+else
+  fail "AGENTS.md or llms.txt missing or empty"
+fi
+
+# ---------------------------------------------------------------------------
+# 4. Live temp-dir E2E Agentic & Red-Team smoke gate
+# ---------------------------------------------------------------------------
+TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/alien_pit_repro.XXXXXX")
+cleanup() {
+  rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT INT TERM
+
+PIT="$REPO_ROOT/build/alien-pit"
+
+# 4a. Directory hotspot scan (descending order + default build/ skip) & nonexistent scan rc=1
+mkdir -p "$TMP_DIR/scandir/build"
+cat <<'EOF' > "$TMP_DIR/scandir/small.aln"
+(export f)
+(def f ((x i64)) -> bool (fx< x 10))
+EOF
+
+cat <<'EOF' > "$TMP_DIR/scandir/large.aln"
+(export g)
+(def g ((x i64) (y i64)) -> i64
+  (if (and (fx< x y) (fx> y 0))
+    (fx+ (fx* x 2) (fx- y 1))
+    (fx- x y)))
+EOF
+
+cat <<'EOF' > "$TMP_DIR/scandir/medium.aln"
+(export h)
+(def h ((x i64)) -> i64
+  (if (fx<= x 5) (fx+ x 1) 0))
+EOF
+
+cat <<'EOF' > "$TMP_DIR/scandir/build/ignored.aln"
+(export z)
+(def z ((x i64)) -> i64 (fx+ (fx+ (fx+ x 1) 2) 3))
+EOF
+
+SCAN_JSON=$("$PIT" scan "$TMP_DIR/scandir" --json --top 5)
+if printf '%s' "$SCAN_JSON" | node -e '
+  const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  if (!Array.isArray(d.files) || d.files.length !== 3) process.exit(1);
+  for (let i = 1; i < d.files.length; i++) {
+    if (d.files[i - 1].total < d.files[i].total) process.exit(2);
+  }
+  if (d.files[0].path !== "large.aln") process.exit(3);
+  if (d.files.some(f => f.path.includes("ignored.aln"))) process.exit(4);
+'; then
+  pass "E2E scan <dir> --json --top 5 ranks descending and skips build/"
+else
+  fail "E2E scan <dir> --json --top 5 failed: $SCAN_JSON"
+fi
+
+run_expect_rc 1 "E2E scan /nonexistent fails closed" "$PIT" scan "$TMP_DIR/does_not_exist_repro"
+
+# 4b. Security & validation rejections (fail closed rc=1, zero side-effect files)
+cat <<'EOF' > "$TMP_DIR/sec.aln"
+(export f)
+(def f ((x i64)) -> bool (fx< x 10))
+EOF
+
+PWN_ENV="$TMP_DIR/pwn_env_should_not_exist"
+run_expect_rc 1 "Security: --env-var injection rejected" \
+  "$PIT" run --target "$TMP_DIR/sec.aln" --schemata --env-var "X=0; touch $PWN_ENV" --test-cmd "true"
+if [ ! -e "$PWN_ENV" ]; then
+  pass "Security: --env-var injection produced 0 side-effect files"
+else
+  fail "Security: --env-var injection created $PWN_ENV"
+fi
+
+PWN_GIT="$TMP_DIR/pwn_git_should_not_exist"
+run_expect_rc 1 "Security: --diff-base git flag injection rejected" \
+  "$PIT" scan "$TMP_DIR/sec.aln" "--diff-base=--output=$PWN_GIT"
+if [ ! -e "$PWN_GIT" ]; then
+  pass "Security: --diff-base flag injection produced 0 side-effect files"
+else
+  fail "Security: --diff-base flag injection created $PWN_GIT"
+fi
+
+run_expect_rc 1 "Validation: --min-score 9000% rejected" \
+  "$PIT" run --target "$TMP_DIR/sec.aln" --min-score "9000%" --test-cmd "true"
+
+run_expect_rc 1 "Validation: --kinds bogus rejected" \
+  "$PIT" run --target "$TMP_DIR/sec.aln" --kinds bogus --test-cmd "true"
+
+# 4c. Noisy stdout isolation in --schemata AND --jobs 2 --stage-dir (0 outcome flips)
+mkdir -p "$TMP_DIR/noisy_schemata"
+cat <<'EOF' > "$TMP_DIR/noisy_schemata/m.aln"
+(export check-val)
+(def check-val ((x i64)) -> bool
+  (fx< x 10))
+EOF
+cp "$TMP_DIR/noisy_schemata/m.aln" "$TMP_DIR/noisy_schemata/m.aln.orig"
+
+NOISY_SCHEMATA_JSON=$(cd "$TMP_DIR/noisy_schemata" && "$PIT" run \
+  --target m.aln \
+  --schemata --id-expr "0" --jobs 2 \
+  --test-cmd 'if [ "$ALIEN_PIT_ID" = "0" ]; then exit 0; else printf "1:0\n2:0\nNO_NEWLINE"; exit 1; fi' \
+  --json-stdout)
+if printf '%s' "$NOISY_SCHEMATA_JSON" | node -e '
+  const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  if (d.total < 2 || d.killed !== d.total || d.survived !== 0 || d.unviable !== 0 || d.score_bps !== 10000) process.exit(1);
+'; then
+  pass "Red-Team CRIT-1: noisy stdout in --schemata stays 100% KILLED (0 flips)"
+else
+  fail "Red-Team CRIT-1: noisy stdout in --schemata corrupted outcomes: $NOISY_SCHEMATA_JSON"
+fi
+
+if cmp -s "$TMP_DIR/noisy_schemata/m.aln" "$TMP_DIR/noisy_schemata/m.aln.orig"; then
+  pass "Auto-restore: --schemata restored target byte-for-byte"
+else
+  fail "Auto-restore: --schemata modified target file"
+fi
+
+mkdir -p "$TMP_DIR/noisy_stage"
+cp "$TMP_DIR/noisy_schemata/m.aln.orig" "$TMP_DIR/noisy_stage/m.aln"
+cp "$TMP_DIR/noisy_schemata/m.aln.orig" "$TMP_DIR/noisy_stage/m.orig"
+
+NOISY_STAGE_JSON=$(cd "$TMP_DIR/noisy_stage" && "$PIT" run \
+  --target m.aln \
+  --jobs 2 --stage-dir . \
+  --test-cmd 'if cmp -s m.aln m.orig; then exit 0; else printf "1:0\n2:0\nNO_NEWLINE"; exit 1; fi' \
+  --json-stdout)
+if printf '%s' "$NOISY_STAGE_JSON" | node -e '
+  const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  if (d.total < 2 || d.killed !== d.total || d.survived !== 0 || d.unviable !== 0 || d.score_bps !== 10000) process.exit(1);
+'; then
+  pass "Red-Team CRIT-1: noisy stdout in --jobs 2 --stage-dir stays 100% KILLED (0 flips)"
+else
+  fail "Red-Team CRIT-1: noisy stdout in --stage-dir corrupted outcomes: $NOISY_STAGE_JSON"
+fi
+
+# 4d. Parallel-stage timeout reported as TIMEOUT, 0 UNVIABLE, 0 [UNKNOWN]
+TIMEOUT_TXT="$TMP_DIR/timeout.txt"
+TIMEOUT_JSON="$TMP_DIR/timeout.json"
+(cd "$TMP_DIR/noisy_stage" && "$PIT" run \
+  --target m.aln \
+  --jobs 2 --stage-dir . --timeout 1 --max 2 \
+  --test-cmd 'if cmp -s m.aln m.orig; then exit 0; else sleep 10; fi' \
+  --json "$TIMEOUT_JSON" > "$TIMEOUT_TXT" 2>&1)
+
+if grep -q '\[UNKNOWN\]' "$TIMEOUT_TXT"; then
+  fail "Red-Team HIGH-4: parallel-stage timeout emitted [UNKNOWN]"
+fi
+if node -e '
+  const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  if (d.total !== 2 || d.timeout !== 2 || d.unviable !== 0 || d.killed !== 0 || d.survived !== 0) process.exit(1);
+' "$TIMEOUT_JSON"; then
+  pass "Red-Team HIGH-4: parallel-stage timeout classified as 2/2 TIMEOUT, 0 UNVIABLE, 0 [UNKNOWN]"
+else
+  fail "Red-Team HIGH-4: parallel-stage timeout misclassification: $(cat "$TIMEOUT_JSON")"
+fi
+
+# 4e. Real compiled Alien module: --json-stdout (JSON v2) + --sarif (SARIF 2.1.0) + --baseline ratchet + restore
+mkdir -p "$TMP_DIR/real_e2e"
+cat <<'EOF' > "$TMP_DIR/real_e2e/clamp.aln"
+(module clamp
+  (export clamp-pos)
+  (def clamp-pos ((x i64) (hi i64)) -> i64
+    (if (fx< x 0)
+      0
+      (if (fx> x hi) hi x))))
+EOF
+cp "$TMP_DIR/real_e2e/clamp.aln" "$TMP_DIR/real_e2e/clamp.aln.orig"
+
+cat <<'EOF' > "$TMP_DIR/real_e2e/test_clamp.aln"
+(import clamp :as c)
+(def main () -> i64 (!io)
+  ;; Deliberately tests strict interior/exterior values, leaving boundary fx< -> fx<= at 0 surviving
+  (if (and (fx= (c/clamp-pos -5 10) 0)
+           (fx= (c/clamp-pos 5 10) 5)
+           (fx= (c/clamp-pos 15 10) 10))
+    0
+    1))
+EOF
+
+E2E_JSON="$TMP_DIR/real_e2e/report.json"
+E2E_SARIF="$TMP_DIR/real_e2e/report.sarif"
+(cd "$TMP_DIR/real_e2e" && "$PIT" run \
+  --target clamp.aln \
+  --build-cmd "$ALIEN_BIN -O1 --lib-dir . --file test_clamp.aln --link-exe test_clamp" \
+  --test-cmd "./test_clamp" \
+  --kinds boundary,cond_neg \
+  --json-stdout --sarif "$E2E_SARIF" > "$E2E_JSON")
+
+if node -e '
+  const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  if (typeof d.elapsed_ms !== "number" || d.elapsed_ms <= 0) process.exit(1);
+  if (typeof d.score_bps !== "number" || typeof d.unviable_rate_bps !== "number") process.exit(2);
+  if (!d.by_kind || !d.by_kind.boundary || !d.by_kind.cond_neg) process.exit(3);
+  if (!Array.isArray(d.survived_mutants) || d.survived_mutants.length < 1) process.exit(4);
+  const s = d.survived_mutants[0];
+  if (typeof s.source_line !== "string" || s.source_line.length === 0) process.exit(5);
+  if (typeof s.repro_hint !== "string" || !s.repro_hint.includes("--lines") || !s.repro_hint.includes("--kinds")) process.exit(6);
+' "$E2E_JSON"; then
+  pass "E2E JSON v2 (--json-stdout): elapsed_ms>0, source_line, by_kind, repro_hint, score_bps, unviable_rate_bps"
+else
+  fail "E2E JSON v2 validation failed: $(cat "$E2E_JSON")"
+fi
+
+if node -e '
+  const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  if (s.version !== "2.1.0") process.exit(1);
+  const run = s.runs && s.runs[0];
+  if (!run || !run.tool || !run.tool.driver || !Array.isArray(run.tool.driver.rules) || run.tool.driver.rules.length < 1) process.exit(2);
+  if (!Array.isArray(run.results) || run.results.length < 1) process.exit(3);
+  const r = run.results[0];
+  const snip = r.locations && r.locations[0] && r.locations[0].physicalLocation && r.locations[0].physicalLocation.region && r.locations[0].physicalLocation.region.snippet;
+  if (!snip || typeof snip.text !== "string" || snip.text.length === 0) process.exit(4);
+' "$E2E_SARIF"; then
+  pass "E2E SARIF 2.1.0 (--sarif): tool.driver.rules and region.snippet.text valid"
+else
+  fail "E2E SARIF 2.1.0 validation failed: $(cat "$E2E_SARIF")"
+fi
+
+if cmp -s "$TMP_DIR/real_e2e/clamp.aln" "$TMP_DIR/real_e2e/clamp.aln.orig"; then
+  pass "Auto-restore: sequential run restored target byte-for-byte"
+else
+  fail "Auto-restore: sequential run left target modified"
+fi
+
+# 4f. --baseline ratchet: pass (exit 0), regression (exit 2), invalid baseline (exit 1)
+run_expect_rc 0 "E2E --baseline ratchet pass" \
+  sh -c 'cd "$1" && "$2" run --target clamp.aln --build-cmd "$3 -O1 --lib-dir . --file test_clamp.aln --link-exe test_clamp" --test-cmd "./test_clamp" --kinds boundary,cond_neg --baseline "$4" --max-drop-bps 0 --quiet' \
+  _ "$TMP_DIR/real_e2e" "$PIT" "$ALIEN_BIN" "$E2E_JSON"
+
+HIGH_BASE="$TMP_DIR/real_e2e/baseline_100.json"
+printf '{"score_bps":10000,"mutation_score_pct":100.00,"survived":0,"suppressed":0}\n' > "$HIGH_BASE"
+run_expect_rc 2 "E2E --baseline ratchet regression" \
+  sh -c 'cd "$1" && "$2" run --target clamp.aln --build-cmd "$3 -O1 --lib-dir . --file test_clamp.aln --link-exe test_clamp" --test-cmd "./test_clamp" --kinds boundary,cond_neg --baseline "$4" --max-drop-bps 0 --quiet' \
+  _ "$TMP_DIR/real_e2e" "$PIT" "$ALIEN_BIN" "$HIGH_BASE"
+
+BAD_BASE="$TMP_DIR/real_e2e/baseline_bad.json"
+printf 'NOT_VALID_JSON{{{\n' > "$BAD_BASE"
+run_expect_rc 1 "E2E --baseline invalid JSON rejected" \
+  sh -c 'cd "$1" && "$2" run --target clamp.aln --build-cmd "$3 -O1 --lib-dir . --file test_clamp.aln --link-exe test_clamp" --test-cmd "./test_clamp" --kinds boundary,cond_neg --baseline "$4" --quiet' \
+  _ "$TMP_DIR/real_e2e" "$PIT" "$ALIEN_BIN" "$BAD_BASE"
+
+# 4g. 100% unviable run exits 2 with all_unviable: true
+UNVIABLE_JSON="$TMP_DIR/unviable.json"
+set +e
+(cd "$TMP_DIR/noisy_stage" && "$PIT" run \
+  --target m.aln \
+  --build-cmd 'if cmp -s m.aln m.orig; then exit 0; else exit 1; fi' \
+  --test-cmd 'true' \
+  --json-stdout > "$UNVIABLE_JSON")
+UNVIABLE_RC=$?
+set -e
+if [ "$UNVIABLE_RC" -eq 2 ] && node -e '
+  const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  if (d.all_unviable !== true || d.total < 1 || d.unviable !== d.total || d.score_bps !== 0 || d.meets_threshold !== false) process.exit(1);
+' "$UNVIABLE_JSON"; then
+  pass "E2E 100%-unviable fail-closed guard (rc=2, all_unviable=true)"
+else
+  fail "E2E 100%-unviable guard failed (rc=$UNVIABLE_RC): $(cat "$UNVIABLE_JSON")"
+fi
+
+if cmp -s "$TMP_DIR/noisy_stage/m.aln" "$TMP_DIR/noisy_stage/m.orig"; then
+  pass "Auto-restore: 100%-unviable run restored target byte-for-byte"
+else
+  fail "Auto-restore: 100%-unviable run left target modified"
+fi
+
+printf '=== ALIEN-PIT REPRO COMPLETE: %d passed, %d failed ===\n' "$PASSED" "$FAILED"
+exit 0
