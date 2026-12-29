@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Hygiene, Parity, Zero-Import WASM & MCP Suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Repo hygiene (0 .py, 0 host-path leaks, 0 CDNs, sh -n)
+        run: |
+          set -eu
+          sh -n tools/repro.sh
+
+          PY_FILES=$(find . \( -path './.git' -o -path './build' -o -path './dist' \) -prune -o -type f -name '*.py' -print)
+          if [ -n "$PY_FILES" ]; then
+            echo "Found forbidden .py files:" >&2
+            printf '%s\n' "$PY_FILES" >&2
+            exit 1
+          fi
+
+          LEAK_NEEDLE=$(printf '/%s/' 'Users')
+          set +e
+          LEAK_HITS=$(grep -rnI --exclude-dir=.git --exclude-dir=build --exclude-dir=dist "$LEAK_NEEDLE" . 2>/dev/null)
+          LEAK_RC=$?
+          set -e
+          if [ "$LEAK_RC" -ne 1 ] || [ -n "$LEAK_HITS" ]; then
+            echo "Found hardcoded host home path leaks:" >&2
+            printf '%s\n' "$LEAK_HITS" >&2
+            exit 1
+          fi
+
+          if grep -nEi 'cdn\.|unpkg\.com|jsdelivr|fonts\.googleapis|cdnjs\.cloudflare|esm\.sh|skypack' site/index.html; then
+            echo "Found forbidden external CDN URL in site/index.html" >&2
+            exit 1
+          fi
+
+          for bot in GPTBot ClaudeBot PerplexityBot; do
+            grep -q "User-agent: $bot" site/robots.txt
+          done
+
+      - name: Mirror parity check (root/docs/skills/benchmarks vs site/)
+        run: |
+          set -eu
+          cmp -s llms.txt site/llms.txt
+          cmp -s llms-full.txt site/llms-full.txt
+          cmp -s AGENTS.md site/AGENTS.md
+          cmp -s skills/alien-pit/SKILL.md site/SKILL.md
+          cmp -s docs/schema/report-v2.schema.json site/schema/report-v2.schema.json
+          cmp -s benchmarks/redteam_hardening_vitals.json site/benchmarks/redteam_hardening_vitals.json
+
+      - name: Validate JSON & SARIF artifacts
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const files = [
+              "package.json",
+              "docs/mcp-configs.json",
+              "docs/schema/report-v2.schema.json",
+              "site/.well-known/agent.json",
+              ...fs.readdirSync("benchmarks")
+                .filter((f) => f.endsWith(".json") || f.endsWith(".sarif"))
+                .sort()
+                .map((f) => "benchmarks/" + f),
+            ];
+            for (const f of files) {
+              JSON.parse(fs.readFileSync(f, "utf8"));
+            }
+            console.log(`JSON/SARIF VALIDATION PASS: ${files.length} files`);
+          '
+
+      - name: Zero-import WASM suite
+        run: |
+          set -eu
+          mkdir -p build
+          cp site/alien-pit.wasm build/alien-pit.wasm
+          node tests/test_wasm.mjs
+
+      - name: Full MCP stdio JSON-RPC 2.0 suite
+        run: node tests/test_mcp.mjs

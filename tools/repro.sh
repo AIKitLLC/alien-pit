@@ -51,7 +51,7 @@ else
   fail "sh -n tools/repro.sh"
 fi
 
-PY_FILES=$(find . \( -path './.git' -o -path './build' \) -prune -o -type f -name '*.py' -print)
+PY_FILES=$(find . \( -path './.git' -o -path './build' -o -path './dist' \) -prune -o -type f -name '*.py' -print)
 if [ -z "$PY_FILES" ]; then
   pass "Hygiene: 0 Python (.py) files in repository"
 else
@@ -62,7 +62,7 @@ fi
 # Construct host-path needle dynamically so this script itself never contains the literal substring.
 LEAK_NEEDLE=$(printf '/%s/' 'Users')
 set +e
-LEAK_HITS=$(grep -rnI --exclude-dir=.git --exclude-dir=build "$LEAK_NEEDLE" . 2>/dev/null)
+LEAK_HITS=$(grep -rnI --exclude-dir=.git --exclude-dir=build --exclude-dir=dist "$LEAK_NEEDLE" . 2>/dev/null)
 LEAK_RC=$?
 set -e
 if [ "$LEAK_RC" -eq 1 ] && [ -z "$LEAK_HITS" ]; then
@@ -103,10 +103,28 @@ else
 fi
 
 if make test; then
-  pass "make test (unit, aggressive, test_cabi, test_cabi_asan, test_wasm.mjs)"
+  pass "make test (unit, aggressive, test_cabi, test_cabi_asan, test_wasm.mjs, test_mcp.mjs)"
 else
   fail "make test"
 fi
+
+CLI_VER=$(./build/alien-pit version)
+CLI_HELP=$(./build/alien-pit --help)
+case "$CLI_VER" in
+  "alien-pit 1.0.0")
+    case "$CLI_HELP" in
+      *"alien-pit v1.0.0"*)
+        pass "CLI version & --help bumped to 1.0.0 ($CLI_VER)"
+        ;;
+      *)
+        fail "CLI --help missing v1.0.0: $CLI_HELP"
+        ;;
+    esac
+    ;;
+  *)
+    fail "CLI version mismatch: got '$CLI_VER', want 'alien-pit 1.0.0'"
+    ;;
+esac
 
 WASM_BYTES=$(wc -c < build/alien-pit.wasm | tr -d ' ')
 if [ "$WASM_BYTES" -gt 0 ] && [ "$WASM_BYTES" -lt 131072 ]; then
@@ -125,13 +143,74 @@ case "$WASM_OUT" in
     ;;
 esac
 
+MCP_OUT=$(node tests/test_mcp.mjs)
+case "$MCP_OUT" in
+  *"ALIEN_PIT_MCP PASS:"*"native-cli=live"*)
+    pass "MCP stdio JSON-RPC 2.0 suite verified ($MCP_OUT)"
+    ;;
+  *)
+    fail "MCP suite did not report full native-cli=live pass: $MCP_OUT"
+    ;;
+esac
+
 # ---------------------------------------------------------------------------
-# 3. Agentic documentation presence
+# 3. Agentic documentation, JSON/SARIF validity & site/ mirror parity
 # ---------------------------------------------------------------------------
-if [ -s AGENTS.md ] && [ -s llms.txt ]; then
-  pass "AGENTS.md and llms.txt exist and are non-empty"
+for req_doc in VERSION CLAUDE.md AGENTS.md llms.txt llms-full.txt skills/alien-pit/SKILL.md package.json site/index.html site/robots.txt site/.well-known/agent.json; do
+  if [ ! -s "$req_doc" ]; then
+    fail "Required agentic/site file missing or empty: $req_doc"
+  fi
+done
+pass "Agentic docs & site files present (VERSION, CLAUDE.md, AGENTS.md, llms.txt, llms-full.txt, SKILL.md, package.json, site/*)"
+
+if node -e '
+  const fs = require("node:fs");
+  const files = [
+    "package.json",
+    "docs/mcp-configs.json",
+    "docs/schema/report-v2.schema.json",
+    "site/.well-known/agent.json",
+    ...fs.readdirSync("benchmarks")
+      .filter((f) => f.endsWith(".json") || f.endsWith(".sarif"))
+      .sort()
+      .map((f) => "benchmarks/" + f),
+  ];
+  for (const f of files) {
+    JSON.parse(fs.readFileSync(f, "utf8"));
+  }
+  const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+  if (pkg.version !== "1.0.0") process.exit(2);
+  if (Object.keys(pkg.dependencies || {}).length !== 0) process.exit(3);
+'; then
+  pass "JSON/SARIF validity verified (package.json v1.0.0 0-deps, mcp-configs, schema, agent.json, benchmarks/*)"
 else
-  fail "AGENTS.md or llms.txt missing or empty"
+  fail "JSON/SARIF validity check failed"
+fi
+
+if cmp -s build/alien-pit.wasm site/alien-pit.wasm && \
+   cmp -s llms.txt site/llms.txt && \
+   cmp -s llms-full.txt site/llms-full.txt && \
+   cmp -s AGENTS.md site/AGENTS.md && \
+   cmp -s skills/alien-pit/SKILL.md site/SKILL.md && \
+   cmp -s docs/schema/report-v2.schema.json site/schema/report-v2.schema.json && \
+   cmp -s benchmarks/redteam_hardening_vitals.json site/benchmarks/redteam_hardening_vitals.json; then
+  pass "site/ mirror byte-identity verified (alien-pit.wasm + 6 docs/schemas/vitals)"
+else
+  fail "site/ mirror mismatch (run 'make sync-site')"
+fi
+
+if grep -q 'User-agent: GPTBot' site/robots.txt && \
+   grep -q 'User-agent: ClaudeBot' site/robots.txt && \
+   grep -q 'User-agent: PerplexityBot' site/robots.txt; then
+  pass "site/robots.txt allows GPTBot, ClaudeBot, and PerplexityBot"
+else
+  fail "site/robots.txt missing required AI crawler policies"
+fi
+
+if grep -nEi 'cdn\.|unpkg\.com|jsdelivr|fonts\.googleapis|cdnjs\.cloudflare|esm\.sh|skypack' site/index.html >/dev/null 2>&1; then
+  fail "site/index.html contains forbidden external CDN URL"
+else
+  pass "site/index.html: 0 external CDN URLs"
 fi
 
 # ---------------------------------------------------------------------------
@@ -337,13 +416,13 @@ if node -e '
   const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
   if (s.version !== "2.1.0") process.exit(1);
   const run = s.runs && s.runs[0];
-  if (!run || !run.tool || !run.tool.driver || !Array.isArray(run.tool.driver.rules) || run.tool.driver.rules.length < 1) process.exit(2);
+  if (!run || !run.tool || !run.tool.driver || run.tool.driver.version !== "1.0.0" || !Array.isArray(run.tool.driver.rules) || run.tool.driver.rules.length < 1) process.exit(2);
   if (!Array.isArray(run.results) || run.results.length < 1) process.exit(3);
   const r = run.results[0];
   const snip = r.locations && r.locations[0] && r.locations[0].physicalLocation && r.locations[0].physicalLocation.region && r.locations[0].physicalLocation.region.snippet;
   if (!snip || typeof snip.text !== "string" || snip.text.length === 0) process.exit(4);
 ' "$E2E_SARIF"; then
-  pass "E2E SARIF 2.1.0 (--sarif): tool.driver.rules and region.snippet.text valid"
+  pass "E2E SARIF 2.1.0 (--sarif): driver v1.0.0, tool.driver.rules and region.snippet.text valid"
 else
   fail "E2E SARIF 2.1.0 validation failed: $(cat "$E2E_SARIF")"
 fi

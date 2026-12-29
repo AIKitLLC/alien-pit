@@ -21,7 +21,7 @@
 
 (import pit_core :as pit)
 
-(def- PIT-VERSION () -> str "0.3.0")
+(def- PIT-VERSION () -> str "1.0.0")
 
 (def- DEFAULT-EXCLUDES-CSV () -> str
   ".git,build,build-cmake,dist,target,node_modules,models,site,web,.cache")

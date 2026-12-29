@@ -1983,7 +1983,7 @@
     (let* (((sb0 !strbuf) (strbuf-new 256))
            ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
            (results (sarif-results-loop target outs 0 (pvec-len outs) 0 sb1)))
-      (cat "{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"alien-pit\",\"version\":\"0.2.0\",\"informationUri\":\"https://github.com/AIKitLLC/alien-pit\",\"rules\":"
+      (cat "{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"alien-pit\",\"version\":\"1.0.0\",\"informationUri\":\"https://github.com/AIKitLLC/alien-pit\",\"rules\":"
            (sarif-driver-rules-json)
            "}},\"properties\":{\"mutationScorePct\":"
            (fmt-bps (pitsummary-score-bps sum))
@@ -2209,7 +2209,7 @@
     (let* (((sb0 !strbuf) (strbuf-new 512))
            ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
            (results (sarif-results-v2-loop target (pitrunmeta-src meta) outs 0 (pvec-len outs) 0 sb1)))
-      (cat "{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"alien-pit\",\"version\":\"0.2.0\",\"informationUri\":\"https://github.com/AIKitLLC/alien-pit\",\"rules\":"
+      (cat "{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"alien-pit\",\"version\":\"1.0.0\",\"informationUri\":\"https://github.com/AIKitLLC/alien-pit\",\"rules\":"
            (sarif-driver-rules-json)
            "}},\"properties\":{\"mutationScorePct\":" (fmt-bps (pitsummary-score-bps sum))
            ",\"scoreBps\":" (number-to-string (pitsummary-score-bps sum))

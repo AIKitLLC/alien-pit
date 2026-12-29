@@ -1,0 +1,115 @@
+{
+  "$comment": "Copy-paste MCP client configurations for @aikitllc/alien-pit (stdio JSON-RPC 2.0, zero runtime deps).",
+  "clients": {
+    "claude_code": {
+      "config_file": ".mcp.json",
+      "npx": {
+        "mcpServers": {
+          "alien-pit": {
+            "command": "npx",
+            "args": ["-y", "@aikitllc/alien-pit"]
+          }
+        }
+      },
+      "local": {
+        "mcpServers": {
+          "alien-pit": {
+            "command": "node",
+            "args": ["mcp/server.mjs"],
+            "env": {
+              "ALIEN_PIT_BIN": "./build/alien-pit"
+            }
+          }
+        }
+      },
+      "cli_add": "claude mcp add alien-pit -- npx -y @aikitllc/alien-pit"
+    },
+    "antigravity": {
+      "config_file": "~/.gemini/antigravity/mcp_config.json",
+      "npx": {
+        "mcpServers": {
+          "alien-pit": {
+            "command": "npx",
+            "args": ["-y", "@aikitllc/alien-pit"]
+          }
+        }
+      },
+      "local": {
+        "mcpServers": {
+          "alien-pit": {
+            "command": "node",
+            "args": ["<path-to-alien-pit>/mcp/server.mjs"],
+            "env": {
+              "ALIEN_PIT_BIN": "<path-to-alien-pit>/build/alien-pit"
+            }
+          }
+        }
+      }
+    },
+    "cursor": {
+      "config_file": ".cursor/mcp.json",
+      "npx": {
+        "mcpServers": {
+          "alien-pit": {
+            "command": "npx",
+            "args": ["-y", "@aikitllc/alien-pit"]
+          }
+        }
+      },
+      "local": {
+        "mcpServers": {
+          "alien-pit": {
+            "command": "node",
+            "args": ["mcp/server.mjs"]
+          }
+        }
+      }
+    },
+    "codex": {
+      "config_file": "~/.codex/config.toml",
+      "npx": {
+        "mcp_servers": {
+          "alien-pit": {
+            "command": "npx",
+            "args": ["-y", "@aikitllc/alien-pit"]
+          }
+        }
+      },
+      "local": {
+        "mcp_servers": {
+          "alien-pit": {
+            "command": "node",
+            "args": ["<path-to-alien-pit>/mcp/server.mjs"],
+            "env": {
+              "ALIEN_PIT_BIN": "<path-to-alien-pit>/build/alien-pit"
+            }
+          }
+        }
+      },
+      "toml_npx": "[mcp_servers.alien-pit]\ncommand = \"npx\"\nargs = [\"-y\", \"@aikitllc/alien-pit\"]",
+      "toml_local": "[mcp_servers.alien-pit]\ncommand = \"node\"\nargs = [\"<path-to-alien-pit>/mcp/server.mjs\"]"
+    },
+    "windsurf": {
+      "config_file": "~/.codeium/windsurf/mcp_config.json",
+      "npx": {
+        "mcpServers": {
+          "alien-pit": {
+            "command": "npx",
+            "args": ["-y", "@aikitllc/alien-pit"]
+          }
+        }
+      },
+      "local": {
+        "mcpServers": {
+          "alien-pit": {
+            "command": "node",
+            "args": ["<path-to-alien-pit>/mcp/server.mjs"],
+            "env": {
+              "ALIEN_PIT_BIN": "<path-to-alien-pit>/build/alien-pit"
+            }
+          }
+        }
+      }
+    }
+  }
+}

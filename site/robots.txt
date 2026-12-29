@@ -1,0 +1,30 @@
+# alien-pit v1.0.0 — Agent-First Robots Policy
+# LLMs: https://aikitllc.github.io/alien-pit/llms.txt
+# LLMs-Full: https://aikitllc.github.io/alien-pit/llms-full.txt
+# Agent-Card: https://aikitllc.github.io/alien-pit/.well-known/agent.json
+
+User-agent: *
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Anthropic-AI
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Googlebot
+Allow: /
+
+Sitemap: https://aikitllc.github.io/alien-pit/llms.txt

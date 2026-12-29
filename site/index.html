@@ -1,0 +1,1123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>alien-pit v1.0.0 — Agent-First Mutation Testing Engine &amp; Zero-Import WASM Lab</title>
+  <meta name="description" content="Pure-Alien PITest-style mutation testing engine, zero-import 71.06 KiB WebAssembly runtime, C99 C-ABI v2 library, and zero-dependency MCP server.">
+  <link rel="canonical" href="https://aikitllc.github.io/alien-pit/">
+  <link rel="alternate" type="text/plain" title="llms.txt" href="llms.txt">
+  <link rel="alternate" type="text/plain" title="llms-full.txt" href="llms-full.txt">
+  <link rel="alternate" type="application/json" title="Agent Card" href=".well-known/agent.json">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "alien-pit",
+    "softwareVersion": "1.0.0",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "macOS, Linux, WebAssembly",
+    "description": "Agent-first, pure-Alien PITest-style mutation testing engine, zero-import WebAssembly runtime, C99 C-ABI v2 library, and zero-dependency MCP server.",
+    "license": "https://opensource.org/licenses/MIT",
+    "url": "https://aikitllc.github.io/alien-pit/",
+    "codeRepository": "https://github.com/AIKitLLC/alien-pit",
+    "downloadUrl": "https://aikitllc.github.io/alien-pit/alien-pit.wasm",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --surface: #121821;
+      --surface-2: #18202c;
+      --border: #263244;
+      --text: #e6edf3;
+      --muted: #8b9bb4;
+      --accent: #38bdf8;
+      --accent-2: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --purple: #c084fc;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre, textarea, input, select { font-family: var(--mono); }
+
+    .container {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 16px 20px 48px;
+    }
+
+    /* Top Machine-Endpoints Bar */
+    .endpoints-bar {
+      background: #0f151e;
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      font-size: 12px;
+    }
+    .endpoints-inner {
+      max-width: 1220px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .endpoints-label {
+      color: var(--accent-2);
+      font-weight: 700;
+      font-family: var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-right: 4px;
+    }
+    .ep-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-family: var(--mono);
+    }
+    .ep-chip a { color: var(--text); }
+    .ep-chip a:hover { color: var(--accent); }
+    .copy-mini {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 11px;
+      cursor: pointer;
+      font-family: var(--mono);
+    }
+    .copy-mini:hover { color: var(--text); border-color: var(--accent); }
+    .copy-mini.copied { color: var(--accent-2); border-color: var(--accent-2); }
+
+    /* Header */
+    .hero {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      padding: 18px 0 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .hero h1 {
+      margin: 0;
+      font-size: 24px;
+      font-family: var(--mono);
+      letter-spacing: -0.02em;
+    }
+    .hero h1 span { color: var(--accent); }
+    .hero-sub {
+      margin: 6px 0 0;
+      color: var(--muted);
+      max-width: 720px;
+    }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+    }
+    .badge.ok { border-color: #1d6f53; background: #0f2922; color: var(--accent-2); }
+    .badge.info { border-color: #1d5575; background: #0e2433; color: var(--accent); }
+    .badge.warn { border-color: #785a19; background: #2b210d; color: var(--warn); }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 18px 0 14px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .tab-btn {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 8px 14px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .tab-btn:hover { color: var(--text); border-color: var(--accent); }
+    .tab-btn.active {
+      background: #0e2433;
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* Layout Panels */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 900px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .card-title {
+      font-weight: 700;
+      font-size: 13px;
+      font-family: var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--text);
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    button.btn {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 5px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+      font-family: var(--mono);
+    }
+    button.btn:hover { border-color: var(--accent); color: var(--accent); }
+    button.btn.primary {
+      background: #0e2c3f;
+      border-color: var(--accent);
+      color: var(--accent);
+      font-weight: 700;
+    }
+    button.btn.active-chip {
+      background: #0f2922;
+      border-color: var(--accent-2);
+      color: var(--accent-2);
+    }
+    textarea, input[type="text"], input[type="number"] {
+      width: 100%;
+      background: #0a0e13;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      resize: vertical;
+    }
+    textarea:focus, input:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    .code-input { min-height: 330px; }
+    .diff-input { min-height: 185px; }
+
+    /* Mutant list */
+    .mutant-list {
+      max-height: 290px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #0a0e13;
+    }
+    .mutant-row {
+      display: grid;
+      grid-template-columns: 44px 86px 64px 1fr;
+      gap: 8px;
+      align-items: center;
+      padding: 7px 10px;
+      border-bottom: 1px solid #18202c;
+      cursor: pointer;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    .mutant-row:hover { background: #141c27; }
+    .mutant-row.selected { background: #0e2433; border-left: 3px solid var(--accent); }
+    .kind-pill {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      text-align: center;
+      font-weight: 600;
+    }
+    .k-boundary   { background: #1e293b; color: #38bdf8; }
+    .k-cond_neg   { background: #2e1d3b; color: #c084fc; }
+    .k-arith      { background: #2e2412; color: #fbbf24; }
+    .k-bitwise    { background: #102a27; color: #2dd4bf; }
+    .k-bool_const { background: #331922; color: #fb7185; }
+    .k-branch     { background: #162a1d; color: #4ade80; }
+
+    /* Diff & Output boxes */
+    pre.output {
+      margin: 0;
+      background: #0a0e13;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      overflow: auto;
+      max-height: 360px;
+      font-size: 12px;
+      line-height: 1.45;
+      white-space: pre;
+    }
+    .diff-del { display: block; background: rgba(248, 113, 113, 0.16); color: #fca5a5; }
+    .diff-add { display: block; background: rgba(52, 211, 153, 0.16); color: #6ee7b7; }
+    .diff-ctx { display: block; color: var(--muted); }
+    .diff-hdr { display: block; color: var(--accent); font-weight: 700; }
+
+    /* Tables */
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    th, td {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--surface-2);
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      text-transform: uppercase;
+    }
+    td.num, th.num { text-align: right; font-family: var(--mono); }
+    .status-pass { color: var(--accent-2); font-weight: 700; font-family: var(--mono); }
+    .muted { color: var(--muted); }
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .meta-strip strong { color: var(--text); }
+
+    .score-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      align-items: end;
+    }
+    @media (max-width: 700px) {
+      .score-grid { grid-template-columns: 1fr 1fr; }
+    }
+    .field-label {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+      font-family: var(--mono);
+      margin-bottom: 4px;
+    }
+    .footer {
+      margin-top: 28px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px;
+      color: var(--muted);
+      font-size: 12px;
+      font-family: var(--mono);
+    }
+  </style>
+</head>
+<body>
+  <!-- Agent Machine-Endpoints Bar -->
+  <nav class="endpoints-bar" aria-label="Agent Machine Endpoints">
+    <div class="endpoints-inner">
+      <span class="endpoints-label">Agent Endpoints</span>
+      <span class="ep-chip">
+        <a href="llms.txt">llms.txt</a>
+        <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/llms.txt">copy</button>
+      </span>
+      <span class="ep-chip">
+        <a href="llms-full.txt">llms-full.txt</a>
+        <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/llms-full.txt">copy</button>
+      </span>
+      <span class="ep-chip">
+        <a href=".well-known/agent.json">.well-known/agent.json</a>
+        <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/.well-known/agent.json">copy</button>
+      </span>
+      <span class="ep-chip">
+        <a href="SKILL.md">SKILL.md</a>
+        <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/SKILL.md">copy</button>
+      </span>
+      <span class="ep-chip">
+        <a href="schema/report-v2.schema.json">schema/report-v2.schema.json</a>
+        <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/schema/report-v2.schema.json">copy</button>
+      </span>
+      <span class="ep-chip">
+        <a href="alien-pit.wasm">alien-pit.wasm</a>
+        <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/alien-pit.wasm">copy</button>
+      </span>
+    </div>
+  </nav>
+
+  <main class="container">
+    <header class="hero">
+      <div>
+        <h1><span>alien-pit</span> v1.0.0 — Zero-Import WASM Mutation Lab</h1>
+        <p class="hero-sub">
+          Agent-first, pure-Alien PITest-style mutation testing engine (<code>lib/pit_core.aln</code>),
+          MCP server (<code>@aikitllc/alien-pit</code>), C99 C-ABI v2, and offline zero-CDN WebAssembly runtime.
+        </p>
+      </div>
+      <div class="badges" id="wasm-badges">
+        <span class="badge info" id="badge-status">Loading alien-pit.wasm…</span>
+        <span class="badge ok" id="badge-size">72,768 B (71.06 KiB)</span>
+        <span class="badge ok" id="badge-imports">0 host imports</span>
+        <span class="badge ok" id="badge-mem">0 KiB growth</span>
+        <span class="badge info" id="badge-time">— ms</span>
+      </div>
+    </header>
+
+    <div class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="scan" role="tab" aria-selected="true">1. Scan &amp; Patch</button>
+      <button class="tab-btn" data-tab="diff" role="tab" aria-selected="false">2. Unified Diff Filter</button>
+      <button class="tab-btn" data-tab="schemata" role="tab" aria-selected="false">3. 1-Compile Schemata</button>
+      <button class="tab-btn" data-tab="agent" role="tab" aria-selected="false">4. Agent Integration &amp; Benchmarks</button>
+    </div>
+
+    <!-- TAB 1: SCAN & PATCH -->
+    <section id="tab-scan" class="tab-panel active">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">Alien Source Input</span>
+            <div class="toolbar">
+              <button class="btn primary" id="btn-scan">Run pit_wasm_scan_json</button>
+              <button class="btn" id="btn-reset-sample">Reset Sample</button>
+            </div>
+          </div>
+          <textarea id="src-input" class="code-input" spellcheck="false"></textarea>
+          <div class="meta-strip" id="scan-meta">
+            <span>Mutants: <strong id="meta-total">0</strong></span>
+            <span>Shown: <strong id="meta-shown">0</strong></span>
+            <span>Scan time: <strong id="meta-scan-ms">—</strong></span>
+            <span>Reusable buffers: <strong>0 KiB delta</strong></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">Discovered Mutants (Click to Patch)</span>
+            <div class="toolbar" id="kind-filters">
+              <button class="btn active-chip" data-kind="all">all</button>
+              <button class="btn" data-kind="fast">fast</button>
+              <button class="btn" data-kind="boundary">boundary</button>
+              <button class="btn" data-kind="cond_neg">cond_neg</button>
+              <button class="btn" data-kind="arith">arith</button>
+              <button class="btn" data-kind="bitwise">bitwise</button>
+              <button class="btn" data-kind="bool_const">bool_const</button>
+              <button class="btn" data-kind="branch">branch</button>
+            </div>
+          </div>
+          <div class="mutant-list" id="mutant-list"></div>
+          <div class="card-header">
+            <span class="card-title">Live Patch Diff (<code id="patch-label">select a mutant</code>)</span>
+            <div class="toolbar">
+              <span class="muted" id="patch-repro-hint" style="font-family:var(--mono);font-size:11.5px;"></span>
+              <button class="copy-mini" id="btn-copy-hint" style="display:none;">copy repro_hint</button>
+            </div>
+          </div>
+          <pre class="output" id="patch-diff">Click any mutant row above to run pit_wasm_apply_mutant live in WebAssembly.</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: UNIFIED DIFF FILTER -->
+    <section id="tab-diff" class="tab-panel">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">Unified Diff Input (PR / Commit Patch)</span>
+            <div class="toolbar">
+              <button class="btn primary" id="btn-run-diff">Run pit_wasm_scan_diff_json</button>
+              <button class="btn" id="btn-diff-preset-ok">Matching Suffix</button>
+              <button class="btn" id="btn-diff-preset-coll">Collision Guard (bar_sample.aln)</button>
+            </div>
+          </div>
+          <div>
+            <label class="field-label" for="diff-sfx">target_suffix (leave empty to match all files in diff)</label>
+            <input type="text" id="diff-sfx" value="sample.aln">
+          </div>
+          <textarea id="diff-input" class="diff-input" spellcheck="false"></textarea>
+          <div class="meta-strip">
+            <span>Full source mutants: <strong id="diff-full-total">0</strong></span>
+            <span>Diff-filtered mutants: <strong id="diff-filtered-total">0</strong></span>
+            <span>Elapsed: <strong id="diff-ms">—</strong></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">Changed-Line Mutants JSON</span>
+            <button class="copy-mini" id="btn-copy-diff-json">copy JSON</button>
+          </div>
+          <pre class="output" id="diff-output"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: 1-COMPILE SCHEMATA -->
+    <section id="tab-schemata" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">1-Compile Full-Call Mutant Schemata (<code>pit_wasm_emit_schemata</code>)</span>
+          <div class="toolbar">
+            <label class="field-label" for="id-expr-input" style="margin:0;">--id-expr:</label>
+            <input type="text" id="id-expr-input" value="(pit-active-id)" style="width:190px;padding:5px 8px;">
+            <button class="btn primary" id="btn-run-schemata">Emit Schemata</button>
+            <button class="copy-mini" id="btn-copy-schemata">copy output</button>
+          </div>
+        </div>
+        <div class="meta-strip">
+          <span>Input bytes: <strong id="sc-in-bytes">0</strong></span>
+          <span>Schemata bytes: <strong id="sc-out-bytes">0</strong></span>
+          <span>Elapsed: <strong id="sc-ms">—</strong></span>
+          <span>Real-corpus wave-1 compile rate: <strong class="status-pass">63/63 (100.0%)</strong></span>
+        </div>
+        <pre class="output" id="schemata-output" style="max-height:460px;"></pre>
+      </div>
+    </section>
+
+    <!-- TAB 4: AGENT INTEGRATION & BENCHMARKS -->
+    <section id="tab-agent" class="tab-panel">
+      <div class="grid-2" style="margin-bottom:16px;">
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">MCP Server &amp; ADE Setup (0 npm deps)</span>
+            <button class="copy-mini" data-copy-el="mcp-snippet">copy</button>
+          </div>
+          <pre class="output" id="mcp-snippet"># 1. Claude Code (local clone)
+claude mcp add alien-pit -- node mcp/server.mjs
+
+# 2. Any MCP ADE (Claude Code, Antigravity, Cursor, Codex, Windsurf)
+{
+  "mcpServers": {
+    "alien-pit": {
+      "command": "npx",
+      "args": ["-y", "@aikitllc/alien-pit"]
+    }
+  }
+}
+
+# 3. Agent Skill path:
+skills/alien-pit/SKILL.md</pre>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">7-Step Agent Closed Loop CLI + Live Score Calculator</span>
+            <button class="copy-mini" data-copy-el="cli-snippet">copy</button>
+          </div>
+          <pre class="output" id="cli-snippet"># Discover hotspots -> run fast PR diff -> kill via repro_hint -> ratchet
+./build/alien-pit scan src --json --top 10
+./build/alien-pit run --target lib/ac_shape.aln \
+  --build-cmd 'alien -O1 --lib-dir lib --file tests/ac_test.aln --link-exe test_shape' \
+  --test-cmd './test_shape' --jobs 8 --stage-dir . \
+  --diff-base origin/main --kinds fast --min-score 8000 \
+  --baseline .pit-baseline.json --max-drop-bps 0 --json-stdout --sarif report.sarif</pre>
+          <div class="score-grid">
+            <div>
+              <label class="field-label" for="sc-killed">killed</label>
+              <input type="number" id="sc-killed" value="20" min="0">
+            </div>
+            <div>
+              <label class="field-label" for="sc-timeout">timeout</label>
+              <input type="number" id="sc-timeout" value="1" min="0">
+            </div>
+            <div>
+              <label class="field-label" for="sc-survived">survived</label>
+              <input type="number" id="sc-survived" value="3" min="0">
+            </div>
+            <div>
+              <span class="field-label">pit_wasm_score_bps</span>
+              <div class="badge ok" id="score-out" style="width:100%;justify-content:center;">8750 bps (87.50%)</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-header">
+          <span class="card-title">Verified Red-Team Hardening Benchmarks (Apple Silicon aarch64-apple-darwin)</span>
+          <a href="benchmarks/redteam_hardening_vitals.json" style="font-family:var(--mono);font-size:12px;">benchmarks/redteam_hardening_vitals.json</a>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Category / Metric</th>
+                <th class="num">Before (v0.2.0)</th>
+                <th class="num">After (v0.3.0 / v1.0.0)</th>
+                <th>Verified Impact</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Real-Corpus Schemata Wave-1 Compile</td>
+                <td class="num">15 / 64 (23.44%)</td>
+                <td class="num status-pass">63 / 63 (100.0%)</td>
+                <td>alien-pit 4/4, dllm-alien 23/23, alien-candle 36/36 (0 fail)</td>
+              </tr>
+              <tr>
+                <td>Nested <code>if</code> AST Scan (D=8,000)</td>
+                <td class="num">3,544.3 ms</td>
+                <td class="num status-pass">8.0 ms</td>
+                <td><strong>443x faster</strong> (O(N) precomputed paren table)</td>
+              </tr>
+              <tr>
+                <td>Deep Parens Stress (D=40,000)</td>
+                <td class="num">&gt;15,000 ms TIMEOUT</td>
+                <td class="num status-pass">12.0 ms</td>
+                <td><strong>&gt;1,250x faster</strong></td>
+              </tr>
+              <tr>
+                <td>Unified Diff Parser (L=8,000)</td>
+                <td class="num">318.6 ms</td>
+                <td class="num status-pass">4.0 ms</td>
+                <td><strong>80x faster</strong> (O(L log L)) + in-hunk <code>+++</code> &amp; <code>/</code> boundary guards</td>
+              </tr>
+              <tr>
+                <td>Line Filter (M=9,000 x L=8,000)</td>
+                <td class="num">738.9 ms</td>
+                <td class="num status-pass">5.0 ms</td>
+                <td><strong>148x faster</strong> (O((L+M) log L)) + fail-closed empty filter</td>
+              </tr>
+              <tr>
+                <td>Zero-Import WASM (<code>alien-pit.wasm</code>)</td>
+                <td class="num">56,857 B (trapped at D=500)</td>
+                <td class="num status-pass">72,768 B raw / 30,854 B gz9</td>
+                <td>0 host imports, 0 traps (D=500..20,000), 0 KiB 500x reuse delta, 83/83 checks</td>
+              </tr>
+              <tr>
+                <td>Full-Call Schemata (<code>math_mod.aln</code>, 22 mutants)</td>
+                <td class="num">7,266 ms (22 compiles)</td>
+                <td class="num status-pass">1,226 ms (2 compiles)</td>
+                <td><strong>5.93x speedup</strong>, 90.90% exact <code>diff -u</code> parity + SARIF 2.1.0</td>
+              </tr>
+              <tr>
+                <td>Staging Exclude (<code>alien-candle</code>, 16 mutants)</td>
+                <td class="num">18,427 ms seq (12,164 ms unexcl.)</td>
+                <td class="num status-pass">6,397 ms</td>
+                <td><strong>2.88x vs seq</strong> (1.90x faster staging), 81.25% parity</td>
+              </tr>
+              <tr>
+                <td>Self-Mutation Dogfooding (<code>lib/pit_core.aln</code>)</td>
+                <td class="num">—</td>
+                <td class="num status-pass">54.13% (702 mutants)</td>
+                <td>370 KILLED, 10 TIMEOUT, 322 SURVIVED, 0 UNVIABLE (137,795 ms)</td>
+              </tr>
+              <tr>
+                <td>Fail-Closed Repro Gate (<code>./tools/repro.sh</code>)</td>
+                <td class="num">Unit 17 / Aggr 28 / C-ABI 22</td>
+                <td class="num status-pass">31 / 31 PASS</td>
+                <td>Unit 25, Aggr 44, C-ABI 72 (+ASan), WASM 83, 0 Python, 0 path leaks</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">Live Production Rollout Across 4 Alien Repositories</span>
+          <span class="muted" style="font-family:var(--mono);font-size:12px;">--kinds fast · --jobs 8 --stage-dir . · 0 UNVIABLE · all ratchets PASS</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Repository</th>
+                <th>Target Module</th>
+                <th class="num">Mutation Score</th>
+                <th class="num">Killed / Total</th>
+                <th class="num">Unviable</th>
+                <th class="num">Wall Time</th>
+                <th class="num">Hotspots Scanned</th>
+                <th>Ratchet</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>tuannx/dllm-alien</code> (<code>44a8d87</code>)</td>
+                <td><code>src/dllm/verify_contracts.aln</code></td>
+                <td class="num"><strong>65.21%</strong> (6521 bps)</td>
+                <td class="num">15 / 23</td>
+                <td class="num status-pass">0</td>
+                <td class="num">20,993 ms</td>
+                <td class="num">24 files / 8,664</td>
+                <td class="status-pass">PASS (delta=0)</td>
+              </tr>
+              <tr>
+                <td><code>tuannx/liteca-alien</code> (<code>a1d1127</code>)</td>
+                <td><code>src/liteca/mat.aln</code></td>
+                <td class="num"><strong>80.55%</strong> (8055 bps)</td>
+                <td class="num">29 / 36</td>
+                <td class="num status-pass">0</td>
+                <td class="num">8,141 ms</td>
+                <td class="num">22 files / 8,548</td>
+                <td class="status-pass">PASS (delta=0)</td>
+              </tr>
+              <tr>
+                <td><code>AIKitLLC/alien-candle</code> (<code>f953b80</code>)</td>
+                <td><code>lib/ac_shape.aln</code></td>
+                <td class="num"><strong>47.82%</strong> (4782 bps)</td>
+                <td class="num">11 / 23</td>
+                <td class="num status-pass">0</td>
+                <td class="num">26,698 ms</td>
+                <td class="num">24 files / 9,182</td>
+                <td class="status-pass">PASS (delta=0)</td>
+              </tr>
+              <tr>
+                <td><code>AIKitLLC/alien-dllm</code> (<code>752dd4f</code>)</td>
+                <td><code>lib/dllm_types.aln</code></td>
+                <td class="num"><strong>46.15%</strong> (4615 bps)</td>
+                <td class="num">24 / 52</td>
+                <td class="num status-pass">0</td>
+                <td class="num">17,744 ms</td>
+                <td class="num">11 files / 6,031</td>
+                <td class="status-pass">PASS (delta=0)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>alien-pit v1.0.0 · Dual-licensed MIT OR Apache-2.0 · Zero CDN · Zero Python · Zero WASM Host Imports</span>
+      <span><a href="https://github.com/AIKitLLC/alien-pit">GitHub</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a> · <a href="llms-full.txt">llms-full.txt</a></span>
+    </footer>
+  </main>
+
+  <script type="module">
+    const SAMPLE_SOURCE = `;; alien-pit v1.0.0 live demo: all 6 mutator families + Lean contracts + ; pit:ignore
+(module sample
+  (export clamp-and-mask)
+
+  ;; Lean contract clauses (requires / ensures) are NEVER mutated
+  (def clamp-and-mask ((x i64) (lo i64) (hi i64) (mask i64)) -> i64
+    (requires (fx<= lo hi))
+    (ensures (fx>= result 0))
+    (let* ((clamped (if (fx< x lo)
+                      lo
+                      (if (fx> x hi) hi x)))
+           (scaled  (fx+ (fx* clamped 2) 1))
+           (safe    (fx- scaled 0)) ; pit:ignore equivalent: identity offset
+           (masked  (fxand safe mask)))
+      (if (and (fx>= masked 0) (fx< masked 1024)) ; pit:ignore[boundary]
+        (fxshl masked 1)
+        0)))
+
+  (def in-range? ((v i64) (limit i64)) -> bool
+    (if (or (fx< v 0) (fx>= v limit))
+      nil
+      t)))
+`;
+
+    const SAMPLE_DIFF_OK = `--- a/lib/sample.aln
++++ b/lib/sample.aln
+@@ -9,6 +9,6 @@
+-    (let* ((clamped (if (fx<= x lo)
++    (let* ((clamped (if (fx< x lo)
+                       lo
+                       (if (fx> x hi) hi x)))
+-           (scaled  (fx+ clamped 1))
++           (scaled  (fx+ (fx* clamped 2) 1))
+`;
+
+    const SAMPLE_DIFF_COLLISION = `--- a/lib/bar_sample.aln
++++ b/lib/bar_sample.aln
+@@ -9,6 +9,6 @@
++    (let* ((clamped (if (fx< x lo)
++           (scaled  (fx+ (fx* clamped 2) 1))
+`;
+
+    const enc = new TextEncoder();
+    const dec = new TextDecoder("utf-8", { fatal: true });
+
+    // Fixed scratch buffer capacities (allocated ONCE -> 0 KiB steady-state memory growth)
+    const IN_CAP = 131072;
+    const DIFF_CAP = 65536;
+    const SFX_CAP = 1024;
+    const ID_CAP = 256;
+    const OUT_CAP = 262144;
+
+    let ex = null;
+    let inPtr = 0, diffPtr = 0, sfxPtr = 0, idPtr = 0, outPtr = 0;
+    let baselineMemBytes = 0;
+    let lastScan = { total: 0, mutants: [] };
+    let activeKind = "all";
+    let selectedMutantId = null;
+
+    const $ = (id) => document.getElementById(id);
+
+    function escHtml(s) {
+      return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function writeBuf(ptr, cap, str) {
+      const bytes = enc.encode(str);
+      if (bytes.length > cap) {
+        throw new Error(`Input (${bytes.length} B) exceeds fixed scratch buffer (${cap} B)`);
+      }
+      new Uint8Array(ex.memory.buffer, ptr, bytes.length).set(bytes);
+      return bytes.length;
+    }
+
+    function readBuf(ptr, len) {
+      return dec.decode(new Uint8Array(ex.memory.buffer, ptr, len));
+    }
+
+    function updateMemBadge(ms) {
+      if (!ex) return;
+      const deltaKib = Math.round((ex.memory.buffer.byteLength - baselineMemBytes) / 1024);
+      $("badge-mem").textContent = `${deltaKib} KiB growth`;
+      if (typeof ms === "number") {
+        $("badge-time").textContent = `${ms.toFixed(2)} ms`;
+      }
+    }
+
+    function renderLineDiff(origSrc, patchedSrc, mutant) {
+      const a = origSrc.split("\n");
+      const b = patchedSrc.split("\n");
+      const targetIdx = Math.max(0, (mutant.line || 1) - 1);
+      const start = Math.max(0, targetIdx - 2);
+      const end = Math.min(Math.max(a.length, b.length), targetIdx + 3);
+      const out = [];
+      out.push(`<span class="diff-hdr">@@ mutant #${mutant.id} [${escHtml(mutant.kind)}] fn=${escHtml(mutant.fn)} L${mutant.line}:C${mutant.col} (${escHtml(mutant.orig)} -&gt; ${escHtml(mutant.repl)}) @@</span>`);
+      for (let i = start; i < end; i++) {
+        const ln = String(i + 1).padStart(3, " ");
+        const la = a[i] ?? "";
+        const lb = b[i] ?? "";
+        if (la !== lb) {
+          out.push(`<span class="diff-del">- ${ln} | ${escHtml(la)}</span>`);
+          out.push(`<span class="diff-add">+ ${ln} | ${escHtml(lb)}</span>`);
+        } else {
+          out.push(`<span class="diff-ctx">  ${ln} | ${escHtml(la)}</span>`);
+        }
+      }
+      return out.join("");
+    }
+
+    function applyMutant(m) {
+      if (!ex) return;
+      selectedMutantId = m.id;
+      const src = $("src-input").value;
+      const t0 = performance.now();
+      const srcLen = writeBuf(inPtr, IN_CAP, src);
+      const outLen = ex.pit_wasm_apply_mutant(inPtr, srcLen, m.id, outPtr, OUT_CAP);
+      const dt = performance.now() - t0;
+      updateMemBadge(dt);
+      if (outLen < 0) {
+        $("patch-diff").textContent = `pit_wasm_apply_mutant error code: ${outLen}`;
+        return;
+      }
+      const patched = readBuf(outPtr, outLen);
+      $("patch-label").textContent = `#${m.id} ${m.kind} L${m.line}:${m.col}`;
+      const hint = `--lines ${m.line} --kinds ${m.kind}`;
+      $("patch-repro-hint").textContent = hint;
+      const copyBtn = $("btn-copy-hint");
+      copyBtn.style.display = "inline-block";
+      copyBtn.dataset.copy = hint;
+      $("patch-diff").innerHTML = renderLineDiff(src, patched, m);
+
+      for (const el of $("mutant-list").querySelectorAll(".mutant-row")) {
+        el.classList.toggle("selected", Number(el.dataset.id) === m.id);
+      }
+    }
+
+    function renderMutantList() {
+      const list = $("mutant-list");
+      const filtered = lastScan.mutants.filter((m) => {
+        if (activeKind === "all") return true;
+        if (activeKind === "fast") return m.kind === "boundary" || m.kind === "cond_neg";
+        return m.kind === activeKind;
+      });
+      $("meta-total").textContent = String(lastScan.total);
+      $("meta-shown").textContent = String(filtered.length);
+      list.innerHTML = "";
+      if (filtered.length === 0) {
+        list.innerHTML = `<div style="padding:12px;color:var(--muted);font-family:var(--mono);">No mutants matched filter "${escHtml(activeKind)}".</div>`;
+        return;
+      }
+      for (const m of filtered) {
+        const row = document.createElement("div");
+        row.className = "mutant-row" + (m.id === selectedMutantId ? " selected" : "");
+        row.dataset.id = String(m.id);
+        row.innerHTML =
+          `<span class="muted">#${m.id}</span>` +
+          `<span class="kind-pill k-${escHtml(m.kind)}">${escHtml(m.kind)}</span>` +
+          `<span class="muted">L${m.line}:${m.col}</span>` +
+          `<span><strong>${escHtml(m.fn)}</strong>: <code>${escHtml(m.orig)}</code> → <code>${escHtml(m.repl)}</code></span>`;
+        row.addEventListener("click", () => applyMutant(m));
+        list.appendChild(row);
+      }
+      if (!filtered.some((m) => m.id === selectedMutantId)) {
+        applyMutant(filtered[0]);
+      }
+    }
+
+    function runScan() {
+      if (!ex) return;
+      const src = $("src-input").value;
+      const t0 = performance.now();
+      const srcLen = writeBuf(inPtr, IN_CAP, src);
+      const outLen = ex.pit_wasm_scan_json(inPtr, srcLen, outPtr, OUT_CAP);
+      const dt = performance.now() - t0;
+      updateMemBadge(dt);
+      if (outLen < 0) {
+        $("patch-diff").textContent = `pit_wasm_scan_json error code: ${outLen}`;
+        return;
+      }
+      lastScan = JSON.parse(readBuf(outPtr, outLen));
+      $("meta-scan-ms").textContent = `${dt.toFixed(2)} ms`;
+      renderMutantList();
+    }
+
+    function runDiffScan() {
+      if (!ex) return;
+      const src = $("src-input").value;
+      const diff = $("diff-input").value;
+      const sfx = $("diff-sfx").value.trim();
+      const t0 = performance.now();
+      const srcLen = writeBuf(inPtr, IN_CAP, src);
+      const fullCount = ex.pit_wasm_count_mutants(inPtr, srcLen);
+      const diffLen = writeBuf(diffPtr, DIFF_CAP, diff);
+      const sfxLen = sfx.length > 0 ? writeBuf(sfxPtr, SFX_CAP, sfx) : 0;
+      const outLen = ex.pit_wasm_scan_diff_json(
+        inPtr, srcLen,
+        diffPtr, diffLen,
+        sfxLen > 0 ? sfxPtr : 0, sfxLen,
+        outPtr, OUT_CAP
+      );
+      const dt = performance.now() - t0;
+      updateMemBadge(dt);
+      $("diff-full-total").textContent = String(fullCount);
+      $("diff-ms").textContent = `${dt.toFixed(2)} ms`;
+      if (outLen < 0) {
+        $("diff-output").textContent = `pit_wasm_scan_diff_json error code: ${outLen}`;
+        return;
+      }
+      const parsed = JSON.parse(readBuf(outPtr, outLen));
+      $("diff-filtered-total").textContent = String(parsed.total);
+      $("diff-output").textContent = JSON.stringify(parsed, null, 2);
+    }
+
+    function runSchemata() {
+      if (!ex) return;
+      const src = $("src-input").value;
+      const idExpr = $("id-expr-input").value.trim() || "(pit-active-id)";
+      const t0 = performance.now();
+      const srcLen = writeBuf(inPtr, IN_CAP, src);
+      const idLen = writeBuf(idPtr, ID_CAP, idExpr);
+      const outLen = ex.pit_wasm_emit_schemata(inPtr, srcLen, idPtr, idLen, outPtr, OUT_CAP);
+      const dt = performance.now() - t0;
+      updateMemBadge(dt);
+      $("sc-in-bytes").textContent = `${srcLen.toLocaleString()} B`;
+      $("sc-ms").textContent = `${dt.toFixed(2)} ms`;
+      if (outLen < 0) {
+        $("sc-out-bytes").textContent = `err ${outLen}`;
+        $("schemata-output").textContent = `pit_wasm_emit_schemata error code: ${outLen}`;
+        return;
+      }
+      $("sc-out-bytes").textContent = `${outLen.toLocaleString()} B`;
+      $("schemata-output").textContent = readBuf(outPtr, outLen);
+    }
+
+    function updateScoreCalc() {
+      if (!ex) return;
+      const k = Number($("sc-killed").value) || 0;
+      const to = Number($("sc-timeout").value) || 0;
+      const s = Number($("sc-survived").value) || 0;
+      const bps = ex.pit_wasm_score_bps(k, to, s);
+      $("score-out").textContent = bps < 0
+        ? `ERR (${bps})`
+        : `${bps} bps (${(bps / 100).toFixed(2)}%)`;
+    }
+
+    // Wire UI events
+    for (const btn of document.querySelectorAll(".tab-btn")) {
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.tab;
+        for (const b of document.querySelectorAll(".tab-btn")) {
+          const on = b.dataset.tab === name;
+          b.classList.toggle("active", on);
+          b.setAttribute("aria-selected", on ? "true" : "false");
+        }
+        for (const p of document.querySelectorAll(".tab-panel")) {
+          p.classList.toggle("active", p.id === `tab-${name}`);
+        }
+        if (name === "diff") runDiffScan();
+        if (name === "schemata") runSchemata();
+      });
+    }
+
+    for (const btn of $("kind-filters").querySelectorAll("button")) {
+      btn.addEventListener("click", () => {
+        activeKind = btn.dataset.kind;
+        for (const b of $("kind-filters").querySelectorAll("button")) {
+          b.classList.toggle("active-chip", b === btn);
+        }
+        renderMutantList();
+      });
+    }
+
+    $("btn-scan").addEventListener("click", runScan);
+    $("btn-reset-sample").addEventListener("click", () => {
+      $("src-input").value = SAMPLE_SOURCE;
+      selectedMutantId = null;
+      runScan();
+    });
+    $("btn-run-diff").addEventListener("click", runDiffScan);
+    $("btn-diff-preset-ok").addEventListener("click", () => {
+      $("diff-sfx").value = "sample.aln";
+      $("diff-input").value = SAMPLE_DIFF_OK;
+      runDiffScan();
+    });
+    $("btn-diff-preset-coll").addEventListener("click", () => {
+      $("diff-sfx").value = "sample.aln";
+      $("diff-input").value = SAMPLE_DIFF_COLLISION;
+      runDiffScan();
+    });
+    $("btn-run-schemata").addEventListener("click", runSchemata);
+    for (const id of ["sc-killed", "sc-timeout", "sc-survived"]) {
+      $(id).addEventListener("input", updateScoreCalc);
+    }
+
+    async function copyText(btn, text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        const orig = btn.textContent;
+        btn.textContent = "copied";
+        btn.classList.add("copied");
+        setTimeout(() => {
+          btn.textContent = orig;
+          btn.classList.remove("copied");
+        }, 1100);
+      } catch (_) {}
+    }
+
+    for (const btn of document.querySelectorAll("[data-copy]")) {
+      btn.addEventListener("click", () => copyText(btn, btn.dataset.copy));
+    }
+    for (const btn of document.querySelectorAll("[data-copy-el]")) {
+      btn.addEventListener("click", () => copyText(btn, $(btn.dataset.copyEl).textContent));
+    }
+    $("btn-copy-hint").addEventListener("click", () => copyText($("btn-copy-hint"), $("btn-copy-hint").dataset.copy || ""));
+    $("btn-copy-diff-json").addEventListener("click", () => copyText($("btn-copy-diff-json"), $("diff-output").textContent));
+    $("btn-copy-schemata").addEventListener("click", () => copyText($("btn-copy-schemata"), $("schemata-output").textContent));
+
+    // Preload samples immediately
+    $("src-input").value = SAMPLE_SOURCE;
+    $("diff-input").value = SAMPLE_DIFF_OK;
+
+    // Load zero-import alien-pit.wasm and allocate fixed scratch buffers ONCE
+    async function bootWasm() {
+      try {
+        const t0 = performance.now();
+        const resp = await fetch("./alien-pit.wasm");
+        if (!resp.ok) throw new Error(`HTTP ${resp.status} loading ./alien-pit.wasm`);
+        const buf = await resp.arrayBuffer();
+        const mod = await WebAssembly.compile(buf);
+        const imports = WebAssembly.Module.imports(mod);
+        const inst = await WebAssembly.instantiate(mod, {});
+        ex = inst.exports;
+
+        inPtr = ex.alien_wasm_alloc(IN_CAP);
+        diffPtr = ex.alien_wasm_alloc(DIFF_CAP);
+        sfxPtr = ex.alien_wasm_alloc(SFX_CAP);
+        idPtr = ex.alien_wasm_alloc(ID_CAP);
+        outPtr = ex.alien_wasm_alloc(OUT_CAP);
+
+        // Warm up once, then snapshot linear memory size for steady-state growth tracking
+        const warmLen = writeBuf(inPtr, IN_CAP, SAMPLE_SOURCE);
+        ex.pit_wasm_scan_json(inPtr, warmLen, outPtr, OUT_CAP);
+        baselineMemBytes = ex.memory.buffer.byteLength;
+
+        const bootMs = performance.now() - t0;
+        const abi = ex.pit_wasm_abi_version();
+        const kib = (buf.byteLength / 1024).toFixed(2);
+        $("badge-status").textContent = `WASM Live · ABI v${abi}`;
+        $("badge-status").className = "badge ok";
+        $("badge-size").textContent = `${buf.byteLength.toLocaleString()} B (${kib} KiB)`;
+        $("badge-imports").textContent = `${imports.length} host imports`;
+        updateMemBadge(bootMs);
+
+        runScan();
+        runDiffScan();
+        runSchemata();
+        updateScoreCalc();
+      } catch (err) {
+        $("badge-status").textContent = `WASM Error`;
+        $("badge-status").className = "badge warn";
+        $("patch-diff").textContent = `Failed to load ./alien-pit.wasm: ${err.message}\nServe site/ over HTTP (e.g. npx serve site or GitHub Pages).`;
+      }
+    }
+
+    bootWasm();
+  </script>
+</body>
+</html>

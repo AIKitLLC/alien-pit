@@ -13,7 +13,7 @@ else
   SHLIB_FLAGS := -shared -Wl,-soname,libpit.so
 endif
 
-.PHONY: all check fmt test repro clean
+.PHONY: all check fmt test test-mcp sync-site release-bundle repro clean
 
 all: build/alien-pit build/libpit.a $(SHLIB) build/alien-pit.wasm build/test_cabi build/test_cabi_asan
 
@@ -51,15 +51,48 @@ build/test_cabi: tests/test_cabi.c build/libpit.a
 build/test_cabi_asan: tests/test_cabi.c build/libpit.a
 	$(CC) $(CFLAGS_ASAN) tests/test_cabi.c build/libpit.a -lm -o build/test_cabi_asan
 
+test-mcp:
+	node tests/test_mcp.mjs
+
 test: all check
 	./build/alien-pit test
 	./build/alien-pit test --aggressive
 	./build/test_cabi
 	./build/test_cabi_asan
 	node tests/test_wasm.mjs
+	node tests/test_mcp.mjs
+
+sync-site: build/alien-pit.wasm
+	mkdir -p site/schema site/benchmarks
+	cp build/alien-pit.wasm site/alien-pit.wasm
+	cp llms.txt site/llms.txt
+	cp llms-full.txt site/llms-full.txt
+	cp AGENTS.md site/AGENTS.md
+	cp skills/alien-pit/SKILL.md site/SKILL.md
+	cp docs/schema/report-v2.schema.json site/schema/report-v2.schema.json
+	cp benchmarks/redteam_hardening_vitals.json site/benchmarks/redteam_hardening_vitals.json
+
+release-bundle: build/alien-pit.wasm
+	rm -rf dist/release-v1.0.0
+	mkdir -p dist/release-v1.0.0
+	cp build/alien-pit.wasm dist/release-v1.0.0/alien-pit.wasm
+	cp include/alien_pit.h dist/release-v1.0.0/alien_pit.h
+	cp lib/pit_core.aln dist/release-v1.0.0/pit_core.aln
+	cp src/pit_cli.aln dist/release-v1.0.0/pit_cli.aln
+	cp mcp/server.mjs dist/release-v1.0.0/mcp-server.mjs
+	cp skills/alien-pit/SKILL.md dist/release-v1.0.0/SKILL.md
+	cp llms.txt dist/release-v1.0.0/llms.txt
+	cp llms-full.txt dist/release-v1.0.0/llms-full.txt
+	cp docs/schema/report-v2.schema.json dist/release-v1.0.0/report-v2.schema.json
+	(cd dist/release-v1.0.0 && \
+	  if command -v sha256sum >/dev/null 2>&1; then \
+	    sha256sum SKILL.md alien-pit.wasm alien_pit.h llms-full.txt llms.txt mcp-server.mjs pit_cli.aln pit_core.aln report-v2.schema.json > SHA256SUMS.txt; \
+	  else \
+	    shasum -a 256 SKILL.md alien-pit.wasm alien_pit.h llms-full.txt llms.txt mcp-server.mjs pit_cli.aln pit_core.aln report-v2.schema.json > SHA256SUMS.txt; \
+	  fi)
 
 repro:
 	./tools/repro.sh
 
 clean:
-	rm -rf build
+	rm -rf build dist

@@ -1,0 +1,69 @@
+# alien-pit (v1.0.0)
+
+> Agent-first, pure-Alien PITest-style mutation testing engine: standalone `--caps none` leaf library (`lib/pit_core.aln`), CLI (`build/alien-pit`), C99 C-ABI v2 (`libpit`), zero-import WebAssembly module (`alien-pit.wasm`, `72,768 B` raw / `30,854 B` gz9, `0` imports), and zero-dependency MCP server (`@aikitllc/alien-pit`, `alien-pit-mcp`). Dual-licensed `MIT OR Apache-2.0`. Zero Python, zero runtime dependencies.
+
+## Machine-Readable Endpoints (GitHub Pages)
+
+- Site & Live WASM Lab: `https://aikitllc.github.io/alien-pit/`
+- Compact Index: `https://aikitllc.github.io/alien-pit/llms.txt`
+- Exhaustive Single-Fetch Spec: `https://aikitllc.github.io/alien-pit/llms-full.txt`
+- Agent Card: `https://aikitllc.github.io/alien-pit/.well-known/agent.json`
+- JSON v2 Report Schema (Draft 2020-12): `https://aikitllc.github.io/alien-pit/schema/report-v2.schema.json`
+- Agent Skill: `https://aikitllc.github.io/alien-pit/SKILL.md` (`skills/alien-pit/SKILL.md`)
+- Zero-Import WASM Binary: `https://aikitllc.github.io/alien-pit/alien-pit.wasm`
+- Verified Benchmarks JSON: `https://aikitllc.github.io/alien-pit/benchmarks/redteam_hardening_vitals.json`
+
+## 1-Line Verification & Setup
+
+```sh
+./tools/repro.sh   # Full fail-closed gate (make repro): 31/31 PASS
+alien --check-only --caps none --strict-types --file lib/pit_core.aln
+node tests/test_wasm.mjs && node tests/test_mcp.mjs
+claude mcp add alien-pit -- node mcp/server.mjs
+```
+
+## MCP Server (`@aikitllc/alien-pit` / `mcp/server.mjs`, stdio JSON-RPC 2.0)
+
+- **7 Tools** (compact structured JSON, supports `fields` projection & `limit`; pre-allocated WASM scratch buffers -> `0 KiB` growth; `execFileSync` native CLI dispatch):
+  - `pit_scan` (`source|file_path`, `kinds?`, `limit?`, `fields?`)
+  - `pit_scan_diff` (`source|file_path`, `diff`, `target_suffix?`, `limit?`, `fields?`)
+  - `pit_apply_mutant` (`source|file_path`, `mutant_id`)
+  - `pit_emit_schemata` (`source|file_path`, `id_expr?`)
+  - `pit_score` (`killed`, `timeout?`, `survived`, `min_score_bps?`)
+  - `pit_scan_dir` (`dir`, `top?`, `exclude?`, `kinds?`, `fn?`)
+  - `pit_run` (`target`, `test_cmd`, `build_cmd?`, `mode?`, `jobs?`, `stage_dir?`, `diff_base?`, `diff_file?`, `lines?`, `fn?`, `kinds?`, `max?`, `timeout?`, `min_score_bps?`, `baseline?`, `max_drop_bps?`, `sarif_out?`, `id_expr?`, `env_var?`, `cwd?`)
+- **4 Resources**: `alien-pit://llms.txt`, `alien-pit://agents.md`, `alien-pit://skill.md`, `alien-pit://schema/report-v2.json`.
+- **2 Prompts**: `kill-survivors`, `pr-diff-gate`.
+
+## Repository Layout
+
+- `lib/pit_core.aln`: Pure `--caps none --strict-types` leaf (`0` imports). $O(N)$ S-expr scanner, `; pit:ignore` suppression, 6 mutator families (`boundary`, `cond_neg`, `arith`, `bitwise`, `bool_const`, `branch`), patcher, multi-wave Full-Call Schemata, $O(L \log L)$ unified diff parser, JSON v2 / Markdown / SARIF 2.1.0 & dir-scan reporters.
+- `src/pit_cli.aln`: CLI (`!io !fs !exec !try`) with fail-closed baseline + `ID=0` checks, auto-restore, parallel CoW staging (`--stage-exclude`), schemata, ratchet gating, and self-tests.
+- `src/pit_cabi.aln`, `include/alien_pit.h`: C99 C-ABI v2 (`7` symbols, ASan/UBSan `72/72` clean).
+- `src/pit_wasm.aln`: Zero-import `wasm32-web` module (`7` `pit_wasm_*` exports, `83/83` checks).
+- `mcp/server.mjs`, `package.json`, `skills/alien-pit/SKILL.md`, `docs/schema/report-v2.schema.json`, `docs/mcp-configs.json`: ADE & MCP integration package.
+- `site/`: Zero-CDN static GitHub Pages bundle & interactive WASM Mutation Lab.
+- `AGENTS.md`, `CLAUDE.md`, `llms-full.txt`, `README.md`, `benchmarks/`, `tools/repro.sh`.
+
+## CLI Contract & Exit Codes
+
+- `alien-pit scan <file|dir> [--top N] [--exclude csv] [--diff <patch>] [--diff-base <ref>] [--lines L1,L2] [--fn f1,f2] [--kinds fast|all|csv] [--json]` (alias `scan-dir <dir>`).
+- `alien-pit schemata <file.aln> [--id-expr "(pit-active-id)"] [--diff|--diff-base|--lines|--fn|--kinds] [--out <file>]`
+- `alien-pit run --target <file.aln> --test-cmd <cmd> [--build-cmd <cmd>] [--jobs N --stage-dir . | --schemata --id-expr EXPR] [--diff-base REF | --diff FILE] [--fn f1,f2] [--lines L1,L2] [--kinds fast|all|csv] [--max N] [--timeout 5] [--min-score BPS] [--baseline FILE --max-drop-bps 0] [--json-stdout | --json FILE] [--md FILE] [--sarif FILE] [--quiet]`
+- `alien-pit test [--aggressive]` | `version` | `--help`.
+- Inline suppression: `; pit:ignore`, `; pit:ignore[boundary,arith]`, `; pit:ignore-next-line[kind]`, `; @pit-ignore`.
+- Exit codes: **`0`** = pass, **`1`** = fail-closed error (CLI/IO/bad-ref/bad-baseline/baseline-test fail), **`2`** = gate fail (`score_bps < min_score`, baseline regression `> max_drop_bps`, or `all_unviable == true`).
+
+## C-ABI v2 & Zero-Import WASM Entry Points
+
+- **C-ABI v2** (`ALIEN_PIT_ABI_VERSION == 2`; errors `-1` invalid arg, `-2` null/OOB ptr, `-3` buf too small, `-4` out of range, `-5` internal):
+  `pit_abi_version`, `pit_count_mutants`, `pit_scan_json`, `pit_apply_mutant_at`, `pit_emit_schemata_src`, `pit_scan_diff_json`, `pit_score_bps`.
+- **Zero-Import WASM** (`build/alien-pit.wasm`, `7` `pit_wasm_*` exports + `alien_wasm_alloc`/`alien_wasm_free`):
+  `pit_wasm_abi_version`, `pit_wasm_count_mutants`, `pit_wasm_scan_json`, `pit_wasm_apply_mutant`, `pit_wasm_emit_schemata`, `pit_wasm_scan_diff_json`, `pit_wasm_score_bps`.
+
+## Verified Production Rollout (`v0.3.0` -> `v1.0.0`, `0` UNVIABLE, All Ratchets PASS)
+
+- `tuannx/dllm-alien` (`src/dllm/verify_contracts.aln`): `65.21%` (`6521 bps`, `15/23`)
+- `tuannx/liteca-alien` (`src/liteca/mat.aln`): `80.55%` (`8055 bps`, `29/36`)
+- `AIKitLLC/alien-candle` (`lib/ac_shape.aln`): `47.82%` (`4782 bps`, `11/23`)
+- `AIKitLLC/alien-dllm` (`lib/dllm_types.aln`): `46.15%` (`4615 bps`, `24/52`)

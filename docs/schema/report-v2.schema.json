@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aikitllc.github.io/alien-pit/schema/report-v2.schema.json",
+  "title": "alien-pit Mutation Report v2",
+  "description": "Machine-readable JSON v2 mutation report emitted by pit-summary-to-json-v2 (alien-pit run --json / --json-stdout).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "target",
+    "total",
+    "killed",
+    "timeout",
+    "survived",
+    "unviable",
+    "equivalent",
+    "suppressed",
+    "score_bps",
+    "threshold_bps",
+    "mutation_score_pct",
+    "unviable_rate_bps",
+    "unviable_rate_pct",
+    "all_unviable",
+    "elapsed_ms",
+    "meets_threshold",
+    "by_kind",
+    "baseline",
+    "survived_mutants"
+  ],
+  "properties": {
+    "target": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Target Alien source file path that was mutated."
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Total number of evaluated mutants (excluding suppressed sites)."
+    },
+    "killed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Mutants killed by a non-zero test command exit."
+    },
+    "timeout": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Mutants caught by exceeding the per-mutant timeout (counted as killed in score_bps)."
+    },
+    "survived": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Viable mutants whose test run exited 0."
+    },
+    "unviable": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Mutants that failed to compile under --build-cmd."
+    },
+    "equivalent": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Mutants classified as equivalent."
+    },
+    "suppressed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Mutation sites suppressed via inline ; pit:ignore directives."
+    },
+    "score_bps": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000,
+      "description": "PITest mutation score in basis points (0..10000; 10000 = 100.00%). TIMEOUT counts as killed."
+    },
+    "threshold_bps": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000,
+      "description": "Configured minimum mutation score gate in basis points (--min-score)."
+    },
+    "mutation_score_pct": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Mutation score formatted as a percentage (0.00..100.00)."
+    },
+    "unviable_rate_bps": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000,
+      "description": "Share of unviable mutants in basis points (0..10000)."
+    },
+    "unviable_rate_pct": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Share of unviable mutants formatted as a percentage (0.00..100.00)."
+    },
+    "all_unviable": {
+      "type": "boolean",
+      "description": "True when total > 0 and killed + timeout + survived == 0 (fail-closed exit 2 guard)."
+    },
+    "elapsed_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Total wall-clock runtime of the mutation run in milliseconds."
+    },
+    "meets_threshold": {
+      "type": "boolean",
+      "description": "True when !all_unviable and score_bps >= threshold_bps."
+    },
+    "by_kind": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Per-mutator-family outcome breakdown.",
+      "required": [
+        "boundary",
+        "cond_neg",
+        "arith",
+        "bitwise",
+        "bool_const",
+        "branch"
+      ],
+      "properties": {
+        "boundary": { "$ref": "#/$defs/kindStats" },
+        "cond_neg": { "$ref": "#/$defs/kindStats" },
+        "arith": { "$ref": "#/$defs/kindStats" },
+        "bitwise": { "$ref": "#/$defs/kindStats" },
+        "bool_const": { "$ref": "#/$defs/kindStats" },
+        "branch": { "$ref": "#/$defs/kindStats" }
+      }
+    },
+    "baseline": {
+      "description": "Baseline ratchet comparison when --baseline is provided, otherwise null.",
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/baselineResult" }
+      ]
+    },
+    "survived_mutants": {
+      "type": "array",
+      "description": "Actionable details for each surviving mutant.",
+      "items": { "$ref": "#/$defs/survivedMutant" }
+    }
+  },
+  "$defs": {
+    "mutantKind": {
+      "type": "string",
+      "enum": [
+        "boundary",
+        "cond_neg",
+        "arith",
+        "bitwise",
+        "bool_const",
+        "branch"
+      ]
+    },
+    "kindStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total",
+        "killed",
+        "timeout",
+        "survived",
+        "unviable",
+        "score_bps"
+      ],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "killed": { "type": "integer", "minimum": 0 },
+        "timeout": { "type": "integer", "minimum": 0 },
+        "survived": { "type": "integer", "minimum": 0 },
+        "unviable": { "type": "integer", "minimum": 0 },
+        "score_bps": { "type": "integer", "minimum": 0, "maximum": 10000 }
+      }
+    },
+    "baselineResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "prev_score_bps",
+        "delta_bps",
+        "prev_survived",
+        "delta_survived",
+        "max_drop_bps",
+        "passed"
+      ],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "prev_score_bps": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "delta_bps": { "type": "integer", "minimum": -10000, "maximum": 10000 },
+        "prev_survived": { "type": "integer", "minimum": 0 },
+        "delta_survived": { "type": "integer" },
+        "max_drop_bps": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "passed": { "type": "boolean" }
+      }
+    },
+    "survivedMutant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "line",
+        "col",
+        "start",
+        "end",
+        "fn",
+        "orig",
+        "repl",
+        "source_line",
+        "elapsed_ms",
+        "repro_hint"
+      ],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1 },
+        "kind": { "$ref": "#/$defs/mutantKind" },
+        "line": { "type": "integer", "minimum": 1 },
+        "col": { "type": "integer", "minimum": 1 },
+        "start": { "type": "integer", "minimum": 0 },
+        "end": { "type": "integer", "minimum": 0 },
+        "fn": { "type": "string" },
+        "orig": { "type": "string" },
+        "repl": { "type": "string" },
+        "source_line": { "type": "string" },
+        "elapsed_ms": { "type": "integer", "minimum": 0 },
+        "repro_hint": {
+          "type": "string",
+          "pattern": "^--lines [0-9]+ --kinds (boundary|cond_neg|arith|bitwise|bool_const|branch)$"
+        }
+      }
+    }
+  }
+}

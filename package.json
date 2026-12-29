@@ -1,0 +1,44 @@
+{
+  "name": "@aikitllc/alien-pit",
+  "version": "1.0.0",
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "description": "Agent-first pure-Alien PITest mutation testing engine, zero-import WASM runtime, and MCP server",
+  "repository": "https://github.com/AIKitLLC/alien-pit",
+  "homepage": "https://aikitllc.github.io/alien-pit/",
+  "keywords": [
+    "mutation-testing",
+    "pitest",
+    "alien",
+    "wasm",
+    "mcp",
+    "model-context-protocol",
+    "agentic"
+  ],
+  "bin": {
+    "alien-pit-mcp": "./mcp/server.mjs"
+  },
+  "dependencies": {},
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "mcp/",
+    "site/alien-pit.wasm",
+    "skills/",
+    "docs/",
+    "lib/pit_core.aln",
+    "include/alien_pit.h",
+    "llms.txt",
+    "llms-full.txt",
+    "AGENTS.md",
+    "README.md",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "scripts": {
+    "test:wasm": "node tests/test_wasm.mjs",
+    "test:mcp": "node tests/test_mcp.mjs",
+    "mcp": "node mcp/server.mjs"
+  }
+}

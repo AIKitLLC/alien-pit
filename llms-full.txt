@@ -1,0 +1,260 @@
+# alien-pit v1.0.0 — Complete Machine-Readable Technical Specification (`llms-full.txt`)
+
+> Single-fetch complete reference for AI coding agents, MCP clients, and Agentic Development Environments (ADEs).
+> Repository: `https://github.com/AIKitLLC/alien-pit` | Pages: `https://aikitllc.github.io/alien-pit/` | License: `MIT OR Apache-2.0`
+> Zero Python, zero runtime npm dependencies, zero WASM host imports.
+
+---
+
+## 1. Machine Discovery & Endpoints
+
+| Resource | URL / Path | Format |
+|---|---|---|
+| Compact Index | `https://aikitllc.github.io/alien-pit/llms.txt` (`llms.txt`) | `text/plain` |
+| Full Spec (this file) | `https://aikitllc.github.io/alien-pit/llms-full.txt` (`llms-full.txt`) | `text/plain` |
+| Agent Card | `https://aikitllc.github.io/alien-pit/.well-known/agent.json` | `application/json` |
+| JSON v2 Schema | `https://aikitllc.github.io/alien-pit/schema/report-v2.schema.json` (`docs/schema/report-v2.schema.json`) | `application/schema+json` |
+| Agent Skill | `https://aikitllc.github.io/alien-pit/SKILL.md` (`skills/alien-pit/SKILL.md`) | `text/markdown` |
+| Agents Playbook | `https://aikitllc.github.io/alien-pit/AGENTS.md` (`AGENTS.md`) | `text/markdown` |
+| Zero-Import WASM | `https://aikitllc.github.io/alien-pit/alien-pit.wasm` (`build/alien-pit.wasm`) | `application/wasm` (`72,768 B`) |
+| Hardening Vitals | `https://aikitllc.github.io/alien-pit/benchmarks/redteam_hardening_vitals.json` | `application/json` |
+| MCP Configs | `docs/mcp-configs.json` | `application/json` |
+
+---
+
+## 2. Architecture & Hard Invariants
+
+| Component | Path | Caps / Target | Guarantee |
+|---|---|---|---|
+| Pure Leaf Library | `lib/pit_core.aln` | `--caps none --strict-types` | `0` imports, compiles standalone with `0` `--lib-dir` flags |
+| Native CLI Runner | `src/pit_cli.aln` -> `build/alien-pit` | `!io !fs !exec !try` | Fail-closed baseline & `ID=0`, auto-restore, CoW staging, Schemata |
+| C99 C-ABI v2 | `src/pit_cabi.aln`, `include/alien_pit.h` | `!ffi` (`build/libpit.{o,a,dylib\|so}`) | `7` symbols, `-std=c99 -Wall -Wextra -Werror -pedantic`, ASan/UBSan `72/72` |
+| Zero-Import WASM | `src/pit_wasm.aln` -> `build/alien-pit.wasm` | `wasm32-web` | `7` `pit_wasm_*` exports, `72,768 B` raw (`30,854 B` gz9), `0` imports, `0` traps, `0 KiB` reuse delta |
+| MCP Server | `mcp/server.mjs` (`@aikitllc/alien-pit`) | Node `>=20`, `0` npm deps | Stdio NDJSON JSON-RPC 2.0, `7` tools, `4` resources, `2` prompts |
+
+Invariants verified by `./tools/repro.sh` (`make repro`, `31/31` PASS):
+1. `alien --check-only --caps none --strict-types --file lib/pit_core.aln` passes standalone (`0` imports).
+2. `alien-fmt --check` passes on `lib/*.aln` and `src/*.aln`.
+3. `0` `.py` files and `0` host home path leaks anywhere in the repository.
+4. `build/alien-pit.wasm` has `0` imports, `< 128 KiB` raw, `0` traps up to `D=20,000` parens, and `0 KiB` memory delta over 500x fixed-buffer reuse.
+5. Sequential and `--schemata` runs always restore `--target` byte-for-byte (including on `SIGTERM`). Parallel `--stage-dir` runs never touch the live working tree.
+6. Baseline build/test and every `--schemata` wave `ID=0` check MUST exit `0`. `100%`-unviable runs (`total > 0` and `killed + timeout + survived == 0`) fail closed (`all_unviable: true`, exit `2`).
+
+---
+
+## 3. Mutator Families, Skip Zones & Inline Suppression
+
+### 3.1 Six Mutator Families
+
+| Family | Exact Operator / Form Transformations | Included in `--kinds fast` |
+|---|---|---|
+| `boundary` | `fx<` <-> `fx<=`, `fx>` <-> `fx>=`, `f64<` -> `<=`, `f64>` -> `>=`, `<` <-> `<=`, `>` <-> `>=` | **Yes** |
+| `cond_neg` | `fx<` <-> `fx>=`, `fx>` <-> `fx<=`, `f64<` -> `>=`, `f64>` -> `<=`, `<` <-> `>=`, `>` <-> `<=`, `and` <-> `or` | **Yes** |
+| `arith` | `fx+` <-> `fx-` (binary only), `fx*` <-> `fx/`, `f64+` <-> `f64-` (binary only), `f64*` <-> `f64/`, `+` <-> `-` | No |
+| `bitwise` | `fxand` <-> `fxor`, `fxshl` <-> `fxshr`, `fxxor` -> `fxand` | No |
+| `bool_const` | `t` -> `nil` (expression positions), `nil` -> `t` (provably boolean contexts only) | No |
+| `branch` | `(if <cond> <a> <b>)` -> `(if t <a> <b>)` and `(if nil <a> <b>)` (skips type-narrowing guards) | No |
+
+### 3.2 Automatic Safe Skip Zones (Never Mutated)
+- Line comments (`; ...`), string literals, quoted/quasiquoted forms (`'`, `` ` ``, `,`, `,@`).
+- Declarations: `import`, `export`, `export-c`, `extern-c`, `struct`, `data`, `type`, `defmacro`, `def-const`, `quote`.
+- `cond` default `t` clause; unary negation `(fx- x)` / `(f64- x)`; non-boolean polymorphic `nil`.
+- Flow-sensitive type-narrowing predicates (`fixnump`, `null`, etc.) in `if` conditions.
+- Formal Lean specification clauses: `requires`, `ensures`, `invariant`, `decreases`.
+
+### 3.3 Inline Equivalent-Mutant Suppression (`; pit:ignore`)
+Place at the start of an Alien `;` comment:
+- `; pit:ignore` or `; @pit-ignore` — suppress all 6 families on the current line.
+- `; pit:ignore[boundary,arith]` — suppress only listed families on the current line.
+- `; pit:ignore-next-line` or `; @pit-ignore-next-line[boundary]` — suppress on the next non-blank, non-comment code line.
+Suppressed sites are excluded from mutation execution and counted in JSON v2 `suppressed`.
+
+---
+
+## 4. Complete CLI Reference & Exit Code Contract
+
+### 4.1 Exit Codes
+| Code | Meaning | Exact Trigger |
+|---:|---|---|
+| `0` | Pass | `run`: `meets_threshold && baseline_ok && !all_unviable`; `scan`, `scan-dir`, `schemata`, `test`: succeeded |
+| `1` | Error (fail-closed) | Invalid/unknown flags, missing file/dir, IO error, invalid `--baseline` JSON, invalid/failing `--diff-base` git ref (including `-`-prefixed refs), injectable `--env-var`, baseline `--build-cmd` or `--test-cmd` non-zero exit |
+| `2` | Quality Gate Failed | `score_bps < --min-score`, baseline regression `(prev_score_bps - score_bps) > --max-drop-bps`, or `100%`-unviable guard (`all_unviable == true`) |
+
+### 4.2 Subcommands & Every Flag
+
+```sh
+# 1. Scan single file or recursive directory hotspots
+alien-pit scan <file.aln|dir> \
+  [--lines L1,L2] [--diff <patch>] [--diff-base <ref>] \
+  [--kinds k1,k2|fast|all] [--fn f1,f2] \
+  [--exclude csv] [--top N] [--json]
+
+# Alias explicitly for directory hotspot ranking:
+alien-pit scan-dir <dir> [--exclude csv] [--top N] [--diff <patch>] [--diff-base <ref>] \
+  [--lines L1,L2] [--kinds k1,k2|fast|all] [--fn f1,f2] [--json]
+
+# 2. Emit 1-compile Mutant Schemata source
+alien-pit schemata <file.aln> [--id-expr EXPR] \
+  [--lines L1,L2] [--diff <patch>] [--diff-base <ref>] \
+  [--kinds k1,k2|fast|all] [--fn f1,f2] [--out <file>]
+
+# 3. Execute mutation test run
+alien-pit run \
+  --target <file.aln> \
+  --test-cmd <cmd> \
+  [--build-cmd <cmd>] \
+  [--schemata] [--id-expr "(pit-active-id)"] [--env-var ALIEN_PIT_ID] \
+  [--jobs N] [--stage-dir DIR] [--stage-exclude CSV] [--no-default-stage-excludes] \
+  [--timeout 5] [--max N] \
+  [--diff FILE] [--diff-base REF] [--lines L1,L2] [--kinds k1,k2|fast|all] [--fn f1,f2] \
+  [--min-score BPS] [--baseline FILE] [--max-drop-bps 0] \
+  [--quiet] [--json-stdout] [--json out.json] [--md out.md] [--sarif out.sarif]
+
+# 4. Self-tests & metadata
+alien-pit test [--aggressive]
+alien-pit version | --help
+```
+
+Default excluded directories (for both `scan <dir>` and `--stage-dir`):
+`.git,build,build-cmake,dist,target,node_modules,models,site,web,.cache`.
+
+Notes:
+- `--kinds fast` expands to `boundary,cond_neg`; `--kinds all` selects all 6 families.
+- `--min-score` is in basis points (`0..10000`; `8000` = `80.00%`).
+- `--test-cmd` supports `{ID}` placeholder (`0` for baseline/sanity check, `1..M` for schemata mutant IDs).
+- `--json-stdout` writes pure RFC 8259 JSON v2 to stdout and suppresses progress/Markdown output.
+
+---
+
+## 5. JSON v2 Report, Directory Scan & SARIF 2.1.0 Schemas
+
+### 5.1 Single-File Scan JSON (`scan <file.aln> --json` / `pit_wasm_scan_json`)
+```json
+{
+  "total": 8,
+  "mutants": [
+    { "id": 1, "kind": "branch", "line": 2, "col": 7, "start": 52, "end": 62, "fn": "clamp", "orig": "(fx< x lo)", "repl": "t" }
+  ]
+}
+```
+
+### 5.2 Directory Hotspot Scan JSON (`scan <dir> --json --top N`)
+```json
+{
+  "root": "src/dllm",
+  "total_files": 21,
+  "total_mutants": 9331,
+  "total_suppressed": 0,
+  "shown": 5,
+  "files": [
+    {
+      "path": "gguf_kquant.aln",
+      "total": 2663,
+      "suppressed": 0,
+      "by_kind": { "boundary": 316, "cond_neg": 388, "arith": 992, "bitwise": 431, "bool_const": 20, "branch": 516 }
+    }
+  ]
+}
+```
+
+### 5.3 Mutation Run JSON v2 (`--json` / `--json-stdout`, `docs/schema/report-v2.schema.json`)
+Top-level fields:
+- `target` (string): Target `.aln` path.
+- `total`, `killed`, `timeout`, `survived`, `unviable`, `equivalent`, `suppressed` (int >= 0).
+- `score_bps` (int `0..10000`): `floor((killed + timeout) * 10000 / (killed + timeout + survived))`, or `10000` when denominator is `0`.
+- `threshold_bps` (int `0..10000`), `mutation_score_pct` (number `0..100`).
+- `unviable_rate_bps` (int `0..10000`), `unviable_rate_pct` (number), `all_unviable` (bool: `true` if `total > 0 && killed + timeout + survived == 0`).
+- `elapsed_ms` (int >= 0): Real wall-clock duration in ms.
+- `meets_threshold` (bool): `score_bps >= threshold_bps`.
+- `by_kind` (object): Keys `boundary`, `cond_neg`, `arith`, `bitwise`, `bool_const`, `branch`, each `{ total, killed, timeout, survived, unviable, score_bps }`.
+- `baseline` (null or object): `{ path, prev_score_bps, delta_bps, prev_survived, delta_survived, passed }`.
+- `survived_mutants` (array): Each item `{ id, kind, line, col, start, end, fn, orig, repl, source_line, elapsed_ms, repro_hint }`, where `source_line` is trimmed up to `240` bytes and `repro_hint` is filter-stable `--lines <L> --kinds <K>`.
+
+### 5.4 SARIF 2.1.0 (`--sarif`)
+- `$schema`: `https://json.schemastore.org/sarif-2.1.0.json`, `version`: `"2.1.0"`.
+- `runs[0].tool.driver.rules`: 6 rules `alien-pit/boundary`, `alien-pit/cond_neg`, `alien-pit/arith`, `alien-pit/bitwise`, `alien-pit/bool_const`, `alien-pit/branch`.
+- `runs[0].properties`: `{ mutationScorePct, scoreBps, killed, timeout, survived, unviable, suppressed, elapsedMs, allUnviable }`.
+- `runs[0].results[]`: Each surviving mutant maps to `ruleId`, `level: "warning"`, `message.text`, `locations[0].physicalLocation.{artifactLocation.uri, region.{startLine, startColumn, snippet.text}}`, and `properties.{reproHint, fn, elapsedMs}`.
+
+---
+
+## 6. MCP Server (`@aikitllc/alien-pit`, `mcp/server.mjs`)
+
+- Transport: Standard MCP stdio newline-delimited JSON-RPC 2.0 (`protocolVersion: "2024-11-05"`, `serverInfo: { name: "alien-pit-mcp", version: "1.0.0" }`).
+- Runtime: Node `>=20`, `0` npm dependencies. Loads `build/alien-pit.wasm` (fallback `site/alien-pit.wasm`), pre-allocates reusable fixed WASM scratch buffers (`0 KiB` growth across 1,000+ calls), and invokes native `alien-pit` via `execFileSync` argv arrays (no shell injection).
+
+### 6.1 MCP Tools (`7`)
+1. **`pit_scan`**: `{ source?: string, file_path?: string, kinds?: string[], limit?: number, fields?: string[] }` -> `{ total, returned, mutants }` (WASM `pit_wasm_scan_json`; use `fields: ["id","kind","line","fn","orig","repl"]` & `limit` to save tokens).
+2. **`pit_scan_diff`**: `{ source?: string, file_path?: string, diff: string, target_suffix?: string, limit?: number, fields?: string[] }` -> `{ total, returned, mutants }` (WASM `pit_wasm_scan_diff_json`).
+3. **`pit_apply_mutant`**: `{ source?: string, file_path?: string, mutant_id: number }` -> `{ mutant_id, patched_source }` (WASM `pit_wasm_apply_mutant`).
+4. **`pit_emit_schemata`**: `{ source?: string, file_path?: string, id_expr?: string }` -> `{ id_expr, schemata_source }` (WASM `pit_wasm_emit_schemata`, default `id_expr: "(pit-active-id)"`).
+5. **`pit_score`**: `{ killed: number, timeout?: number, survived: number, min_score_bps?: number }` -> `{ score_bps, mutation_score_pct, meets_threshold }` (WASM `pit_wasm_score_bps`).
+6. **`pit_scan_dir`**: `{ dir: string, top?: number, exclude?: string, kinds?: string, fn?: string }` -> native `alien-pit scan <dir> --json ...` hotspot JSON.
+7. **`pit_run`**: `{ target: string, test_cmd: string, build_cmd?: string, mode?: "parallel-stage"|"schemata"|"patch", jobs?: number, stage_dir?: string, diff_base?: string, diff_file?: string, lines?: string, fn?: string, kinds?: string, max?: number, timeout?: number, min_score_bps?: number, baseline?: string, max_drop_bps?: number, sarif_out?: string, id_expr?: string, env_var?: string, cwd?: string }` -> parsed JSON v2 report + `exit_code` (`0`/`1`/`2`).
+
+### 6.2 MCP Resources (`4`) & Prompts (`2`)
+- Resources: `alien-pit://llms.txt` (`text/plain`), `alien-pit://agents.md` (`text/markdown`), `alien-pit://skill.md` (`text/markdown`), `alien-pit://schema/report-v2.json` (`application/schema+json`).
+- Prompts: `kill-survivors` (7-step survivor elimination loop), `pr-diff-gate` (PR diff mutation gate with SARIF 2.1.0).
+
+---
+
+## 7. C99 C-ABI v2 & Zero-Import WASM ABI
+
+Error codes (shared across C-ABI v2 and WASM):
+- `0` (`ALIEN_PIT_OK`), `-1` (`INVALID_ARG`), `-2` (`NULL_PTR` / OOB span), `-3` (`BUF_TOO_SMALL`), `-4` (`OUT_OF_RANGE`), `-5` (`INTERNAL`).
+
+### 7.1 C99 Header (`include/alien_pit.h`, `ALIEN_PIT_ABI_VERSION == 2`)
+- `int32_t pit_abi_version(void);`
+- `int32_t pit_count_mutants(const char *src_ptr, int32_t src_len);`
+- `int32_t pit_scan_json(const char *src_ptr, int32_t src_len, char *out_ptr, int32_t out_cap);`
+- `int32_t pit_apply_mutant_at(const char *src_ptr, int32_t src_len, int32_t mutant_id, char *out_ptr, int32_t out_cap);`
+- `int32_t pit_emit_schemata_src(const char *src_ptr, int32_t src_len, const char *id_expr_ptr, int32_t id_expr_len, char *out_ptr, int32_t out_cap, int32_t *out_emitted_ptr);`
+- `int32_t pit_scan_diff_json(const char *src_ptr, int32_t src_len, const char *diff_ptr, int32_t diff_len, const char *sfx_ptr, int32_t sfx_len, char *out_ptr, int32_t out_cap);`
+- `int32_t pit_score_bps(int32_t killed, int32_t timeout, int32_t survived);`
+
+### 7.2 Zero-Import WASM (`build/alien-pit.wasm`, `0` host imports, `72,768 B`)
+Exports (`7` domain + allocator):
+- `pit_wasm_abi_version() -> i32` (`2`)
+- `pit_wasm_count_mutants(src_ptr, src_len) -> i32`
+- `pit_wasm_scan_json(src_ptr, src_len, out_ptr, out_cap) -> i32`
+- `pit_wasm_apply_mutant(src_ptr, src_len, mutant_id, out_ptr, out_cap) -> i32`
+- `pit_wasm_emit_schemata(src_ptr, src_len, id_ptr, id_len, out_ptr, out_cap) -> i32`
+- `pit_wasm_scan_diff_json(src_ptr, src_len, diff_ptr, diff_len, sfx_ptr, sfx_len, out_ptr, out_cap) -> i32`
+- `pit_wasm_score_bps(killed, timeout, survived) -> i32`
+- Allocator: `alien_wasm_alloc(bytes) -> ptr`, `alien_wasm_free(ptr)`. IMPORTANT: `alien_wasm_alloc` is a linear bump arena — allocate fixed scratch buffers ONCE (`inPtr`, `diffPtr`, `sfxPtr`, `idPtr`, `outPtr`) and reuse them across calls for `0 KiB` steady-state linear memory growth.
+
+---
+
+## 8. 7-Step Agent Closed Loop & Mode Selection
+
+1. **Discover hotspots**: `alien-pit scan <dir> --json --top 10` (or MCP `pit_scan_dir`).
+2. **Scope narrowly**: Combine `--diff-base origin/main`, `--fn f1,f2`, `--kinds fast`, `--max 25`.
+3. **Run with JSON v2 & ratchet**: `--jobs 8 --stage-dir . --min-score 8000 --baseline .pit-baseline.json --max-drop-bps 0 --json-stdout --sarif out.sarif`.
+4. **Read survivors**: Parse `survived_mutants[].{fn,line,kind,orig,repl,source_line,repro_hint}` and `by_kind`.
+5. **Kill each survivor**: Prefer adding a targeted boundary/branch test. Only for provably equivalent mutants, add the narrowest `; pit:ignore[kind] <reason>`.
+6. **Fast 1-mutant re-verification**: Re-run using exact `repro_hint` (`--lines L --kinds K --json-stdout`).
+7. **Update ratchet**: Once green, persist `--json .pit-baseline.json` so CI enforces `--max-drop-bps 0`.
+
+Mode selection:
+- **Parallel Staging** (`--jobs 8 --stage-dir .`): `0` source edits, default `--stage-exclude` skips heavy dirs, best for `--caps none` modules.
+- **Multi-Wave Schemata** (`--schemata --id-expr "(pit-active-id)" --jobs 8`): `1-3` compiles total (`5.93x` faster), fail-closed `ID=0` check, best for large modules with `{ID}` / `ALIEN_PIT_ID` test harnesses.
+- **Sequential Patch** (`--jobs 1`): Best for `1-3` mutant `repro_hint` re-verification.
+
+---
+
+## 9. Verified Benchmarks & 4-Repo Production Rollout
+
+Measured on Apple Silicon (`aarch64-apple-darwin`, `benchmarks/redteam_hardening_vitals.json`):
+- **Real-Corpus Schemata Wave-1 Compile**: `63/63` (`100.0%` pass, `0` fail; up from `15/64` `23.44%`).
+- **Complexity Speedups**: Nested-`if` `D=8,000`: `3,544.3 ms` -> `8.0 ms` (`443x`); Deep parens `D=40,000`: `>15,000 ms TIMEOUT` -> `12.0 ms` (`>1,250x`); Diff parser `L=8,000`: `318.6 ms` -> `4.0 ms` (`80x`); Line filter `M=9,000 x L=8,000`: `738.9 ms` -> `5.0 ms` (`148x`).
+- **WASM Vitals**: `72,768 B` raw (`30,854 B` gz9), `0` imports, `0` traps (`D=500..20,000`), `0 KiB` 500x reuse delta, `83/83` checks.
+- **Schemata Speedup (`math_mod.aln`, `22` mutants, 6 families)**: `7,266 ms` (`22` compiles) -> `1,226 ms` (`2` compiles, **`5.93x`**), `90.90%` exact `diff -u` parity.
+- **Staging Exclude Speedup (`alien-candle/lib/ac_shape.aln`, `16` mutants)**: `18,427 ms` seq -> `6,397 ms` (`2.88x` vs seq, `1.90x` vs unexcluded `12,164 ms`).
+- **Self-Mutation Dogfooding (`lib/pit_core.aln`, `702` mutants)**: `54.13%` (`370` KILLED, `10` TIMEOUT, `322` SURVIVED, `0` UNVIABLE, `137,795 ms`).
+- **Verification Gate (`./tools/repro.sh`)**: `31/31` PASS (`25/25` unit, `44/44` aggressive, `72/72` C-ABI + ASan/UBSan, `83/83` WASM).
+
+Production Rollout (all `--kinds fast`, `--jobs 8 --stage-dir .`, `0` UNVIABLE, ratchet `PASS`):
+- `tuannx/dllm-alien` (`44a8d87`, `src/dllm/verify_contracts.aln`): **`65.21%`** (`15/23` killed, `8` survived, `20,993 ms`; `24` files / `8,664` hotspots).
+- `tuannx/liteca-alien` (`a1d1127`, `src/liteca/mat.aln`): **`80.55%`** (`29/36` killed, `7` survived, `8,141 ms`; `22` files / `8,548` hotspots).
+- `AIKitLLC/alien-candle` (`f953b80`, `lib/ac_shape.aln`): **`47.82%`** (`11/23` killed, `12` survived, `26,698 ms`; `24` files / `9,182` hotspots).
+- `AIKitLLC/alien-dllm` (`752dd4f`, `lib/dllm_types.aln`): **`46.15%`** (`24/52` killed, `28` survived, `17,744 ms`; `11` files / `6,031` hotspots).
