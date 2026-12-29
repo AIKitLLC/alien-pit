@@ -27,7 +27,7 @@ int main(void) {
       "    (if (and (fx>= x 0) (fx< x n)) t nil)))\n";
   int32_t slen = (int32_t)strlen(src);
 
-  chk("abi_version == 1", pit_abi_version() == 1);
+  chk("abi_version == 2", pit_abi_version() == 2);
 
   int32_t cnt = pit_count_mutants(src, slen);
   chk("count_mutants >= 7", cnt >= 7);
@@ -57,17 +57,41 @@ int main(void) {
   }
   chk("all discovered mutants apply cleanly and differ from original", applied_ok);
 
-  /* Schemata emission */
+  /* Full-Call Schemata emission (wraps all 6 families!) */
   const char *id_expr = "(pit-active-id)";
   int32_t emitted = -1;
   int32_t sclen = pit_emit_schemata_src(src, slen, id_expr, (int32_t)strlen(id_expr),
                                         buf, (int32_t)sizeof(buf) - 1, &emitted);
-  chk("schemata succeeds with >= 2 wrapped sites", sclen > slen && emitted >= 2);
+  chk("schemata succeeds with >= 4 wrapped sites", sclen > slen && emitted >= 4);
   if (sclen > 0) {
     buf[sclen] = '\0';
-    chk("schemata contains (fx= (pit-active-id)",
-        strstr(buf, "(fx= (pit-active-id)") != NULL);
+    chk("schemata contains (fx= (pit-active-id) and full-call mutation",
+        strstr(buf, "(fx= (pit-active-id)") != NULL && strstr(buf, "(or (fx>= x 0)") != NULL);
   }
+
+  /* Unified-diff incremental filtering via C-ABI */
+  const char *udiff =
+      "--- a/lib/sample.aln\n"
+      "+++ b/lib/sample.aln\n"
+      "@@ -5 +5 @@\n"
+      "+    (if (and (fx>= x 0) (fx< x n)) t nil)))\n";
+  const char *sfx = "sample.aln";
+  int32_t dlen = pit_scan_diff_json(src, slen, udiff, (int32_t)strlen(udiff),
+                                    sfx, (int32_t)strlen(sfx),
+                                    buf, (int32_t)sizeof(buf) - 1);
+  chk("scan_diff_json succeeds on matching line 5", dlen > 20);
+  if (dlen > 0) {
+    buf[dlen] = '\0';
+    chk("scan_diff_json finds line 5 mutants", strstr(buf, "\"line\":5") != NULL);
+  }
+  const char *other_sfx = "other.aln";
+  int32_t dlen0 = pit_scan_diff_json(src, slen, udiff, (int32_t)strlen(udiff),
+                                     other_sfx, (int32_t)strlen(other_sfx),
+                                     buf, (int32_t)sizeof(buf) - 1);
+  chk("scan_diff_json returns 0 mutants for untouched file",
+      dlen0 > 0 && (buf[dlen0] = '\0', strstr(buf, "\"total\":0") != NULL));
+  chk("scan_diff_json rejects NULL diff_ptr",
+      pit_scan_diff_json(src, slen, NULL, 10, sfx, 10, buf, 100) == ALIEN_PIT_ERR_NULL_PTR);
 
   /* Scoring */
   chk("score_bps 75.00%", pit_score_bps(2, 1, 1) == 7500);

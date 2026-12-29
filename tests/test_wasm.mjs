@@ -15,7 +15,7 @@ assert.equal(imports.length, 0, `expected 0 host imports, got ${imports.length}`
 
 const inst = new WebAssembly.Instance(mod);
 const ex = inst.exports;
-assert.equal(ex.pit_wasm_abi_version(), 1);
+assert.equal(ex.pit_wasm_abi_version(), 2);
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -61,6 +61,31 @@ try {
   assert.ok(sclen > sample.length);
   const schemata = dec.decode(new Uint8Array(ex.memory.buffer, outPtr, sclen));
   assert.ok(schemata.includes("(fx= (pit-id)"));
+  assert.ok(schemata.includes("(or (fx>= x 0)"));
+
+  // Unified-diff incremental scan in zero-import WASM!
+  const udiff = `--- a/lib/demo.aln\n+++ b/lib/demo.aln\n@@ -4 +4 @@\n+    (if (and (fx>= x 0) (fx< x hi)) t nil)))\n`;
+  const dlen = withStr(sample, (sp, sn) =>
+    withStr(udiff, (dp, dn) =>
+      withStr("demo.aln", (xp, xn) =>
+        ex.pit_wasm_scan_diff_json(sp, sn, dp, dn, xp, xn, outPtr, outCap)
+      )
+    )
+  );
+  assert.ok(dlen > 20);
+  const diffScan = JSON.parse(dec.decode(new Uint8Array(ex.memory.buffer, outPtr, dlen)));
+  assert.equal(diffScan.total, count);
+
+  const dlen0 = withStr(sample, (sp, sn) =>
+    withStr(udiff, (dp, dn) =>
+      withStr("untouched.aln", (xp, xn) =>
+        ex.pit_wasm_scan_diff_json(sp, sn, dp, dn, xp, xn, outPtr, outCap)
+      )
+    )
+  );
+  assert.ok(dlen0 > 0);
+  const diffScan0 = JSON.parse(dec.decode(new Uint8Array(ex.memory.buffer, outPtr, dlen0)));
+  assert.equal(diffScan0.total, 0);
 
   // Adversarial bounds
   assert.equal(withStr(sample, (p, n) => ex.pit_wasm_apply_mutant(p, n, 0, outPtr, outCap)), -4);

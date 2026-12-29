@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-#define ALIEN_PIT_ABI_VERSION 1
+#define ALIEN_PIT_ABI_VERSION 2
 #define ALIEN_PIT_OK 0
 #define ALIEN_PIT_ERR_INVALID_ARG -1
 #define ALIEN_PIT_ERR_NULL_PTR -2
@@ -18,7 +18,7 @@ extern "C" {
 #define ALIEN_PIT_ERR_OUT_OF_RANGE -4
 #define ALIEN_PIT_ERR_INTERNAL -5
 
-/* Returns C-ABI version (1). */
+/* Returns C-ABI version (2). */
 int32_t pit_abi_version(void);
 
 /* Counts all discovered mutation sites in src[0..src_len).
@@ -44,6 +44,14 @@ int32_t pit_emit_schemata_src(const char *src_ptr, int32_t src_len,
                               const char *id_expr_ptr, int32_t id_expr_len,
                               char *out_ptr, int32_t out_cap,
                               int32_t *out_emitted_ptr);
+
+/* Scans src[0..src_len) filtered to lines added/modified in unified diff[0..diff_len)
+ * matching target_sfx[0..sfx_len) (or all files when sfx_len == 0), writing JSON into out_ptr.
+ * Returns written byte length (>= 0) or negative ALIEN_PIT_ERR_*. */
+int32_t pit_scan_diff_json(const char *src_ptr, int32_t src_len,
+                           const char *diff_ptr, int32_t diff_len,
+                           const char *sfx_ptr, int32_t sfx_len,
+                           char *out_ptr, int32_t out_cap);
 
 /* Computes PITest mutation score in basis points (0..10000; TIMEOUT counts as killed).
  * Returns basis points >= 0, or ALIEN_PIT_ERR_INVALID_ARG (-1) for negative inputs. */

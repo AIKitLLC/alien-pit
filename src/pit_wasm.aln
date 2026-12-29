@@ -17,7 +17,7 @@
       ((not (span-ok? dst cap 4194304)) -2)
       (t (progn (ffi-write-bytes dst n payload) n)))))
 
-(def pit-wasm-abi-version () -> i64 1)
+(def pit-wasm-abi-version () -> i64 2)
 
 (def pit-wasm-count-mutants ((src-ptr int) (src-len i64)) -> i64 !ffi
   (cond
@@ -64,6 +64,25 @@
             (pr (pit/pit-emit-schemata src sites id-expr)))
        (write-str-fit out-ptr out-cap (car pr))))))
 
+(def pit-wasm-scan-diff-json ((src-ptr int) (src-len i64)
+                              (diff-ptr int) (diff-len i64)
+                              (sfx-ptr int) (sfx-len i64)
+                              (out-ptr int) (out-cap i64)) -> i64 !ffi
+  (cond
+    ((and (fx> src-len 0) (not (span-ok? src-ptr src-len 1048576))) -2)
+    ((and (fx> diff-len 0) (not (span-ok? diff-ptr diff-len 1048576))) -2)
+    ((and (fx> sfx-len 0) (not (span-ok? sfx-ptr sfx-len 1024))) -2)
+    ((not (span-ok? out-ptr out-cap 4194304)) -2)
+    (t
+     (let* ((src (if (fx= src-len 0) "" (ffi-read-str src-ptr src-len)))
+            (diff (if (fx= diff-len 0) "" (ffi-read-str diff-ptr diff-len)))
+            (sfx (if (fx= sfx-len 0) "" (ffi-read-str sfx-ptr sfx-len)))
+            (lines (pit/pit-parse-unified-diff diff sfx))
+            (sites (if (fx<= (pvec-len lines) 0)
+                     (pvec-empty)
+                     (pit/pit-filter-lines (pit/pit-discover-mutants src) lines))))
+       (write-str-fit out-ptr out-cap (pit/pit-sites-to-json sites))))))
+
 (export-c "pit_wasm_abi_version" pit-wasm-abi-version () -> i32 :on-error -5)
 (export-c "pit_wasm_count_mutants" pit-wasm-count-mutants
           ((src-ptr c-ptr) (src-len i32)) -> i32 :on-error -5)
@@ -74,6 +93,11 @@
            (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -5)
 (export-c "pit_wasm_emit_schemata" pit-wasm-emit-schemata
           ((src-ptr c-ptr) (src-len i32) (id-ptr c-ptr) (id-len i32)
+           (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -5)
+(export-c "pit_wasm_scan_diff_json" pit-wasm-scan-diff-json
+          ((src-ptr c-ptr) (src-len i32)
+           (diff-ptr c-ptr) (diff-len i32)
+           (sfx-ptr c-ptr) (sfx-len i32)
            (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -5)
 
 (def main () -> i64 0)

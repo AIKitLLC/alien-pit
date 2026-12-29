@@ -18,7 +18,7 @@
       ((fx= n 0) 0)
       (t (progn (ffi-write-bytes dst n s) n)))))
 
-(def pit-abi-version () -> i64 1)
+(def pit-abi-version () -> i64 2)
 
 (def pit-count-mutants ((src-ptr int) (src-len i64)) -> i64 !ffi
   (cond
@@ -77,6 +77,28 @@
          (progn (ffi-write-i32 out-emitted-ptr 0 emitted) wrc)
          wrc)))))
 
+(def pit-scan-diff-json ((src-ptr int) (src-len i64)
+                         (diff-ptr int) (diff-len i64)
+                         (sfx-ptr int) (sfx-len i64)
+                         (out-ptr int) (out-cap i64)) -> i64 !ffi
+  (cond
+    ((or (not (ptr-valid? src-ptr)) (not (ptr-valid? diff-ptr)) (not (ptr-valid? out-ptr))) -2)
+    ((and (fx> sfx-len 0) (not (ptr-valid? sfx-ptr))) -2)
+    ((or (fx< src-len 0) (fx> src-len (max-src-bytes))
+         (fx< diff-len 0) (fx> diff-len (max-src-bytes))
+         (fx< sfx-len 0) (fx> sfx-len 1024))
+     -1)
+    (t
+     (let* ((src (if (fx= src-len 0) "" (ffi-read-str src-ptr src-len)))
+            (diff (if (fx= diff-len 0) "" (ffi-read-str diff-ptr diff-len)))
+            (sfx (if (fx= sfx-len 0) "" (ffi-read-str sfx-ptr sfx-len)))
+            (lines (pit/pit-parse-unified-diff diff sfx))
+            (sites (if (fx<= (pvec-len lines) 0)
+                     (pvec-empty)
+                     (pit/pit-filter-lines (pit/pit-discover-mutants src) lines)))
+            (js (pit/pit-sites-to-json sites)))
+       (write-fit out-ptr out-cap js)))))
+
 (def pit-score-bps ((killed i64) (timeout i64) (survived i64)) -> i64
   (if (or (fx< killed 0) (fx< timeout 0) (fx< survived 0))
     -1
@@ -97,6 +119,11 @@
            (id-ptr c-ptr) (id-len i32)
            (out-ptr c-ptr) (out-cap i32)
            (out-emitted-ptr c-ptr)) -> i32 :on-error -5)
+(export-c "pit_scan_diff_json" pit-scan-diff-json
+          ((src-ptr c-ptr) (src-len i32)
+           (diff-ptr c-ptr) (diff-len i32)
+           (sfx-ptr c-ptr) (sfx-len i32)
+           (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -5)
 (export-c "pit_score_bps" pit-score-bps
           ((killed i32) (timeout i32) (survived i32)) -> i32 :on-error -5)
 
