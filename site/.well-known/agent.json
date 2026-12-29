@@ -1,9 +1,9 @@
 {
   "schema_version": "1.0",
   "name": "alien-pit",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "license": "MIT OR Apache-2.0",
-  "description": "Agent-first, pure-Alien PITest-style mutation testing engine, zero-import WebAssembly runtime, C99 C-ABI v2 library, and zero-dependency MCP server.",
+  "description": "Agent-first, pure-Alien PITest-style mutation testing engine (9 mutator families, incremental FNV-1a history cache, XSS-safe HTML reports, in-process Schemata), pure-Alien native binary MCP server (alien-pit mcp), zero-import WebAssembly runtime, C99 C-ABI v2 library, and zero-dependency WASM MCP server.",
   "repository": "https://github.com/AIKitLLC/alien-pit",
   "homepage": "https://aikitllc.github.io/alien-pit/",
   "llms_txt": "https://aikitllc.github.io/alien-pit/llms.txt",
@@ -12,18 +12,23 @@
   "skill_md": "https://aikitllc.github.io/alien-pit/SKILL.md",
   "json_schema_v2": "https://aikitllc.github.io/alien-pit/schema/report-v2.schema.json",
   "benchmarks_vitals": "https://aikitllc.github.io/alien-pit/benchmarks/redteam_hardening_vitals.json",
+  "benchmarks_matrix_24axes": "https://aikitllc.github.io/alien-pit/benchmarks/mutation_matrix_24axes.json",
   "capabilities": [
     "mutation-scanning",
     "directory-hotspot-ranking",
     "unified-diff-filtering",
     "single-mutant-patching",
     "multi-wave-mutant-schemata",
+    "in-process-schemata",
     "parallel-cow-staging",
+    "incremental-history-cache",
+    "annotated-html-report",
     "baseline-score-ratchet",
     "sarif-2.1.0",
     "inline-pit-ignore",
     "zero-import-wasm",
     "c99-c-abi-v2",
+    "native-binary-mcp-server",
     "mcp-stdio-server"
   ],
   "mutator_families": [
@@ -32,13 +37,22 @@
     "arith",
     "bitwise",
     "bool_const",
-    "branch"
+    "branch",
+    "eq_neg",
+    "const_num",
+    "return_val"
   ],
+  "kinds_presets": {
+    "fast": ["boundary", "cond_neg"],
+    "standard": ["boundary", "cond_neg", "arith", "bitwise", "bool_const", "branch"],
+    "strong": ["boundary", "cond_neg", "arith", "bitwise", "bool_const", "branch", "eq_neg", "const_num", "return_val"],
+    "all": ["boundary", "cond_neg", "arith", "bitwise", "bool_const", "branch", "eq_neg", "const_num", "return_val"]
+  },
   "wasm": {
     "url": "https://aikitllc.github.io/alien-pit/alien-pit.wasm",
     "abi_version": 2,
-    "raw_bytes": 72768,
-    "gzip9_bytes": 30854,
+    "raw_bytes": 77457,
+    "gzip9_bytes": 32752,
     "host_imports": 0,
     "traps": 0,
     "reuse_500x_delta_kib": 0,
@@ -53,6 +67,19 @@
     ]
   },
   "mcp": {
+    "native_binary": {
+      "command": "alien-pit",
+      "args": ["mcp"],
+      "server_name": "alien-pit-native-mcp",
+      "version": "1.1.0",
+      "transport": "stdio",
+      "framing": "ndjson-jsonrpc-2.0",
+      "protocol_version": "2024-11-05",
+      "runtime_dependencies": 0,
+      "node_required": false,
+      "wasm_required": false,
+      "median_3req_ms": 4.86
+    },
     "package": "@aikitllc/alien-pit",
     "bin": "alien-pit-mcp",
     "entry": "mcp/server.mjs",
@@ -63,38 +90,38 @@
     "tools": [
       {
         "name": "pit_scan",
-        "backend": "wasm",
-        "summary": "Scan Alien source for mutants with optional kinds/limit/fields projection"
+        "backend": "wasm|native",
+        "summary": "Scan Alien source for mutants across 9 families with optional kinds/limit/fields projection"
       },
       {
         "name": "pit_scan_diff",
-        "backend": "wasm",
+        "backend": "wasm|native",
         "summary": "Filter Alien source mutants to lines added or modified in a unified diff"
       },
       {
         "name": "pit_apply_mutant",
-        "backend": "wasm",
+        "backend": "wasm|native",
         "summary": "Apply 1-based mutant_id and return the mutated Alien source"
       },
       {
         "name": "pit_emit_schemata",
-        "backend": "wasm",
+        "backend": "wasm|native",
         "summary": "Emit 1-compile Full-Call Mutant Schemata wrapping all eligible sites"
       },
       {
         "name": "pit_score",
-        "backend": "wasm",
+        "backend": "wasm|native",
         "summary": "Compute PITest mutation score in basis points (0..10000) and threshold pass"
       },
       {
         "name": "pit_scan_dir",
-        "backend": "cli",
+        "backend": "cli|native",
         "summary": "Recursively rank mutation hotspots across a directory of .aln files"
       },
       {
         "name": "pit_run",
-        "backend": "cli",
-        "summary": "Run mutation testing (parallel-stage, schemata, or patch) returning JSON v2 + exit_code"
+        "backend": "cli|native",
+        "summary": "Run mutation testing (parallel-stage, schemata, in-process, or patch) with history_file/html_out returning JSON v2 + exit_code"
       }
     ],
     "resources": [
@@ -110,7 +137,7 @@
   },
   "exit_codes": {
     "0": "pass (meets_threshold && baseline_ok && !all_unviable)",
-    "1": "fail-closed error (invalid args, missing file/dir, IO error, bad baseline/diff-base, baseline build/test fail)",
+    "1": "fail-closed error (invalid args, missing file/dir, IO error, bad baseline/diff-base/test-file, baseline build/test fail)",
     "2": "quality gate failed (score_bps < min_score, baseline regression > max_drop_bps, or all_unviable == true)"
   }
 }

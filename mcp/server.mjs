@@ -5,6 +5,7 @@
  */
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -12,16 +13,23 @@ import { execFileSync } from "node:child_process";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..");
 
-const SERVER_INFO = { name: "alien-pit-mcp", version: "1.0.0" };
+const SERVER_INFO = { name: "alien-pit-mcp", version: "1.1.0" };
 const PROTOCOL_VERSION = "2024-11-05";
 
-const VALID_KINDS = new Set([
+const STANDARD_KINDS = [
   "boundary",
   "cond_neg",
   "arith",
   "bitwise",
   "bool_const",
   "branch",
+];
+
+const VALID_KINDS = new Set([
+  ...STANDARD_KINDS,
+  "eq_neg",
+  "const_num",
+  "return_val",
 ]);
 
 const WASM_ERR_NAMES = {
@@ -159,8 +167,10 @@ function expandKindsFilter(kinds) {
       throw new ToolError("'kinds' entries must be strings", "INVALID_ARG");
     }
     const k = raw.trim();
-    if (k === "all") {
+    if (k === "all" || k === "strong") {
       for (const v of VALID_KINDS) set.add(v);
+    } else if (k === "standard") {
+      for (const v of STANDARD_KINDS) set.add(v);
     } else if (k === "fast") {
       set.add("boundary");
       set.add("cond_neg");
@@ -168,7 +178,7 @@ function expandKindsFilter(kinds) {
       set.add(k);
     } else {
       throw new ToolError(
-        `Unknown mutant kind '${k}' (valid: boundary, cond_neg, arith, bitwise, bool_const, branch, fast, all)`,
+        `Unknown mutant kind '${k}' (valid: boundary, cond_neg, arith, bitwise, bool_const, branch, eq_neg, const_num, return_val, fast, standard, strong, all)`,
         "INVALID_ARG"
       );
     }
@@ -441,9 +451,13 @@ function handlePitScanDir(args) {
 }
 
 function handlePitRun(args) {
-  if (typeof args.target !== "string" || args.target.length === 0) {
+  const hasTarget = typeof args.target === "string" && args.target.length > 0;
+  const hasFilePath =
+    typeof args.file_path === "string" && args.file_path.length > 0;
+  const hasSource = typeof args.source === "string";
+  if (!hasTarget && !hasFilePath && !hasSource) {
     throw new ToolError(
-      "'target' (non-empty string) is required",
+      "One of 'target', 'file_path', or 'source' must be provided",
       "INVALID_ARG"
     );
   }
@@ -464,12 +478,15 @@ function handlePitRun(args) {
       "INVALID_ARG"
     );
   }
+  if (args.in_process != null && typeof args.in_process !== "boolean") {
+    throw new ToolError("'in_process' must be a boolean", "INVALID_ARG");
+  }
 
   const bin = resolveNativeBin();
   const argv = [
     "run",
     "--target",
-    args.target,
+    hasTarget ? args.target : hasFilePath ? args.file_path : "",
     "--test-cmd",
     args.test_cmd,
     "--json-stdout",
@@ -557,6 +574,18 @@ function handlePitRun(args) {
   if (args.sarif_out != null && args.sarif_out.length > 0) {
     argv.push("--sarif", String(args.sarif_out));
   }
+  if (args.html_out != null && args.html_out.length > 0) {
+    argv.push("--html", String(args.html_out));
+  }
+  if (args.history_file != null && args.history_file.length > 0) {
+    argv.push("--history-file", String(args.history_file));
+  }
+  if (args.test_file != null && args.test_file.length > 0) {
+    argv.push("--test-file", String(args.test_file));
+  }
+  if (args.in_process === true) {
+    argv.push("--in-process");
+  }
   if (args.id_expr != null && args.id_expr.length > 0) {
     argv.push("--id-expr", String(args.id_expr));
   }
@@ -572,7 +601,14 @@ function handlePitRun(args) {
     execOpts.cwd = String(args.cwd);
   }
 
+  let tmpDir = null;
   try {
+    if (!hasTarget && !hasFilePath && hasSource) {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alien-pit-mcp-src-"));
+      const tmpTarget = path.join(tmpDir, "target.aln");
+      fs.writeFileSync(tmpTarget, args.source, "utf8");
+      argv[2] = tmpTarget;
+    }
     const stdout = execFileSync(bin, argv, execOpts);
     const report = JSON.parse(stdout.trim());
     return { ...report, exit_code: 0 };
@@ -596,6 +632,10 @@ function handlePitRun(args) {
       "CLI_ERROR",
       { exit_code: exitCode }
     );
+  } finally {
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   }
 }
 
@@ -620,7 +660,7 @@ const TOOLS = [
           type: "array",
           items: { type: "string" },
           description:
-            "Optional family filter (boundary, cond_neg, arith, bitwise, bool_const, branch, fast, all).",
+            "Optional family filter across all 9 families (boundary, cond_neg, arith, bitwise, bool_const, branch, eq_neg, const_num, return_val) or presets (fast, standard, strong, all).",
         },
         limit: {
           type: "integer",
@@ -754,7 +794,8 @@ const TOOLS = [
         },
         kinds: {
           type: "string",
-          description: "Family filter (fast, all, or CSV of families).",
+          description:
+            "Family filter (fast, standard, strong, all, or CSV of the 9 families: boundary, cond_neg, arith, bitwise, bool_const, branch, eq_neg, const_num, return_val).",
         },
         fn: {
           type: "string",
@@ -766,16 +807,27 @@ const TOOLS = [
   {
     name: "pit_run",
     description:
-      "Execute native alien-pit mutation testing with --json-stdout, returning JSON v2 report plus exit_code (0=pass, 1=error, 2=gate failed).",
+      "Execute native alien-pit v1.1.0 mutation testing with --json-stdout (9 families, --history-file cache, --html report, --in-process schemata), returning JSON v2 report plus exit_code (0=pass, 1=error, 2=gate failed).",
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      required: ["target", "test_cmd"],
+      required: ["test_cmd"],
       properties: {
-        target: { type: "string", description: "Target .aln source file." },
+        target: {
+          type: "string",
+          description: "Target .aln source file (or provide file_path / source).",
+        },
+        file_path: {
+          type: "string",
+          description: "Alias for target .aln source file path.",
+        },
+        source: {
+          type: "string",
+          description: "Inline Alien source code (written to a temporary .aln target file).",
+        },
         test_cmd: {
           type: "string",
-          description: "Test command to execute per mutant.",
+          description: "Test command to execute per mutant (supports {ID} or {IDS} with in_process).",
         },
         build_cmd: {
           type: "string",
@@ -792,13 +844,33 @@ const TOOLS = [
         diff_file: { type: "string" },
         lines: { type: "string" },
         fn: { type: "string" },
-        kinds: { type: "string" },
+        kinds: {
+          type: "string",
+          description:
+            "Family filter (fast, standard, strong, all, or CSV of boundary, cond_neg, arith, bitwise, bool_const, branch, eq_neg, const_num, return_val).",
+        },
         max: { type: "integer", minimum: 1 },
         timeout: { type: "integer", minimum: 1 },
         min_score_bps: { type: "integer", minimum: 0, maximum: 10000 },
         baseline: { type: "string" },
         max_drop_bps: { type: "integer", minimum: 0 },
         sarif_out: { type: "string" },
+        html_out: {
+          type: "string",
+          description: "Output path for self-contained annotated HTML report (--html).",
+        },
+        history_file: {
+          type: "string",
+          description: "Path to content-hash incremental history cache JSON (--history-file).",
+        },
+        test_file: {
+          type: "string",
+          description: "Path to test file hashed into incremental history cache fingerprint (--test-file).",
+        },
+        in_process: {
+          type: "boolean",
+          description: "Enable in-process schemata wave execution using {IDS} placeholder (--in-process).",
+        },
         id_expr: { type: "string" },
         env_var: { type: "string" },
         cwd: {

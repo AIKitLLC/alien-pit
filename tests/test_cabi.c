@@ -289,6 +289,78 @@ int main(void) {
         strstr(buf, "f64<=") == NULL && strstr(buf, "f64>=") == NULL);
   }
 
+  /* v1.1.0 new mutator family #7: eq_neg ((fx= x 0) -> (not (fx= x 0)), (not (fx= x 0)) -> (fx= x 0)) */
+  const char *eq_src =
+      "(def is-zero ((x i64)) -> bool\n"
+      "  (if (fx= x 0) t nil))\n"
+      "(def not-zero ((x i64)) -> bool\n"
+      "  (not (fx= x 0)))\n";
+  int32_t eq_slen = (int32_t)strlen(eq_src);
+  int32_t eq_jlen = pit_scan_json(eq_src, eq_slen, buf, (int32_t)sizeof(buf) - 1);
+  chk("v1.1.0 eq_neg scan succeeds", eq_jlen > 20);
+  if (eq_jlen > 0) {
+    buf[eq_jlen] = '\0';
+    chk("v1.1.0 eq_neg emits (fx= x 0) -> (not (fx= x 0))",
+        strstr(buf, "\"kind\":\"eq_neg\"") != NULL &&
+        strstr(buf, "\"orig\":\"(fx= x 0)\",\"repl\":\"(not (fx= x 0))\"") != NULL);
+    chk("v1.1.0 eq_neg emits (not (fx= x 0)) -> (fx= x 0)",
+        strstr(buf, "\"orig\":\"(not (fx= x 0))\",\"repl\":\"(fx= x 0)\"") != NULL);
+  }
+  int32_t eq_cnt = pit_count_mutants(eq_src, eq_slen);
+  int eq_applied_neg = 0;
+  for (int32_t id = 1; id <= eq_cnt; id++) {
+    int32_t plen = pit_apply_mutant_at(eq_src, eq_slen, id, buf, (int32_t)sizeof(buf) - 1);
+    if (plen > 0) {
+      buf[plen] = '\0';
+      if (strstr(buf, "(if (not (fx= x 0)) t nil)") != NULL) {
+        eq_applied_neg = 1;
+        break;
+      }
+    }
+  }
+  chk("v1.1.0 eq_neg mutant applies cleanly to (if (not (fx= x 0)) t nil)", eq_applied_neg);
+
+  /* v1.1.0 new mutator family #8: const_num (0 -> 1 while skipping (at tup 0)) */
+  const char *cnum_src =
+      "(def pick ((tup (tuple i64 i64)) (x i64)) -> i64\n"
+      "  (let ((a (at tup 0))\n"
+      "        (b (fx+ x 0)))\n"
+      "    (fx+ a b)))\n";
+  int32_t cnum_jlen = pit_scan_json(cnum_src, (int32_t)strlen(cnum_src), buf, (int32_t)sizeof(buf) - 1);
+  chk("v1.1.0 const_num scan succeeds", cnum_jlen > 20);
+  if (cnum_jlen > 0) {
+    buf[cnum_jlen] = '\0';
+    chk("v1.1.0 const_num skips fixed tuple index (at tup 0) on line 2",
+        strstr(buf, "\"kind\":\"const_num\",\"line\":2") == NULL);
+    chk("v1.1.0 const_num mutates 0 -> 1 on line 3",
+        strstr(buf, "\"kind\":\"const_num\",\"line\":3") != NULL &&
+        strstr(buf, "\"orig\":\"0\",\"repl\":\"1\"") != NULL);
+  }
+
+  /* v1.1.0 new mutator family #9: return_val (body -> 0 / "" / nil, skipping linear !strbuf params) */
+  const char *rv_src =
+      "(def rv-i64 ((x i64)) -> i64 (fx+ x 2))\n"
+      "(def rv-str ((s str)) -> str (cat s \"!\"))\n"
+      "(def rv-bool ((x i64)) -> bool (fx> x 5))\n"
+      "(def rv-lin ((sb !strbuf)) -> str (strbuf-to-str sb))\n";
+  int32_t rv_jlen = pit_scan_json(rv_src, (int32_t)strlen(rv_src), buf, (int32_t)sizeof(buf) - 1);
+  chk("v1.1.0 return_val scan succeeds", rv_jlen > 20);
+  if (rv_jlen > 0) {
+    buf[rv_jlen] = '\0';
+    chk("v1.1.0 return_val emits i64 body -> 0",
+        strstr(buf, "\"kind\":\"return_val\",\"line\":1") != NULL &&
+        strstr(buf, "\"fn\":\"rv-i64\",\"orig\":\"(fx+ x 2)\",\"repl\":\"0\"") != NULL);
+    chk("v1.1.0 return_val emits str body -> \"\"",
+        strstr(buf, "\"kind\":\"return_val\",\"line\":2") != NULL &&
+        strstr(buf, "\"fn\":\"rv-str\",\"orig\":\"(cat s \\\"!\\\")\",\"repl\":\"\\\"\\\"\"") != NULL);
+    chk("v1.1.0 return_val emits bool body -> nil",
+        strstr(buf, "\"kind\":\"return_val\",\"line\":3") != NULL &&
+        strstr(buf, "\"fn\":\"rv-bool\",\"orig\":\"(fx> x 5)\",\"repl\":\"nil\"") != NULL);
+    chk("v1.1.0 return_val skips function with linear !strbuf param",
+        strstr(buf, "\"kind\":\"return_val\",\"line\":4") == NULL &&
+        strstr(buf, "\"fn\":\"rv-lin\"") == NULL);
+  }
+
   /* Embedded NUL (\0), control bytes (0x01..0x1f), and invalid non-UTF-8 (0x80..0xff) */
   const unsigned char raw_bytes[] = {
       '(','d','e','f',' ','b','a','d',' ','(','(','x',' ','s','t','r',')',')',' ','-','>',' ','i','6','4','\n',

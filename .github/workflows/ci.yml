@@ -62,6 +62,10 @@ jobs:
           cmp -s skills/alien-pit/SKILL.md site/SKILL.md
           cmp -s docs/schema/report-v2.schema.json site/schema/report-v2.schema.json
           cmp -s benchmarks/redteam_hardening_vitals.json site/benchmarks/redteam_hardening_vitals.json
+          cmp -s benchmarks/mutation_matrix_24axes.json site/benchmarks/mutation_matrix_24axes.json
+
+      - name: Verify 24-axis benchmark matrix determinism & provenance
+        run: node tools/compare_mutation_frameworks.mjs --check
 
       - name: Validate JSON & SARIF artifacts
         run: |

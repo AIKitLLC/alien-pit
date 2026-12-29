@@ -175,6 +175,81 @@ const f64Str = readStr(outPtr, f64Out);
 check("f64< emits <= and >=", f64Str.includes('"repl":"<="') && f64Str.includes('"repl":">="'));
 check("f64< never emits f64<= or f64>=", !f64Str.includes("f64<=") && !f64Str.includes("f64>="));
 
+// 1b. v1.1.0 new mutator families: eq_neg, const_num (with (at tup 0) guard), return_val (with !strbuf guard)
+const eqSrc =
+  "(def is-zero ((x i64)) -> bool\n" +
+  "  (if (fx= x 0) t nil))\n" +
+  "(def not-zero ((x i64)) -> bool\n" +
+  "  (not (fx= x 0)))\n";
+const eqLen = writeInto(inPtr, enc.encode(eqSrc));
+const eqOut = ex.pit_wasm_scan_json(inPtr, eqLen, outPtr, OUT_CAP);
+const eqJson = JSON.parse(readStr(outPtr, eqOut));
+const eqNegSite = eqJson.mutants.find(
+  (m) => m.kind === "eq_neg" && m.orig === "(fx= x 0)" && m.repl === "(not (fx= x 0))"
+);
+check("v1.1.0 eq_neg discovers (fx= x 0) -> (not (fx= x 0))", Boolean(eqNegSite));
+check(
+  "v1.1.0 eq_neg discovers (not (fx= x 0)) -> (fx= x 0)",
+  eqJson.mutants.some(
+    (m) => m.kind === "eq_neg" && m.orig === "(not (fx= x 0))" && m.repl === "(fx= x 0)"
+  )
+);
+const eqPatchedLen = ex.pit_wasm_apply_mutant(inPtr, eqLen, eqNegSite.id, outPtr, OUT_CAP);
+check(
+  "v1.1.0 eq_neg mutant applies cleanly in WASM",
+  eqPatchedLen > 0 && readStr(outPtr, eqPatchedLen).includes("(if (not (fx= x 0)) t nil)")
+);
+
+const cnumSrc =
+  "(def pick ((tup (tuple i64 i64)) (x i64)) -> i64\n" +
+  "  (let ((a (at tup 0))\n" +
+  "        (b (fx+ x 0)))\n" +
+  "    (fx+ a b)))\n";
+const cnumLen = writeInto(inPtr, enc.encode(cnumSrc));
+const cnumOut = ex.pit_wasm_scan_json(inPtr, cnumLen, outPtr, OUT_CAP);
+const cnumJson = JSON.parse(readStr(outPtr, cnumOut));
+check(
+  "v1.1.0 const_num skips (at tup 0) fixed index on line 2",
+  !cnumJson.mutants.some((m) => m.kind === "const_num" && m.line === 2)
+);
+check(
+  "v1.1.0 const_num mutates 0 -> 1 on line 3",
+  cnumJson.mutants.some(
+    (m) => m.kind === "const_num" && m.line === 3 && m.orig === "0" && m.repl === "1"
+  )
+);
+
+const rvSrc =
+  "(def rv-i64 ((x i64)) -> i64 (fx+ x 2))\n" +
+  '(def rv-str ((s str)) -> str (cat s "!"))\n' +
+  "(def rv-bool ((x i64)) -> bool (fx> x 5))\n" +
+  "(def rv-lin ((sb !strbuf)) -> str (strbuf-to-str sb))\n";
+const rvLen = writeInto(inPtr, enc.encode(rvSrc));
+const rvOut = ex.pit_wasm_scan_json(inPtr, rvLen, outPtr, OUT_CAP);
+const rvJson = JSON.parse(readStr(outPtr, rvOut));
+check(
+  "v1.1.0 return_val mutates i64 body -> 0",
+  rvJson.mutants.some(
+    (m) => m.kind === "return_val" && m.fn === "rv-i64" && m.orig === "(fx+ x 2)" && m.repl === "0"
+  )
+);
+check(
+  'v1.1.0 return_val mutates str body -> ""',
+  rvJson.mutants.some(
+    (m) => m.kind === "return_val" && m.fn === "rv-str" && m.orig === '(cat s "!")' && m.repl === '""'
+  )
+);
+check(
+  "v1.1.0 return_val mutates bool body -> nil",
+  rvJson.mutants.some(
+    (m) => m.kind === "return_val" && m.fn === "rv-bool" && m.orig === "(fx> x 5)" && m.repl === "nil"
+  )
+);
+check(
+  "v1.1.0 return_val skips linear !strbuf param",
+  !rvJson.mutants.some((m) => m.kind === "return_val" && m.fn === "rv-lin")
+);
+
 // 2. pit_wasm_score_bps parity with native pit_score_bps
 checkEq("score_bps(2,1,1) == 7500", ex.pit_wasm_score_bps(2, 1, 1), 7500);
 checkEq("score_bps(0,0,0) == 10000", ex.pit_wasm_score_bps(0, 0, 0), 10000);

@@ -1,27 +1,29 @@
-;;; src/pit_cli.aln -- Standalone Pure-Alien PITest Mutation Testing CLI & Self-Test Suite.
+;;; src/pit_cli.aln -- Standalone Pure-Alien PITest Mutation Testing CLI, Native MCP & Self-Test Suite.
 ;;; Subcommands:
 ;;;   scan <file.aln|dir> [--lines L1,L2] [--diff <patch>] [--diff-base <ref>]
-;;;                       [--kinds k1,k2|fast|all] [--fn f1,f2]
+;;;                       [--kinds k1,k2|fast|standard|strong|all] [--fn f1,f2]
 ;;;                       [--exclude csv] [--top N] [--json]
 ;;;   scan-dir <dir> [--exclude csv] [--top N] [--diff <patch>] [--diff-base <ref>]
-;;;                  [--lines L1,L2] [--kinds k1,k2|fast|all] [--fn f1,f2] [--json]
+;;;                  [--lines L1,L2] [--kinds k1,k2|fast|standard|strong|all] [--fn f1,f2] [--json]
 ;;;   schemata <file.aln> [--id-expr "(pit-active-id)"] [--lines L1,L2]
 ;;;                       [--diff <patch>] [--diff-base <ref>]
-;;;                       [--kinds k1,k2|fast|all] [--fn f1,f2] [--out <file>]
+;;;                       [--kinds k1,k2|fast|standard|strong|all] [--fn f1,f2] [--out <file>]
 ;;;   run --target <file.aln> --test-cmd <cmd> [--build-cmd <cmd>]
-;;;       [--schemata] [--id-expr "(pit-active-id)"] [--env-var ALIEN_PIT_ID]
+;;;       [--schemata] [--in-process] [--id-expr "(pit-active-id)"] [--env-var ALIEN_PIT_ID]
 ;;;       [--jobs <N>] [--stage-dir <dir>] [--stage-exclude <csv>] [--no-default-stage-excludes]
 ;;;       [--timeout <sec>] [--max <N>] [--lines L1,L2] [--diff <patch>] [--diff-base <ref>]
-;;;       [--kinds k1,k2|fast|all] [--fn f1,f2]
+;;;       [--kinds k1,k2|fast|standard|strong|all] [--fn f1,f2]
 ;;;       [--min-score <bps>] [--baseline <prev.json>] [--max-drop-bps <N>]
+;;;       [--history-file <cache.json>] [--test-file <test.aln>]
 ;;;       [--quiet] [--json-stdout]
-;;;       [--json <out.json>] [--md <out.md>] [--sarif <out.sarif>]
+;;;       [--json <out.json>] [--md <out.md>] [--sarif <out.sarif>] [--html <out.html>]
+;;;   mcp
 ;;;   test [--aggressive]
 ;;;   version | --help
 
 (import pit_core :as pit)
 
-(def- PIT-VERSION () -> str "1.0.0")
+(def- PIT-VERSION () -> str "1.1.0")
 
 (def- DEFAULT-EXCLUDES-CSV () -> str
   ".git,build,build-cmake,dist,target,node_modules,models,site,web,.cache")
@@ -44,6 +46,16 @@
   (let ((sn (len s))
         (pn (len sfx)))
     (and (fx>= sn pn) (equal (sub s (fx- sn pn) sn) sfx))))
+
+(def- str-contains-from ((s str) (pat str) (i i64) (sn i64) (pn i64)) -> bool
+  (cond
+    ((fx= pn 0) t)
+    ((fx> (fx+ i pn) sn) nil)
+    ((equal (sub s i (fx+ i pn)) pat) t)
+    (t (str-contains-from s pat (fx+ i 1) sn pn))))
+
+(def- str-contains? ((s str) (pat str)) -> bool
+  (str-contains-from s pat 0 (len s) (len pat)))
 
 (def- ws-byte? ((c i64)) -> bool
   (or (fx= c 32) (fx= c 9) (fx= c 10) (fx= c 13)))
@@ -169,30 +181,48 @@
          (parse-csv-lines-loop s (fx+ i 1) (fx+ i 1) n (pvec-push acc v)))))
     (t (parse-csv-lines-loop s (fx+ i 1) start n acc))))
 
-(def- push-kind-or-preset ((tok str) (acc (pvec i64))) -> (pair bool (pvec i64))
+(def- kind-from-name ((tok str)) -> i64
   (cond
-    ((equal tok "boundary") (cons t (pvec-push acc (pit/PIT-KIND-BOUNDARY))))
-    ((equal tok "cond_neg") (cons t (pvec-push acc (pit/PIT-KIND-COND-NEG))))
-    ((equal tok "arith") (cons t (pvec-push acc (pit/PIT-KIND-ARITH))))
-    ((equal tok "bitwise") (cons t (pvec-push acc (pit/PIT-KIND-BITWISE))))
-    ((equal tok "bool_const") (cons t (pvec-push acc (pit/PIT-KIND-BOOL-CONST))))
-    ((equal tok "branch") (cons t (pvec-push acc (pit/PIT-KIND-BRANCH))))
-    ((equal tok "fast")
-     (cons t (pvec-push (pvec-push acc (pit/PIT-KIND-BOUNDARY)) (pit/PIT-KIND-COND-NEG))))
-    ((equal tok "all")
-     (cons t
-           (pvec-push
-             (pvec-push
-               (pvec-push
-                 (pvec-push
-                   (pvec-push (pvec-push acc (pit/PIT-KIND-BOUNDARY)) (pit/PIT-KIND-COND-NEG))
-                   (pit/PIT-KIND-ARITH))
-                 (pit/PIT-KIND-BITWISE))
-               (pit/PIT-KIND-BOOL-CONST))
-             (pit/PIT-KIND-BRANCH))))
-    (t (cons nil acc))))
+    ((equal tok "boundary") (pit/PIT-KIND-BOUNDARY))
+    ((equal tok "cond_neg") (pit/PIT-KIND-COND-NEG))
+    ((equal tok "arith") (pit/PIT-KIND-ARITH))
+    ((equal tok "bitwise") (pit/PIT-KIND-BITWISE))
+    ((equal tok "bool_const") (pit/PIT-KIND-BOOL-CONST))
+    ((equal tok "branch") (pit/PIT-KIND-BRANCH))
+    ((equal tok "eq_neg") (pit/PIT-KIND-EQ-NEG))
+    ((equal tok "const_num") (pit/PIT-KIND-CONST-NUM))
+    ((equal tok "return_val") (pit/PIT-KIND-RETURN-VAL))
+    (t 0)))
 
-;; Strict CSV mutator kinds parser (supports `fast` and `all` presets; rejects unknown names).
+(def- push-standard-kinds ((acc (pvec i64))) -> (pvec i64)
+  (pvec-push
+    (pvec-push
+      (pvec-push
+        (pvec-push
+          (pvec-push (pvec-push acc (pit/PIT-KIND-BOUNDARY)) (pit/PIT-KIND-COND-NEG))
+          (pit/PIT-KIND-ARITH))
+        (pit/PIT-KIND-BITWISE))
+      (pit/PIT-KIND-BOOL-CONST))
+    (pit/PIT-KIND-BRANCH)))
+
+(def- push-all-kinds ((acc (pvec i64))) -> (pvec i64)
+  (pvec-push
+    (pvec-push
+      (pvec-push (push-standard-kinds acc) (pit/PIT-KIND-EQ-NEG))
+      (pit/PIT-KIND-CONST-NUM))
+    (pit/PIT-KIND-RETURN-VAL)))
+
+(def- push-kind-or-preset ((tok str) (acc (pvec i64))) -> (pair bool (pvec i64))
+  (let ((k (kind-from-name tok)))
+    (cond
+      ((fx> k 0) (cons t (pvec-push acc k)))
+      ((equal tok "fast")
+       (cons t (pvec-push (pvec-push acc (pit/PIT-KIND-BOUNDARY)) (pit/PIT-KIND-COND-NEG))))
+      ((equal tok "standard") (cons t (push-standard-kinds acc)))
+      ((or (equal tok "strong") (equal tok "all")) (cons t (push-all-kinds acc)))
+      (t (cons nil acc)))))
+
+;; Strict CSV mutator kinds parser (supports `fast`, `standard`, `strong`, `all` presets; rejects unknown names).
 (def- parse-csv-kinds-loop ((s str) (i i64) (start i64) (n i64) (acc (pvec i64)))
   -> (tuple bool (pvec i64) str)
   (cond
@@ -472,6 +502,39 @@
 (def- replace-id-token ((cmd str) (id-s str)) -> str
   (replace-id-loop cmd id-s 0 (len cmd) ""))
 
+(def- replace-ids-loop ((s str) (ids-s str) (i i64) (n i64) (acc str)) -> str
+  (cond
+    ((fx>= i n) acc)
+    ((and (fx<= (fx+ i 5) n) (equal (sub s i (fx+ i 5)) "{IDS}"))
+     (replace-ids-loop s ids-s (fx+ i 5) n (cat acc ids-s)))
+    (t (replace-ids-loop s ids-s (fx+ i 1) n (cat acc (sub s i (fx+ i 1)))))))
+
+(def- replace-ids-token ((cmd str) (ids-s str)) -> str
+  (replace-ids-loop cmd ids-s 0 (len cmd) ""))
+
+(def- replace-cmd-0 ((cmd str)) -> str
+  (replace-ids-token (replace-id-token cmd "0") "0"))
+
+;; Runs ONE single process invocation per schemata wave with `{IDS}` replaced by comma-separated
+;; wave IDs (`1,2,3,...`), timeout = min(timeout_s * wave_size, 300), redirecting stderr to `/dev/null`
+;; and parsing `__PIT_RES__:<id>:<rc>:<ms>` lines from stdout.
+(def- run-schemata-in-process ((sites (pvec pit/MutantSite)) (env-var str) (test-cmd str)
+                               (timeout-s i64) (restore-target str) (backup-file str))
+  -> (pvec (tuple i64 i64 i64)) (!exec !try)
+  (let* ((ts (if (fx<= timeout-s 0) 5 timeout-s))
+         (wn (pvec-len sites))
+         (raw-to (fx* ts (if (fx<= wn 0) 1 wn)))
+         (eff-to (if (fx> raw-to 300) 300 raw-to))
+         (ids-csv (join-ids-csv sites 0 wn ""))
+         (cmd-run (replace-ids-token (replace-id-token test-cmd "0") ids-csv))
+         (script "use POSIX qw(:sys_wait_h); use Time::HiRes qw(time); my ($t,$ev,$rt,$bf,$c)=@ARGV; my $pp0=getppid(); if(defined($ev) && $ev ne ''){ $ENV{$ev}='0'; } my $p=fork(); if(!defined $p){ exit 127; } if($p==0){ setpgrp(0,0); open(STDIN,'<','/dev/null'); open(STDERR,'>','/dev/null'); exec('/bin/sh','-c',$c); exit 127; } my $restore=sub{ if(defined($rt) && $rt ne '' && defined($bf) && $bf ne '' && -f $bf){ if(open(my $in,'<',$bf)){ binmode($in); local $/; my $d=<$in>; close($in); if(open(my $out,'>',$rt)){ binmode($out); print $out $d; close($out); } } } }; my $abort=sub{ kill(-9,$p); waitpid($p,0); $restore->(); unlink($bf) if defined($bf) && $bf ne ''; exit 130; }; $SIG{INT}=$abort; $SIG{TERM}=$abort; my $dl=time()+$t; while(1){ my $r=waitpid($p,WNOHANG); if($r==$p){ my $s=$?; exit(($s & 127) ? (128+($s & 127)) : ($s >> 8)); } if($r<0){ exit 1; } if(getppid()!=$pp0){ $abort->(); } if(time()>=$dl){ kill(-9,$p); waitpid($p,0); exit 124; } select(undef,undef,undef,0.005); }")
+         (ex (sys-exec (list "perl" "-e" script (number-to-string eff-to)
+                             env-var restore-target backup-file cmd-run) "")))
+    (if (and (not (null ex)) (not (null (cdr ex))) (stringp (car (cdr ex))))
+      (let ((out (car (cdr ex))))
+        (parse-res-lines-loop out 0 (len out) (pvec-empty)))
+      (pvec-empty))))
+
 ;; Runs `$ENV{env_var}=<id>` with `<test_cmd>` (`{ID}` replaced) across up to `jobs` workers.
 ;; Child stdout/stderr are redirected to `/dev/null`; supervisor emits only `__PIT_RES__:<id>:<rc>:<ms>`.
 (def- run-schemata-batch ((sites (pvec pit/MutantSite)) (env-var str) (test-cmd str)
@@ -651,7 +714,7 @@
   (let ((dir-path (nth-arg args 1)))
     (if (fx<= (len dir-path) 0)
       (progn
-        (print "Usage: alien-pit scan-dir <dir> [--exclude csv] [--top N] [--diff <patch>] [--diff-base <ref>] [--lines L1,L2] [--kinds k1,k2|fast|all] [--fn f1,f2] [--json]")
+        (print "Usage: alien-pit scan-dir <dir> [--exclude csv] [--top N] [--diff <patch>] [--diff-base <ref>] [--lines L1,L2] [--kinds k1,k2|fast|standard|strong|all] [--fn f1,f2] [--json]")
         1)
       (cmd-scan-dir-impl args dir-path))))
 
@@ -659,7 +722,7 @@
   (let ((path (nth-arg args 1)))
     (if (fx<= (len path) 0)
       (progn
-        (print "Usage: alien-pit scan <file.aln|dir> [--lines L1,L2] [--diff <patch>] [--diff-base <ref>] [--kinds k1,k2|fast|all] [--fn f1,f2] [--exclude csv] [--top N] [--json]")
+        (print "Usage: alien-pit scan <file.aln|dir> [--lines L1,L2] [--diff <patch>] [--diff-base <ref>] [--kinds k1,k2|fast|standard|strong|all] [--fn f1,f2] [--exclude csv] [--top N] [--json]")
         1)
       (let ((ft (lstat-ftype path)))
         (cond
@@ -690,7 +753,7 @@
   (let ((path (nth-arg args 1)))
     (if (fx<= (len path) 0)
       (progn
-        (print "Usage: alien-pit schemata <file.aln> [--id-expr EXPR] [--lines L1,L2] [--diff <patch>] [--diff-base <ref>] [--kinds k1,k2|fast|all] [--fn f1,f2] [--out <out.aln>]")
+        (print "Usage: alien-pit schemata <file.aln> [--id-expr EXPR] [--lines L1,L2] [--diff <patch>] [--diff-base <ref>] [--kinds k1,k2|fast|standard|strong|all] [--fn f1,f2] [--out <out.aln>]")
         1)
       (let ((ft (lstat-ftype path)))
         (if (not (fx= ft 32768))
@@ -808,18 +871,19 @@
 ;; Multi-wave Full-Call 1-compile Mutant Schemata runner using `pit-emit-schemata-wave-ex`:
 ;; Separates unschematable sites (e.g. `->`/`->>` direct steps) and runs them via single-mutant
 ;; patch at the end so waves always make strict progress with zero infinite deferral loops.
+;; When `in-process` is t and `test-cmd` contains `{IDS}`, runs ONE single process per wave.
 (def- eval-schemata-waves ((target str) (orig-src str) (backup-file str)
                            (remaining (pvec pit/MutantSite))
                            (unschematable-acc (pvec pit/MutantSite))
                            (id-expr str) (env-var str) (build-cmd str) (test-cmd str)
-                           (timeout-s i64) (jobs i64) (silent bool) (wave i64)
+                           (timeout-s i64) (jobs i64) (in-process bool) (silent bool) (wave i64)
                            (acc (pvec pit/MutantOutcome)))
   -> (pvec pit/MutantOutcome) (!io !fs !exec !try)
   (if (or (fx<= (pvec-len remaining) 0) (fx> wave 16))
     (let ((tail-sites (append-sites-loop remaining unschematable-acc 0 (pvec-len unschematable-acc))))
       (if (fx> (pvec-len tail-sites) 0)
         (eval-mutants-loop target orig-src backup-file tail-sites build-cmd
-                           (replace-id-token test-cmd "0") env-var timeout-s silent
+                           (replace-cmd-0 test-cmd) env-var timeout-s silent
                            0 (pvec-len tail-sites) acc)
         acc))
     (let* ((w (pit/pit-emit-schemata-wave-ex orig-src remaining id-expr))
@@ -832,11 +896,13 @@
         (let ((tail-sites (append-sites-loop def-sites unsch2 0 (pvec-len unsch2))))
           (if (fx> (pvec-len tail-sites) 0)
             (eval-mutants-loop target orig-src backup-file tail-sites build-cmd
-                               (replace-id-token test-cmd "0") env-var timeout-s silent
+                               (replace-cmd-0 test-cmd) env-var timeout-s silent
                                0 (pvec-len tail-sites) acc)
             acc))
-        (let* ((_ (log-msg silent
+        (let* ((use-inproc (and in-process (str-contains? test-cmd "{IDS}")))
+               (_ (log-msg silent
                            (cat "alien-pit schemata wave " (number-to-string wave)
+                                (if use-inproc " (in-process)" "")
                                 ": compiling ONCE for " (number-to-string (pvec-len em-sites))
                                 " mutants (" (number-to-string (pvec-len def-sites)) " deferred, "
                                 (number-to-string (pvec-len unsch-sites)) " unschematable)")))
@@ -845,7 +911,7 @@
                       (run-cmd-timeout-env build-cmd env-var "0" (fx* timeout-s 6) target backup-file)
                       0))
                (sanity-rc (if (fx= brc 0)
-                            (run-cmd-timeout-env (replace-id-token test-cmd "0")
+                            (run-cmd-timeout-env (replace-cmd-0 test-cmd)
                                                  env-var "0" (fx* timeout-s 3) target backup-file)
                             1))
                (acc2
@@ -857,14 +923,90 @@
                                 (cat "  [WARN] schemata wave baseline (" env-var "=0) failed (rc="
                                      (number-to-string sanity-rc) "); falling back to single-mutant patch")))
                      (eval-mutants-loop target orig-src backup-file em-sites build-cmd
-                                        (replace-id-token test-cmd "0") env-var timeout-s silent
+                                        (replace-cmd-0 test-cmd) env-var timeout-s silent
                                         0 (pvec-len em-sites) acc))
-                   (let ((res-rows (run-schemata-batch em-sites env-var test-cmd timeout-s jobs
-                                                       target backup-file)))
+                   (let ((res-rows (if use-inproc
+                                     (run-schemata-in-process em-sites env-var test-cmd timeout-s
+                                                              target backup-file)
+                                     (run-schemata-batch em-sites env-var test-cmd timeout-s jobs
+                                                         target backup-file))))
                      (collect-batch-outcomes em-sites res-rows nil silent 0 (pvec-len em-sites) acc)))))
           (eval-schemata-waves target orig-src backup-file def-sites unsch2
                                id-expr env-var build-cmd test-cmd
-                               timeout-s jobs silent (fx+ wave 1) acc2))))))
+                               timeout-s jobs in-process silent (fx+ wave 1) acc2))))))
+
+;; ------------------------------------------------------------------
+;; Incremental Content-Hash History Cache Helpers
+;; ------------------------------------------------------------------
+(def- mutant-site-cache-key ((target str) (orig-src str) (ms pit/MutantSite) (test-fp str)) -> str
+  (pit/pit-mutant-cache-key target orig-src ms
+                            (cat test-fp "#c" (number-to-string (pit/mutantsite-col ms)))))
+
+(def- partition-cached-sites ((target str) (orig-src str) (test-fp str)
+                              (hist (pvec pit/PitHistoryEntry))
+                              (sites (pvec pit/MutantSite)) (i i64) (n i64)
+                              (cached (pvec pit/MutantOutcome))
+                              (to-run (pvec pit/MutantSite)))
+  -> (pair (pvec pit/MutantOutcome) (pvec pit/MutantSite))
+  (if (fx>= i n)
+    (cons cached to-run)
+    (let* ((ms (pvec-ref sites i))
+           (key (mutant-site-cache-key target orig-src ms test-fp))
+           (st (pit/pit-history-lookup hist key)))
+      (if (and (fx>= st 1) (fx<= st 5))
+        (partition-cached-sites target orig-src test-fp hist sites (fx+ i 1) n
+                                (pvec-push cached (pit/make-mutantoutcome ms st 0)) to-run)
+        (partition-cached-sites target orig-src test-fp hist sites (fx+ i 1) n
+                                cached (pvec-push to-run ms))))))
+
+(def- merge-outcomes-id-loop ((a (pvec pit/MutantOutcome)) (b (pvec pit/MutantOutcome))
+                              (ia i64) (ib i64) (na i64) (nb i64)
+                              (acc (pvec pit/MutantOutcome))) -> (pvec pit/MutantOutcome)
+  (cond
+    ((fx>= ia na)
+     (if (fx>= ib nb)
+       acc
+       (merge-outcomes-id-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib)))))
+    ((fx>= ib nb)
+     (merge-outcomes-id-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+    ((fx<= (pit/mutantsite-id (pit/mutantoutcome-site (pvec-ref a ia)))
+           (pit/mutantsite-id (pit/mutantoutcome-site (pvec-ref b ib))))
+     (merge-outcomes-id-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+    (t
+     (merge-outcomes-id-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib))))))
+
+(def- msort-outcomes-by-id ((xs (pvec pit/MutantOutcome)) (lo i64) (hi i64))
+  -> (pvec pit/MutantOutcome)
+  (let ((seg (fx- hi lo)))
+    (cond
+      ((fx<= seg 0) (pvec-empty))
+      ((fx= seg 1) (pvec-push (pvec-empty) (pvec-ref xs lo)))
+      (t
+       (let* ((mid (fx+ lo (fxshr seg 1)))
+              (l (msort-outcomes-by-id xs lo mid))
+              (r (msort-outcomes-by-id xs mid hi)))
+         (merge-outcomes-id-loop l r 0 0 (pvec-len l) (pvec-len r) (pvec-empty)))))))
+
+(def- merge-cached-and-new ((cached (pvec pit/MutantOutcome)) (new-outs (pvec pit/MutantOutcome)))
+  -> (pvec pit/MutantOutcome)
+  (let* ((cn (pvec-len cached))
+         (nn (pvec-len new-outs)))
+    (cond
+      ((fx<= cn 0) (if (fx<= nn 1) new-outs (msort-outcomes-by-id new-outs 0 nn)))
+      ((fx<= nn 0) cached)
+      (t
+       (let ((sorted-new (if (fx<= nn 1) new-outs (msort-outcomes-by-id new-outs 0 nn))))
+         (merge-outcomes-id-loop cached sorted-new 0 0 cn (pvec-len sorted-new) (pvec-empty)))))))
+
+(def- append-history-outcomes ((target str) (orig-src str) (test-fp str)
+                               (outs (pvec pit/MutantOutcome)) (i i64) (n i64)
+                               (hist (pvec pit/PitHistoryEntry))) -> (pvec pit/PitHistoryEntry)
+  (if (fx>= i n)
+    hist
+    (let* ((mo (pvec-ref outs i))
+           (key (mutant-site-cache-key target orig-src (pit/mutantoutcome-site mo) test-fp))
+           (entry (pit/make-pithistoryentry key (pit/mutantoutcome-status mo) (pit/mutantoutcome-elapsed-ms mo))))
+      (append-history-outcomes target orig-src test-fp outs (fx+ i 1) n (pvec-push hist entry)))))
 
 ;; Normalizes trailing `/` on `stage-dir` and leading `./` before stripping prefix.
 (def- strip-stage-prefix ((target str) (stage-dir str)) -> str
@@ -908,17 +1050,25 @@
 
 (def- write-reports-checked ((json-out str) (js str)
                               (md-out str) (md str)
-                              (sarif-out str) (sr str)) -> (pair bool str) (!fs !try)
+                              (sarif-out str) (sr str)
+                              (html-out str) (html str)) -> (pair bool str) (!fs !try)
   (let ((r1 (if (fx> (len json-out) 0) (safe-write-file json-out js) (cons t ""))))
     (if (not (car r1))
       r1
       (let ((r2 (if (fx> (len md-out) 0) (safe-write-file md-out md) (cons t ""))))
-        (cond
-          ((not (car r2)) r2)
-          ((fx> (len sarif-out) 0) (safe-write-file sarif-out sr))
-          (t (cons t "")))))))
+        (if (not (car r2))
+          r2
+          (let ((r3 (if (fx> (len sarif-out) 0) (safe-write-file sarif-out sr) (cons t ""))))
+            (cond
+              ((not (car r3)) r3)
+              ((fx> (len html-out) 0) (safe-write-file html-out html))
+              (t (cons t "")))))))))
 
-(def- cmd-run ((args (list str))) -> i64 (!io !fs !exec !try)
+;; Core mutation runner shared by CLI `run` and native MCP `pit_run`.
+;; When `force-silent` is t, NEVER prints to stdout (safe for JSON-RPC stdio).
+;; Returns `(vec exit-code json-v2 md-v2 err-msg)` where exit-code is 0=pass, 1=error, 2=gate fail.
+(def- run-mutation-core ((args (list str)) (force-silent bool))
+  -> (tuple i64 str str str) (!io !fs !exec !try)
   (let* ((target-opt (parse-opt-str args "--target" ""))
          (build-opt (parse-opt-str args "--build-cmd" ""))
          (test-opt (parse-opt-str args "--test-cmd" ""))
@@ -931,36 +1081,42 @@
          (stage-ex-opt (parse-opt-str args "--stage-exclude" ""))
          (env-opt (parse-opt-str args "--env-var" "ALIEN_PIT_ID"))
          (base-opt (parse-opt-str args "--baseline" ""))
+         (hist-opt (parse-opt-str args "--history-file" ""))
+         (tfile-opt (parse-opt-str args "--test-file" ""))
          (json-opt (parse-opt-str args "--json" ""))
          (md-opt (parse-opt-str args "--md" ""))
          (sarif-opt (parse-opt-str args "--sarif" ""))
+         (html-opt (parse-opt-str args "--html" ""))
          (id-expr (arg-val args "--id-expr" "(pit-active-id)"))
          (use-schemata (has-flag args "--schemata"))
+         (in-process (has-flag args "--in-process"))
          (quiet (has-flag args "--quiet"))
          (json-stdout (has-flag args "--json-stdout"))
-         (silent (or quiet json-stdout)))
+         (silent (or force-silent quiet json-stdout)))
     (cond
-      ((not (at target-opt 0)) (progn (print (at target-opt 3)) 1))
-      ((not (at build-opt 0)) (progn (print (at build-opt 3)) 1))
-      ((not (at test-opt 0)) (progn (print (at test-opt 3)) 1))
-      ((not (at to-opt 0)) (progn (print (at to-opt 2)) 1))
-      ((not (at max-opt 0)) (progn (print (at max-opt 2)) 1))
-      ((not (at jobs-opt 0)) (progn (print (at jobs-opt 2)) 1))
-      ((not (at min-opt 0)) (progn (print (at min-opt 2)) 1))
-      ((not (at drop-opt 0)) (progn (print (at drop-opt 2)) 1))
-      ((not (at stage-opt 0)) (progn (print (at stage-opt 3)) 1))
-      ((not (at stage-ex-opt 0)) (progn (print (at stage-ex-opt 3)) 1))
-      ((not (at env-opt 0)) (progn (print (at env-opt 3)) 1))
-      ((not (at base-opt 0)) (progn (print (at base-opt 3)) 1))
-      ((not (at json-opt 0)) (progn (print (at json-opt 3)) 1))
-      ((not (at md-opt 0)) (progn (print (at md-opt 3)) 1))
-      ((not (at sarif-opt 0)) (progn (print (at sarif-opt 3)) 1))
+      ((not (at target-opt 0)) (vec 1 "" "" (at target-opt 3)))
+      ((not (at build-opt 0)) (vec 1 "" "" (at build-opt 3)))
+      ((not (at test-opt 0)) (vec 1 "" "" (at test-opt 3)))
+      ((not (at to-opt 0)) (vec 1 "" "" (at to-opt 2)))
+      ((not (at max-opt 0)) (vec 1 "" "" (at max-opt 2)))
+      ((not (at jobs-opt 0)) (vec 1 "" "" (at jobs-opt 2)))
+      ((not (at min-opt 0)) (vec 1 "" "" (at min-opt 2)))
+      ((not (at drop-opt 0)) (vec 1 "" "" (at drop-opt 2)))
+      ((not (at stage-opt 0)) (vec 1 "" "" (at stage-opt 3)))
+      ((not (at stage-ex-opt 0)) (vec 1 "" "" (at stage-ex-opt 3)))
+      ((not (at env-opt 0)) (vec 1 "" "" (at env-opt 3)))
+      ((not (at base-opt 0)) (vec 1 "" "" (at base-opt 3)))
+      ((not (at hist-opt 0)) (vec 1 "" "" (at hist-opt 3)))
+      ((not (at tfile-opt 0)) (vec 1 "" "" (at tfile-opt 3)))
+      ((not (at json-opt 0)) (vec 1 "" "" (at json-opt 3)))
+      ((not (at md-opt 0)) (vec 1 "" "" (at md-opt 3)))
+      ((not (at sarif-opt 0)) (vec 1 "" "" (at sarif-opt 3)))
+      ((not (at html-opt 0)) (vec 1 "" "" (at html-opt 3)))
       ((or (not (at target-opt 1)) (not (at test-opt 1)))
-       (progn
-         (print "Usage: alien-pit run --target <file.aln> --test-cmd <cmd> [--build-cmd <cmd>] [--schemata] [--id-expr EXPR] [--env-var VAR] [--jobs N] [--stage-dir DIR] [--stage-exclude CSV] [--no-default-stage-excludes] [--timeout 5] [--max N] [--lines L1,L2] [--diff FILE] [--diff-base REF] [--kinds k1,k2|fast|all] [--fn f1,f2] [--min-score BPS] [--baseline FILE] [--max-drop-bps N] [--quiet] [--json-stdout] [--json out.json] [--md out.md] [--sarif out.sarif]")
-         1))
+       (vec 1 "" ""
+            "Usage: alien-pit run --target <file.aln> --test-cmd <cmd> [--build-cmd <cmd>] [--schemata] [--in-process] [--id-expr EXPR] [--env-var VAR] [--jobs N] [--stage-dir DIR] [--stage-exclude CSV] [--no-default-stage-excludes] [--timeout 5] [--max N] [--lines L1,L2] [--diff FILE] [--diff-base REF] [--kinds k1,k2|fast|standard|strong|all] [--fn f1,f2] [--min-score BPS] [--baseline FILE] [--max-drop-bps N] [--history-file FILE] [--test-file FILE] [--quiet] [--json-stdout] [--json out.json] [--md out.md] [--sarif out.sarif] [--html out.html]"))
       ((not (valid-env-var? (at env-opt 2)))
-       (progn (print (cat "ERROR: invalid --env-var identifier: " (at env-opt 2))) 1))
+       (vec 1 "" "" (cat "ERROR: invalid --env-var identifier: " (at env-opt 2))))
       (t
        (let* ((target (at target-opt 2))
               (build-cmd (at build-opt 2))
@@ -974,147 +1130,992 @@
               (env-var (at env-opt 2))
               (has-base (at base-opt 1))
               (base-path (at base-opt 2))
+              (has-hist (at hist-opt 1))
+              (hist-path (at hist-opt 2))
+              (has-tfile (at tfile-opt 1))
+              (tfile-path (at tfile-opt 2))
               (json-out (at json-opt 2))
               (md-out (at md-opt 2))
               (sarif-out (at sarif-opt 2))
+              (html-out (at html-opt 2))
               (ft (lstat-ftype target)))
          (if (not (fx= ft 32768))
-           (progn (print (cat "ERROR: target is missing or not a regular file: " target)) 1)
+           (vec 1 "" "" (cat "ERROR: target is missing or not a regular file: " target))
            (let ((spec (parse-filter-spec args target nil)))
              (if (not (at spec 0))
-               (progn (print (at spec 10)) 1)
-               ;; Validate & parse optional baseline BEFORE running any tests (fail-closed exit 1).
-               (let* ((base-res
-                        (if (not has-base)
-                          (vec t (pit/make-pitbaseline nil 0 0 0) "")
-                          (let ((bft (lstat-ftype base-path)))
-                            (if (or (fx< bft 0) (fx= bft 16384))
-                              (vec nil (pit/make-pitbaseline nil 0 0 0)
-                                   (cat "ERROR: cannot read --baseline file " base-path))
-                              (let ((brd (xa-try (lambda () -> str (read-file base-path)))))
-                                (if (not (equal (at brd 0) 'ok))
-                                  (vec nil (pit/make-pitbaseline nil 0 0 0)
-                                       (cat "ERROR: cannot read --baseline file " base-path))
-                                  (let ((pb (pit/pit-parse-baseline-json (at brd 1))))
-                                    (if (pit/pitbaseline-valid pb)
-                                      (vec t pb "")
-                                      (vec nil pb (cat "ERROR: invalid --baseline JSON: " base-path)))))))))))
-                 (if (not (at base-res 0))
-                   (progn (print (at base-res 2)) 1)
-                   (let ((rd (xa-try (lambda () -> str (read-file target)))))
-                     (if (not (equal (at rd 0) 'ok))
-                       (progn (print (cat "ERROR: cannot read target " target)) 1)
-                       (let* ((t0-ns (sys-time-ns))
-                              (orig-src (at rd 1))
-                              (raw-all (pit/pit-discover-mutants-raw orig-src))
-                              (disc-sites (pit/pit-discover-mutants orig-src))
-                              (sup-raw (fx- (pvec-len raw-all) (pvec-len disc-sites)))
-                              (suppressed-cnt (if (fx< sup-raw 0) 0 sup-raw))
-                              (filtered (apply-filter-spec disc-sites spec ""))
-                              (total (pvec-len filtered))
-                              (limit (if (and (fx> max-n 0) (fx< max-n total)) max-n total))
-                              (selected (take-sites filtered limit))
-                              (par-stage (and (not use-schemata) (fx> jobs 1) (fx> (len stage-dir) 0)))
-                              (stage-excl-csv (build-stage-excludes-csv args)))
-                         (log-msg silent
-                                  (cat "alien-pit run: baseline check on " target
-                                       " (" (number-to-string limit) "/" (number-to-string total)
-                                       " mutants selected"
-                                       (cond
-                                         (use-schemata ", mode=schemata")
-                                         (par-stage ", mode=parallel-stage")
-                                         (t ", mode=patch"))
-                                       ", jobs=" (number-to-string jobs) ")"))
-                         (let ((b0 (if (fx> (len build-cmd) 0)
-                                     (run-cmd-timeout-env build-cmd env-var "0" (fx* timeout-s 6) "" "")
-                                     0)))
-                           (if (not (fx= b0 0))
-                             (progn (print "FAIL: baseline build failed (fail-closed)") 1)
-                             (let ((t0 (run-cmd-timeout-env (replace-id-token test-cmd "0")
-                                                            env-var "0" (fx* timeout-s 3) "" "")))
-                               (if (not (fx= t0 0))
-                                 (progn (print "FAIL: baseline tests failed (fail-closed)") 1)
-                                 (let* ((need-bak (and (fx> limit 0) (not par-stage)))
-                                        (bak-res (if need-bak (make-backup-file orig-src) (cons t "")))
-                                        (backup-file (if (car bak-res) (cdr bak-res) ""))
-                                        (run-res
-                                          (xa-try
-                                            (lambda () -> (tuple bool (pvec pit/MutantOutcome) str)
-                                              (cond
-                                                ((fx<= limit 0) (vec t (pvec-empty) ""))
-                                                (use-schemata
-                                                 (vec t
-                                                      (eval-schemata-waves target orig-src backup-file
-                                                                           selected (pvec-empty)
-                                                                           id-expr env-var build-cmd test-cmd
-                                                                           timeout-s jobs silent 1 (pvec-empty))
-                                                      ""))
-                                                (par-stage
-                                                 (let* ((rel (strip-stage-prefix target stage-dir))
-                                                        (pr (run-parallel-ncompile stage-dir rel orig-src selected
-                                                                                   build-cmd
-                                                                                   (replace-id-token test-cmd "0")
-                                                                                   env-var stage-excl-csv
-                                                                                   timeout-s jobs)))
-                                                   (if (not (at pr 0))
-                                                     (vec nil (pvec-empty) (at pr 2))
-                                                     (vec t
-                                                          (collect-batch-outcomes selected (at pr 1) t silent
-                                                                                  0 limit (pvec-empty))
-                                                          ""))))
-                                                (t
-                                                 (vec t
-                                                      (eval-mutants-loop target orig-src backup-file selected
-                                                                         build-cmd (replace-id-token test-cmd "0")
-                                                                         env-var timeout-s silent
-                                                                         0 limit (pvec-empty))
-                                                      ""))))))
-                                        ;; ALWAYS restore original target source, remove backup & rebuild baseline cleanly!
-                                        (_restore (if need-bak (safe-write-file target orig-src) (cons t "")))
-                                        (_rm-bak (if (fx> (len backup-file) 0)
-                                                   (sys-exec (list "rm" "-f" backup-file) "")
-                                                   nil))
-                                        (_rebuild (if (and need-bak (fx> (len build-cmd) 0))
-                                                    (run-cmd-timeout-env build-cmd env-var "0"
-                                                                         (fx* timeout-s 6) "" "")
-                                                    0)))
-                                   (cond
-                                     ((not (equal (at run-res 0) 'ok))
-                                      (print "ERROR: exception during mutation run (target restored)")
-                                      1)
-                                     ((not (at (at run-res 1) 0))
-                                      (print (at (at run-res 1) 2))
-                                      1)
-                                     (t
-                                      (let* ((outs (at (at run-res 1) 1))
-                                             (sum (pit/pit-score-outcomes outs min-bps))
-                                             (base-obj (at base-res 1))
-                                             (base-ok (if has-base
-                                                        (pit/pit-baseline-check sum base-obj max-drop-bps)
-                                                        t))
-                                             (total-ms (ns-diff-to-ms (sys-time-ns) t0-ns))
-                                             (meta (pit/make-pitrunmeta
-                                                     orig-src min-bps total-ms suppressed-cnt
-                                                     base-path has-base
-                                                     (if has-base (pit/pitbaseline-score-bps base-obj) 0)
-                                                     (if has-base (pit/pitbaseline-survived base-obj) 0)
-                                                     max-drop-bps base-ok))
-                                             (js (pit/pit-summary-to-json-v2 target sum outs meta))
-                                             (md (pit/pit-summary-to-markdown-v2 target sum outs meta))
-                                             (sr (pit/pit-summary-to-sarif-v2 target sum outs meta))
-                                             (wrep (write-reports-checked json-out js md-out md sarif-out sr)))
-                                        (if (not (car wrep))
-                                          (progn (print (cdr wrep)) 1)
-                                          (progn
-                                            (cond
-                                              (json-stdout (print js))
-                                              (quiet 0)
-                                              (t (print md)))
-                                            (if (and (pit/pitsummary-meets-threshold sum)
-                                                     base-ok
-                                                     (not (pit/pit-all-unviable? sum)))
-                                              0
-                                              2))))))))))))))))))))))))
+               (vec 1 "" "" (at spec 10))
+               ;; Validate & read optional --test-file (fail-closed exit 1 if unreadable).
+               (let* ((tfile-res
+                        (if (not has-tfile)
+                          (vec t "" "")
+                          (let ((tft (lstat-ftype tfile-path)))
+                            (if (or (fx< tft 0) (fx= tft 16384))
+                              (vec nil "" (cat "ERROR: cannot read --test-file " tfile-path))
+                              (let ((trd (xa-try (lambda () -> str (read-file tfile-path)))))
+                                (if (equal (at trd 0) 'ok)
+                                  (vec t (at trd 1) "")
+                                  (vec nil "" (cat "ERROR: cannot read --test-file " tfile-path)))))))))
+                 (if (not (at tfile-res 0))
+                   (vec 1 "" "" (at tfile-res 2))
+                   ;; Validate & load optional --history-file (missing file is OK -> cold cache; dir/unreadable -> fail closed).
+                   (let* ((hist-res
+                            (if (not has-hist)
+                              (vec t (pvec-empty) "")
+                              (let ((hft (lstat-ftype hist-path)))
+                                (cond
+                                  ((fx< hft 0) (vec t (pvec-empty) ""))
+                                  ((fx= hft 16384)
+                                   (vec nil (pvec-empty) (cat "ERROR: --history-file is a directory: " hist-path)))
+                                  (t
+                                   (let ((hrd (xa-try (lambda () -> str (read-file hist-path)))))
+                                     (if (equal (at hrd 0) 'ok)
+                                       (vec t (pit/pit-parse-history-json (at hrd 1)) "")
+                                       (vec nil (pvec-empty) (cat "ERROR: cannot read --history-file " hist-path))))))))))
+                     (if (not (at hist-res 0))
+                       (vec 1 "" "" (at hist-res 2))
+                       ;; Validate & parse optional baseline BEFORE running any tests (fail-closed exit 1).
+                       (let* ((base-res
+                                (if (not has-base)
+                                  (vec t (pit/make-pitbaseline nil 0 0 0) "")
+                                  (let ((bft (lstat-ftype base-path)))
+                                    (if (or (fx< bft 0) (fx= bft 16384))
+                                      (vec nil (pit/make-pitbaseline nil 0 0 0)
+                                           (cat "ERROR: cannot read --baseline file " base-path))
+                                      (let ((brd (xa-try (lambda () -> str (read-file base-path)))))
+                                        (if (not (equal (at brd 0) 'ok))
+                                          (vec nil (pit/make-pitbaseline nil 0 0 0)
+                                               (cat "ERROR: cannot read --baseline file " base-path))
+                                          (let ((pb (pit/pit-parse-baseline-json (at brd 1))))
+                                            (if (pit/pitbaseline-valid pb)
+                                              (vec t pb "")
+                                              (vec nil pb (cat "ERROR: invalid --baseline JSON: " base-path)))))))))))
+                         (if (not (at base-res 0))
+                           (vec 1 "" "" (at base-res 2))
+                           (let ((rd (xa-try (lambda () -> str (read-file target)))))
+                             (if (not (equal (at rd 0) 'ok))
+                               (vec 1 "" "" (cat "ERROR: cannot read target " target))
+                               (let* ((t0-ns (sys-time-ns))
+                                      (orig-src (at rd 1))
+                                      (raw-all (pit/pit-discover-mutants-raw orig-src))
+                                      (disc-sites (pit/pit-discover-mutants orig-src))
+                                      (sup-raw (fx- (pvec-len raw-all) (pvec-len disc-sites)))
+                                      (suppressed-cnt (if (fx< sup-raw 0) 0 sup-raw))
+                                      (filtered (apply-filter-spec disc-sites spec ""))
+                                      (total (pvec-len filtered))
+                                      (limit (if (and (fx> max-n 0) (fx< max-n total)) max-n total))
+                                      (selected (take-sites filtered limit))
+                                      (test-fp (pit/pit-fnv1a-hex (cat build-cmd "|" test-cmd "|" (at tfile-res 1))))
+                                      (hist-entries (at hist-res 1))
+                                      (part (if has-hist
+                                              (partition-cached-sites target orig-src test-fp hist-entries
+                                                                      selected 0 limit (pvec-empty) (pvec-empty))
+                                              (cons (pvec-empty) selected)))
+                                      (cached-outs (car part))
+                                      (to-run (cdr part))
+                                      (cache-hits (pvec-len cached-outs))
+                                      (run-n (pvec-len to-run))
+                                      (all-cached (and has-hist (fx> limit 0) (fx= run-n 0)))
+                                      (par-stage (and (not use-schemata) (fx> jobs 1) (fx> (len stage-dir) 0)))
+                                      (use-inproc (and use-schemata in-process (str-contains? test-cmd "{IDS}")))
+                                      (stage-excl-csv (build-stage-excludes-csv args)))
+                                 (log-msg silent
+                                          (cat "alien-pit run: "
+                                               (if all-cached "100% cache hit on " "baseline check on ")
+                                               target
+                                               " (" (number-to-string limit) "/" (number-to-string total)
+                                               " mutants selected"
+                                               (cond
+                                                 (use-inproc ", mode=schemata-in-process")
+                                                 (use-schemata ", mode=schemata")
+                                                 (par-stage ", mode=parallel-stage")
+                                                 (t ", mode=patch"))
+                                               ", jobs=" (number-to-string jobs) ")"))
+                                 (if has-hist
+                                   (log-msg silent
+                                            (cat "alien-pit cache: " (number-to-string cache-hits)
+                                                 "/" (number-to-string limit)
+                                                 " cache_hits (" (number-to-string run-n) " to run)"))
+                                   0)
+                                 (let ((b0 (if (and (not all-cached) (fx> (len build-cmd) 0))
+                                             (run-cmd-timeout-env build-cmd env-var "0" (fx* timeout-s 6) "" "")
+                                             0)))
+                                   (if (not (fx= b0 0))
+                                     (vec 1 "" "" "FAIL: baseline build failed (fail-closed)")
+                                     (let ((t0 (if all-cached
+                                                 0
+                                                 (run-cmd-timeout-env (replace-cmd-0 test-cmd)
+                                                                      env-var "0" (fx* timeout-s 3) "" ""))))
+                                       (if (not (fx= t0 0))
+                                         (vec 1 "" "" "FAIL: baseline tests failed (fail-closed)")
+                                         (let* ((need-bak (and (fx> run-n 0) (not par-stage)))
+                                                (bak-res (if need-bak (make-backup-file orig-src) (cons t "")))
+                                                (backup-file (if (car bak-res) (cdr bak-res) ""))
+                                                (run-res
+                                                  (xa-try
+                                                    (lambda () -> (tuple bool (pvec pit/MutantOutcome) str)
+                                                      (cond
+                                                        ((fx<= run-n 0) (vec t (pvec-empty) ""))
+                                                        (use-schemata
+                                                         (vec t
+                                                              (eval-schemata-waves target orig-src backup-file
+                                                                                   to-run (pvec-empty)
+                                                                                   id-expr env-var build-cmd test-cmd
+                                                                                   timeout-s jobs in-process silent 1 (pvec-empty))
+                                                              ""))
+                                                        (par-stage
+                                                         (let* ((rel (strip-stage-prefix target stage-dir))
+                                                                (pr (run-parallel-ncompile stage-dir rel orig-src to-run
+                                                                                           build-cmd
+                                                                                           (replace-cmd-0 test-cmd)
+                                                                                           env-var stage-excl-csv
+                                                                                           timeout-s jobs)))
+                                                           (if (not (at pr 0))
+                                                             (vec nil (pvec-empty) (at pr 2))
+                                                             (vec t
+                                                                  (collect-batch-outcomes to-run (at pr 1) t silent
+                                                                                          0 run-n (pvec-empty))
+                                                                  ""))))
+                                                        (t
+                                                         (vec t
+                                                              (eval-mutants-loop target orig-src backup-file to-run
+                                                                                 build-cmd (replace-cmd-0 test-cmd)
+                                                                                 env-var timeout-s silent
+                                                                                 0 run-n (pvec-empty))
+                                                              ""))))))
+                                                ;; ALWAYS restore original target source, remove backup & rebuild baseline cleanly!
+                                                (_restore (if need-bak (safe-write-file target orig-src) (cons t "")))
+                                                (_rm-bak (if (fx> (len backup-file) 0)
+                                                           (sys-exec (list "rm" "-f" backup-file) "")
+                                                           nil))
+                                                (_rebuild (if (and need-bak (fx> (len build-cmd) 0))
+                                                            (run-cmd-timeout-env build-cmd env-var "0"
+                                                                                 (fx* timeout-s 6) "" "")
+                                                            0)))
+                                           (cond
+                                             ((not (equal (at run-res 0) 'ok))
+                                              (vec 1 "" "" "ERROR: exception during mutation run (target restored)"))
+                                             ((not (at (at run-res 1) 0))
+                                              (vec 1 "" "" (at (at run-res 1) 2)))
+                                             (t
+                                              (let* ((new-outs (at (at run-res 1) 1))
+                                                     (outs (merge-cached-and-new cached-outs new-outs))
+                                                     (hist-wr
+                                                       (if has-hist
+                                                         (let* ((h2 (append-history-outcomes target orig-src test-fp
+                                                                                             new-outs 0 (pvec-len new-outs)
+                                                                                             hist-entries))
+                                                                (hjs (pit/pit-history-to-json h2)))
+                                                           (safe-write-file hist-path hjs))
+                                                         (cons t ""))))
+                                                (if (not (car hist-wr))
+                                                  (vec 1 "" "" (cdr hist-wr))
+                                                  (let* ((sum (pit/pit-score-outcomes outs min-bps))
+                                                         (base-obj (at base-res 1))
+                                                         (base-ok (if has-base
+                                                                    (pit/pit-baseline-check sum base-obj max-drop-bps)
+                                                                    t))
+                                                         (total-ms (ns-diff-to-ms (sys-time-ns) t0-ns))
+                                                         (meta (pit/make-pitrunmeta
+                                                                 orig-src min-bps total-ms suppressed-cnt
+                                                                 base-path has-base
+                                                                 (if has-base (pit/pitbaseline-score-bps base-obj) 0)
+                                                                 (if has-base (pit/pitbaseline-survived base-obj) 0)
+                                                                 max-drop-bps base-ok))
+                                                         (js (pit/pit-summary-to-json-v2 target sum outs meta))
+                                                         (md (pit/pit-summary-to-markdown-v2 target sum outs meta))
+                                                         (sr (if (fx> (len sarif-out) 0)
+                                                               (pit/pit-summary-to-sarif-v2 target sum outs meta)
+                                                               ""))
+                                                         (html (if (fx> (len html-out) 0)
+                                                                 (pit/pit-summary-to-html target orig-src sum outs meta cache-hits)
+                                                                 ""))
+                                                         (wrep (write-reports-checked json-out js md-out md
+                                                                                      sarif-out sr html-out html)))
+                                                    (if (not (car wrep))
+                                                      (vec 1 "" "" (cdr wrep))
+                                                      (let ((rc (if (and (pit/pitsummary-meets-threshold sum)
+                                                                         base-ok
+                                                                         (not (pit/pit-all-unviable? sum)))
+                                                                  0
+                                                                  2)))
+                                                        (vec rc js md ""))))))))))))))))))))))))))))))
+
+(def- cmd-run ((args (list str))) -> i64 (!io !fs !exec !try)
+  (let* ((res (run-mutation-core args nil))
+         (rc (at res 0))
+         (js (at res 1))
+         (md (at res 2))
+         (err (at res 3)))
+    (if (fx= rc 1)
+      (progn (print err) 1)
+      (progn
+        (cond
+          ((has-flag args "--json-stdout") (print js))
+          ((has-flag args "--quiet") 0)
+          (t (print md)))
+        rc))))
+
+;; ------------------------------------------------------------------
+;; Subcommand: mcp (Native Pure-Alien Zero-Dependency Stdio JSON-RPC 2.0)
+;; ------------------------------------------------------------------
+(def- mcp-hex-digit ((v i64)) -> i64
+  (if (fx< v 10) (fx+ 48 v) (fx+ 87 v)))
+
+(def- mcp-hex-val ((c i64)) -> i64
+  (cond
+    ((and (fx>= c 48) (fx<= c 57)) (fx- c 48))
+    ((and (fx>= c 97) (fx<= c 102)) (fx+ 10 (fx- c 97)))
+    ((and (fx>= c 65) (fx<= c 70)) (fx+ 10 (fx- c 65)))
+    (t -1)))
+
+(def- mcp-push-str ((sb !strbuf) (s str) (i i64) (n i64)) -> !strbuf
+  (if (fx>= i n)
+    sb
+    (mcp-push-str (strbuf-push-byte! sb (byte s i)) s (fx+ i 1) n)))
+
+(def- mcp-push-u00xx ((sb !strbuf) (c i64)) -> !strbuf
+  (let* (((sb1 !strbuf) (mcp-push-str sb "\\u00" 0 4))
+         ((sb2 !strbuf) (strbuf-push-byte! sb1 (mcp-hex-digit (fxand (fxshr c 4) 15)))))
+    (strbuf-push-byte! sb2 (mcp-hex-digit (fxand c 15)))))
+
+(def- mcp-json-esc-loop ((sb !strbuf) (s str) (i i64) (n i64)) -> !strbuf
+  (if (fx>= i n)
+    sb
+    (let ((c (byte s i)))
+      (cond
+        ((fx= c 34) (mcp-json-esc-loop (mcp-push-str sb "\\\"" 0 2) s (fx+ i 1) n))
+        ((fx= c 92) (mcp-json-esc-loop (mcp-push-str sb "\\\\" 0 2) s (fx+ i 1) n))
+        ((fx= c 8) (mcp-json-esc-loop (mcp-push-str sb "\\b" 0 2) s (fx+ i 1) n))
+        ((fx= c 9) (mcp-json-esc-loop (mcp-push-str sb "\\t" 0 2) s (fx+ i 1) n))
+        ((fx= c 10) (mcp-json-esc-loop (mcp-push-str sb "\\n" 0 2) s (fx+ i 1) n))
+        ((fx= c 12) (mcp-json-esc-loop (mcp-push-str sb "\\f" 0 2) s (fx+ i 1) n))
+        ((fx= c 13) (mcp-json-esc-loop (mcp-push-str sb "\\r" 0 2) s (fx+ i 1) n))
+        ((fx< c 32) (mcp-json-esc-loop (mcp-push-u00xx sb c) s (fx+ i 1) n))
+        (t (mcp-json-esc-loop (strbuf-push-byte! sb c) s (fx+ i 1) n))))))
+
+(def- mcp-json-quote ((s str)) -> str
+  (let* (((sb0 !strbuf) (strbuf-new (fx+ (len s) 16)))
+         ((sb1 !strbuf) (strbuf-push-byte! sb0 34))
+         ((sb2 !strbuf) (mcp-json-esc-loop sb1 s 0 (len s)))
+         ((sb3 !strbuf) (strbuf-push-byte! sb2 34)))
+    (strbuf-to-str sb3)))
+
+(def- mcp-fmt-bps ((bps i64)) -> str
+  (let* ((whole (fx/ bps 100))
+         (frac (fxmod bps 100))
+         (fstr (if (fx< frac 10) (cat "0" (number-to-string frac)) (number-to-string frac))))
+    (cat (number-to-string whole) "." fstr)))
+
+;; Pure-Alien zero-dep JSON value scanner & unescaper for JSON-RPC 2.0 requests.
+(def- j-skip-ws ((s str) (i i64) (n i64)) -> i64
+  (if (and (fx< i n) (ws-byte? (byte s i)))
+    (j-skip-ws s (fx+ i 1) n)
+    i))
+
+(def- j-skip-str ((s str) (i i64) (n i64)) -> i64
+  (if (fx>= i n)
+    n
+    (let ((c (byte s i)))
+      (cond
+        ((fx= c 92) (if (fx< (fx+ i 1) n) (j-skip-str s (fx+ i 2) n) n))
+        ((fx= c 34) (fx+ i 1))
+        (t (j-skip-str s (fx+ i 1) n))))))
+
+(def- j-find-compound-end ((s str) (i i64) (n i64) (depth i64)) -> i64
+  (if (fx>= i n)
+    -1
+    (let ((c (byte s i)))
+      (cond
+        ((fx= c 34) (j-find-compound-end s (j-skip-str s (fx+ i 1) n) n depth))
+        ((or (fx= c 123) (fx= c 91)) (j-find-compound-end s (fx+ i 1) n (fx+ depth 1)))
+        ((or (fx= c 125) (fx= c 93))
+         (if (fx<= depth 1) (fx+ i 1) (j-find-compound-end s (fx+ i 1) n (fx- depth 1))))
+        (t (j-find-compound-end s (fx+ i 1) n depth))))))
+
+(def- j-find-prim-end ((s str) (i i64) (n i64)) -> i64
+  (if (fx>= i n)
+    n
+    (let ((c (byte s i)))
+      (if (or (ws-byte? c) (fx= c 44) (fx= c 125) (fx= c 93))
+        i
+        (j-find-prim-end s (fx+ i 1) n)))))
+
+(def- j-find-val-end ((s str) (pos i64) (n i64)) -> i64
+  (if (or (fx< pos 0) (fx>= pos n))
+    -1
+    (let ((c (byte s pos)))
+      (cond
+        ((fx= c 34)
+         (let ((en (j-skip-str s (fx+ pos 1) n)))
+           (if (and (fx> en (fx+ pos 1)) (fx= (byte s (fx- en 1)) 34)) en -1)))
+        ((or (fx= c 123) (fx= c 91))
+         (j-find-compound-end s (fx+ pos 1) n 1))
+        (t (j-find-prim-end s pos n))))))
+
+;; Scans a JSON object at brace/bracket depth 1 for `"key": <val>`, returning value start offset or -1.
+(def- j-find-key-loop ((s str) (n i64) (key str) (i i64) (depth i64)) -> i64
+  (if (fx>= i n)
+    -1
+    (let ((c (byte s i)))
+      (cond
+        ((fx= c 34)
+         (let ((en (j-skip-str s (fx+ i 1) n)))
+           (if (and (fx= depth 1) (fx>= en (fx+ i 2))
+                    (equal (sub s (fx+ i 1) (fx- en 1)) key))
+             (let ((col (j-skip-ws s en n)))
+               (if (and (fx< col n) (fx= (byte s col) 58))
+                 (j-skip-ws s (fx+ col 1) n)
+                 (j-find-key-loop s n key en depth)))
+             (j-find-key-loop s n key en depth))))
+        ((or (fx= c 123) (fx= c 91)) (j-find-key-loop s n key (fx+ i 1) (fx+ depth 1)))
+        ((or (fx= c 125) (fx= c 93)) (j-find-key-loop s n key (fx+ i 1) (fx- depth 1)))
+        (t (j-find-key-loop s n key (fx+ i 1) depth))))))
+
+(def- j-find-key ((obj str) (key str)) -> i64
+  (let* ((tr (trim-str obj))
+         (n (len tr)))
+    (if (or (fx< n 2) (not (fx= (byte tr 0) 123)))
+      -1
+      (j-find-key-loop tr n key 0 0))))
+
+(def- j-push-utf8-cp ((sb !strbuf) (cp i64)) -> !strbuf
+  (cond
+    ((fx< cp 128) (strbuf-push-byte! sb cp))
+    ((fx< cp 2048)
+     (let (((sb1 !strbuf) (strbuf-push-byte! sb (fxor 192 (fxshr cp 6)))))
+       (strbuf-push-byte! sb1 (fxor 128 (fxand cp 63)))))
+    (t
+     (let* (((sb1 !strbuf) (strbuf-push-byte! sb (fxor 224 (fxshr cp 12))))
+            ((sb2 !strbuf) (strbuf-push-byte! sb1 (fxor 128 (fxand (fxshr cp 6) 63)))))
+       (strbuf-push-byte! sb2 (fxor 128 (fxand cp 63)))))))
+
+(def- j-unescape-loop ((s str) (i i64) (en i64) (sb !strbuf)) -> str
+  (if (fx>= i en)
+    (strbuf-to-str sb)
+    (let ((c (byte s i)))
+      (if (and (fx= c 92) (fx< (fx+ i 1) en))
+        (let ((c2 (byte s (fx+ i 1))))
+          (if (and (fx= c2 117) (fx<= (fx+ i 6) en))
+            (let ((h0 (mcp-hex-val (byte s (fx+ i 2))))
+                  (h1 (mcp-hex-val (byte s (fx+ i 3))))
+                  (h2 (mcp-hex-val (byte s (fx+ i 4))))
+                  (h3 (mcp-hex-val (byte s (fx+ i 5)))))
+              (if (and (fx>= h0 0) (fx>= h1 0) (fx>= h2 0) (fx>= h3 0))
+                (let ((cp (fx+ (fxshl h0 12) (fx+ (fxshl h1 8) (fx+ (fxshl h2 4) h3)))))
+                  (j-unescape-loop s (fx+ i 6) en (j-push-utf8-cp sb cp)))
+                (j-unescape-loop s (fx+ i 2) en (strbuf-push-byte! sb c2))))
+            (let ((ob (cond
+                        ((fx= c2 110) 10)
+                        ((fx= c2 114) 13)
+                        ((fx= c2 116) 9)
+                        ((fx= c2 98) 8)
+                        ((fx= c2 102) 12)
+                        ((fx= c2 47) 47)
+                        (t c2))))
+              (j-unescape-loop s (fx+ i 2) en (strbuf-push-byte! sb ob)))))
+        (j-unescape-loop s (fx+ i 1) en (strbuf-push-byte! sb c))))))
+
+(def- j-parse-str-raw ((raw str)) -> (pair bool str)
+  (let ((n (len raw)))
+    (if (or (fx< n 2) (not (fx= (byte raw 0) 34)) (not (fx= (byte raw (fx- n 1)) 34)))
+      (cons nil "")
+      (let (((sb !strbuf) (strbuf-new n)))
+        (cons t (j-unescape-loop raw 1 (fx- n 1) sb))))))
+
+(def- j-parse-int-raw ((raw str)) -> (pair bool i64)
+  (let* ((tr (trim-str raw))
+         (n (len tr)))
+    (cond
+      ((fx<= n 0) (cons nil 0))
+      ((fx= (byte tr 0) 45)
+       (let ((u (parse-strict-uint (sub tr 1 n))))
+         (if (fx< u 0) (cons nil 0) (cons t (fx- 0 u)))))
+      (t
+       (let ((u (parse-strict-uint tr)))
+         (if (fx< u 0) (cons nil 0) (cons t u)))))))
+
+(def- j-get-raw ((obj str) (key str)) -> (pair bool str)
+  (let* ((tr (trim-str obj))
+         (n (len tr))
+         (pos (if (and (fx>= n 2) (fx= (byte tr 0) 123))
+                (j-find-key-loop tr n key 0 0)
+                -1)))
+    (if (fx< pos 0)
+      (cons nil "")
+      (let ((en (j-find-val-end tr pos n)))
+        (if (fx<= en pos)
+          (cons nil "")
+          (cons t (sub tr pos en)))))))
+
+;; Returns `(vec present ok val)` for a string field in JSON object `obj`.
+(def- j-get-str ((obj str) (key str)) -> (tuple bool bool str)
+  (let ((r (j-get-raw obj key)))
+    (if (not (car r))
+      (vec nil t "")
+      (let ((raw (cdr r)))
+        (if (equal raw "null")
+          (vec nil t "")
+          (let ((ps (j-parse-str-raw raw)))
+            (vec t (car ps) (cdr ps))))))))
+
+;; Returns `(vec present ok val)` for an integer field in JSON object `obj`.
+(def- j-get-int ((obj str) (key str)) -> (tuple bool bool i64)
+  (let ((r (j-get-raw obj key)))
+    (if (not (car r))
+      (vec nil t 0)
+      (let ((raw (cdr r)))
+        (if (equal raw "null")
+          (vec nil t 0)
+          (let ((pi (j-parse-int-raw raw)))
+            (vec t (car pi) (cdr pi))))))))
+
+;; Returns `(vec present ok val)` for a boolean field in JSON object `obj`.
+(def- j-get-bool ((obj str) (key str)) -> (tuple bool bool bool)
+  (let ((r (j-get-raw obj key)))
+    (if (not (car r))
+      (vec nil t nil)
+      (let ((raw (cdr r)))
+        (cond
+          ((equal raw "null") (vec nil t nil))
+          ((equal raw "true") (vec t t t))
+          ((equal raw "false") (vec t t nil))
+          (t (vec t nil nil)))))))
+
+;; Parses a JSON string array `["a","b"]` into `(pair ok (pvec str))`.
+(def- j-parse-str-arr-loop ((s str) (i i64) (n i64) (acc (pvec str))) -> (pair bool (pvec str))
+  (let ((p (j-skip-ws s i n)))
+    (if (fx>= p n)
+      (cons nil (pvec-empty))
+      (let ((c (byte s p)))
+        (cond
+          ((fx= c 93) (cons t acc))
+          ((fx= c 44) (j-parse-str-arr-loop s (fx+ p 1) n acc))
+          ((fx= c 34)
+           (let ((en (j-find-val-end s p n)))
+             (if (fx<= en p)
+               (cons nil (pvec-empty))
+               (let ((ps (j-parse-str-raw (sub s p en))))
+                 (if (not (car ps))
+                   (cons nil (pvec-empty))
+                   (j-parse-str-arr-loop s en n (pvec-push acc (cdr ps))))))))
+          (t (cons nil (pvec-empty))))))))
+
+(def- j-parse-str-arr ((raw str)) -> (pair bool (pvec str))
+  (let* ((tr (trim-str raw))
+         (n (len tr)))
+    (if (or (fx< n 2) (not (fx= (byte tr 0) 91)) (not (fx= (byte tr (fx- n 1)) 93)))
+      (cons nil (pvec-empty))
+      (j-parse-str-arr-loop tr 1 n (pvec-empty)))))
+
+;; Extracts JSON-RPC `id` as raw JSON token (numeric, string, or null).
+;; Returns `(vec has-id valid raw-id-json)`.
+(def- j-extract-id ((req str)) -> (tuple bool bool str)
+  (let ((r (j-get-raw req "id")))
+    (if (not (car r))
+      (vec nil t "null")
+      (let ((raw (trim-str (cdr r))))
+        (cond
+          ((equal raw "null") (vec t t "null"))
+          ((car (j-parse-str-raw raw)) (vec t t raw))
+          ((car (j-parse-int-raw raw)) (vec t t raw))
+          (t (vec t nil "null")))))))
+
+(def- mcp-ok ((id-json str) (result-json str)) -> str
+  (cat "{\"jsonrpc\":\"2.0\",\"id\":" id-json ",\"result\":" result-json "}"))
+
+(def- mcp-err ((id-json str) (code i64) (msg str)) -> str
+  (cat "{\"jsonrpc\":\"2.0\",\"id\":" id-json ",\"error\":{\"code\":"
+       (number-to-string code) ",\"message\":" (mcp-json-quote msg) "}}"))
+
+(def- mcp-tool-ok ((id-json str) (payload-json str)) -> str
+  (mcp-ok id-json (cat "{\"content\":[{\"type\":\"text\",\"text\":"
+                       (mcp-json-quote payload-json) "}]}")))
+
+(def- mcp-tool-err ((id-json str) (msg str) (code str)) -> str
+  (let ((ep (cat "{\"error\":" (mcp-json-quote msg) ",\"code\":" (mcp-json-quote code) "}")))
+    (mcp-ok id-json (cat "{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":"
+                         (mcp-json-quote ep) "}]}"))))
+
+;; Resolves `source` or `file_path` argument from a tool call's `arguments` JSON object.
+(def- mcp-resolve-source ((args-obj str)) -> (tuple bool str str) (!fs-ro !try)
+  (let* ((so (j-get-str args-obj "source"))
+         (po (j-get-str args-obj "file_path")))
+    (cond
+      ((and (at so 0) (not (at so 1))) (vec nil "" "'source' must be a string"))
+      ((and (at po 0) (not (at po 1))) (vec nil "" "'file_path' must be a string"))
+      ((at so 0) (vec t (at so 2) ""))
+      ((and (at po 0) (fx> (len (at po 2)) 0))
+       (let* ((fp (at po 2))
+              (ft (lstat-ftype fp)))
+         (if (or (fx< ft 0) (fx= ft 16384))
+           (vec nil "" (cat "Failed to read file_path: " fp))
+           (let ((rd (xa-try (lambda () -> str (read-file fp)))))
+             (if (equal (at rd 0) 'ok)
+               (vec t (at rd 1) "")
+               (vec nil "" (cat "Failed to read file_path: " fp)))))))
+      (t (vec nil "" "Either 'source' or 'file_path' must be provided")))))
+
+(def- expand-kinds-arr-loop ((arr (pvec str)) (i i64) (n i64) (acc (pvec i64)))
+  -> (tuple bool (pvec i64) str)
+  (if (fx>= i n)
+    (vec t acc "")
+    (let* ((tok (trim-str (pvec-ref arr i)))
+           (r (push-kind-or-preset tok acc)))
+      (if (car r)
+        (expand-kinds-arr-loop arr (fx+ i 1) n (cdr r))
+        (vec nil (pvec-empty) (cat "Unknown mutant kind: " tok))))))
+
+;; Parses optional `kinds` argument (accepts JSON array of strings OR CSV string).
+;; Returns `(vec ok has-kinds kinds-pvec err-msg)`.
+(def- mcp-parse-kinds ((args-obj str)) -> (tuple bool bool (pvec i64) str)
+  (let ((kr (j-get-raw args-obj "kinds")))
+    (if (not (car kr))
+      (vec t nil (pvec-empty) "")
+      (let ((raw (trim-str (cdr kr))))
+        (cond
+          ((equal raw "null") (vec t nil (pvec-empty) ""))
+          ((and (fx>= (len raw) 2) (fx= (byte raw 0) 34))
+           (let ((ps (j-parse-str-raw raw)))
+             (cond
+               ((not (car ps))
+                (vec nil nil (pvec-empty) "Invalid 'kinds' string"))
+               ((fx<= (len (trim-str (cdr ps))) 0)
+                (vec t nil (pvec-empty) ""))
+               (t
+                (let ((pk (parse-csv-kinds-loop (cdr ps) 0 0 (len (cdr ps)) (pvec-empty))))
+                  (if (at pk 0)
+                    (vec t t (at pk 1) "")
+                    (vec nil nil (pvec-empty) (at pk 2))))))))
+          ((and (fx>= (len raw) 2) (fx= (byte raw 0) 91))
+           (let ((pa (j-parse-str-arr raw)))
+             (if (not (car pa))
+               (vec nil nil (pvec-empty) "'kinds' must be an array of strings or CSV string")
+               (let ((arr (cdr pa)))
+                 (if (fx<= (pvec-len arr) 0)
+                   (vec t nil (pvec-empty) "")
+                   (let ((ex (expand-kinds-arr-loop arr 0 (pvec-len arr) (pvec-empty))))
+                     (if (at ex 0)
+                       (vec t t (at ex 1) "")
+                       (vec nil nil (pvec-empty) (at ex 2)))))))))
+          (t (vec nil nil (pvec-empty) "'kinds' must be an array of strings or CSV string")))))))
+
+(def- join-str-pvec-csv ((xs (pvec str)) (i i64) (n i64) (acc str)) -> str
+  (if (fx>= i n)
+    acc
+    (let ((v (trim-str (pvec-ref xs i))))
+      (join-str-pvec-csv xs
+        (fx+ i 1)
+        n
+        (cond
+          ((fx<= (len v) 0) acc)
+          ((fx<= (len acc) 0) v)
+          (t (cat acc "," v)))))))
+
+;; Parses optional `kinds` argument as a CSV string for CLI flag forwarding.
+(def- mcp-parse-kinds-csv ((args-obj str)) -> (tuple bool bool str str)
+  (let ((kr (j-get-raw args-obj "kinds")))
+    (if (not (car kr))
+      (vec t nil "" "")
+      (let ((raw (trim-str (cdr kr))))
+        (cond
+          ((equal raw "null") (vec t nil "" ""))
+          ((and (fx>= (len raw) 2) (fx= (byte raw 0) 34))
+           (let ((ps (j-parse-str-raw raw)))
+             (cond
+               ((not (car ps)) (vec nil nil "" "Invalid 'kinds' string"))
+               ((fx<= (len (trim-str (cdr ps))) 0) (vec t nil "" ""))
+               (t (vec t t (cdr ps) "")))))
+          ((and (fx>= (len raw) 2) (fx= (byte raw 0) 91))
+           (let ((pa (j-parse-str-arr raw)))
+             (if (not (car pa))
+               (vec nil nil "" "'kinds' must be an array of strings or CSV string")
+               (let ((csv (join-str-pvec-csv (cdr pa) 0 (pvec-len (cdr pa)) "")))
+                 (if (fx<= (len csv) 0)
+                   (vec t nil "" "")
+                   (vec t t csv ""))))))
+          (t (vec nil nil "" "'kinds' must be an array of strings or CSV string")))))))
+
+(def- mcp-tools-list-json () -> str
+  (cat "{\"tools\":["
+       "{\"name\":\"pit_scan\",\"description\":\"Scan Alien (.aln) source for mutation sites across all 9 families in-process.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"source\":{\"type\":\"string\"},\"file_path\":{\"type\":\"string\"},\"kinds\":{\"description\":\"Array of kind names or CSV/preset (fast,standard,strong,all).\"},\"limit\":{\"type\":\"integer\",\"minimum\":0}}}},"
+       "{\"name\":\"pit_scan_diff\",\"description\":\"Scan Alien (.aln) source restricted to lines added/modified in a unified diff in-process.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"diff\"],\"properties\":{\"source\":{\"type\":\"string\"},\"file_path\":{\"type\":\"string\"},\"diff\":{\"type\":\"string\"},\"target_suffix\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\",\"minimum\":0}}}},"
+       "{\"name\":\"pit_apply_mutant\",\"description\":\"Apply a 1-based mutant_id to Alien source in-process and return exact patched source.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"mutant_id\"],\"properties\":{\"source\":{\"type\":\"string\"},\"file_path\":{\"type\":\"string\"},\"mutant_id\":{\"type\":\"integer\",\"minimum\":1}}}},"
+       "{\"name\":\"pit_emit_schemata\",\"description\":\"Emit 1-compile Full-Call Mutant Schemata wrapping eligible mutants in-process.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"source\":{\"type\":\"string\"},\"file_path\":{\"type\":\"string\"},\"id_expr\":{\"type\":\"string\"}}}},"
+       "{\"name\":\"pit_score\",\"description\":\"Compute deterministic PITest mutation score in basis points (0..10000; timeout counts as killed).\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"killed\",\"survived\"],\"properties\":{\"killed\":{\"type\":\"integer\",\"minimum\":0},\"timeout\":{\"type\":\"integer\",\"minimum\":0},\"survived\":{\"type\":\"integer\",\"minimum\":0},\"min_score_bps\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":10000}}}},"
+       "{\"name\":\"pit_scan_dir\",\"description\":\"Rank mutation hotspots across a directory of Alien (.aln) files directly in-process.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"dir\"],\"properties\":{\"dir\":{\"type\":\"string\"},\"top\":{\"type\":\"integer\",\"minimum\":0},\"kinds\":{\"description\":\"CSV/preset or array of kinds.\"},\"exclude\":{\"type\":\"string\"},\"fn\":{\"type\":\"string\"}}}},"
+       "{\"name\":\"pit_run\",\"description\":\"Execute native alien-pit mutation testing directly in-process, returning JSON v2 report plus exit_code.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"target\",\"test_cmd\"],\"properties\":{\"target\":{\"type\":\"string\"},\"test_cmd\":{\"type\":\"string\"},\"build_cmd\":{\"type\":\"string\"},\"kinds\":{\"description\":\"CSV/preset or array of kinds.\"},\"lines\":{\"type\":\"string\"},\"fn\":{\"type\":\"string\"},\"jobs\":{\"type\":\"integer\",\"minimum\":1},\"stage_dir\":{\"type\":\"string\"},\"diff_base\":{\"type\":\"string\"},\"diff_file\":{\"type\":\"string\"},\"min_score_bps\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":10000},\"baseline\":{\"type\":\"string\"},\"max_drop_bps\":{\"type\":\"integer\",\"minimum\":0},\"history_file\":{\"type\":\"string\"},\"test_file\":{\"type\":\"string\"},\"html_out\":{\"type\":\"string\"},\"sarif_out\":{\"type\":\"string\"},\"mode\":{\"type\":\"string\"},\"in_process\":{\"type\":\"boolean\"},\"max\":{\"type\":\"integer\",\"minimum\":1},\"timeout\":{\"type\":\"integer\",\"minimum\":1},\"id_expr\":{\"type\":\"string\"},\"env_var\":{\"type\":\"string\"}}}}"
+       "]}"))
+
+(def- mcp-tool-scan ((id-json str) (args-obj str)) -> str (!fs-ro !try)
+  (let ((sr (mcp-resolve-source args-obj)))
+    (if (not (at sr 0))
+      (mcp-tool-err id-json (at sr 2) "INVALID_ARG")
+      (let* ((kr (mcp-parse-kinds args-obj))
+             (lo (j-get-int args-obj "limit")))
+        (cond
+          ((not (at kr 0)) (mcp-tool-err id-json (at kr 3) "INVALID_ARG"))
+          ((and (at lo 0) (or (not (at lo 1)) (fx< (at lo 2) 0)))
+           (mcp-tool-err id-json "'limit' must be a non-negative integer" "INVALID_ARG"))
+          (t
+           (let* ((raw-sites (pit/pit-discover-mutants (at sr 1)))
+                  (k-sites (if (at kr 1) (pit/pit-filter-kinds raw-sites (at kr 2)) raw-sites))
+                  (out-sites (if (at lo 0) (take-sites k-sites (at lo 2)) k-sites)))
+             (mcp-tool-ok id-json (pit/pit-sites-to-json out-sites)))))))))
+
+(def- mcp-tool-scan-diff ((id-json str) (args-obj str)) -> str (!fs-ro !try)
+  (let ((sr (mcp-resolve-source args-obj)))
+    (if (not (at sr 0))
+      (mcp-tool-err id-json (at sr 2) "INVALID_ARG")
+      (let* ((df (j-get-str args-obj "diff"))
+             (sfx (j-get-str args-obj "target_suffix"))
+             (lo (j-get-int args-obj "limit")))
+        (cond
+          ((or (not (at df 0)) (not (at df 1)))
+           (mcp-tool-err id-json "'diff' (string) is required" "INVALID_ARG"))
+          ((and (at sfx 0) (not (at sfx 1)))
+           (mcp-tool-err id-json "'target_suffix' must be a string" "INVALID_ARG"))
+          ((and (at lo 0) (or (not (at lo 1)) (fx< (at lo 2) 0)))
+           (mcp-tool-err id-json "'limit' must be a non-negative integer" "INVALID_ARG"))
+          (t
+           (let* ((dl (pit/pit-parse-unified-diff (at df 2) (if (at sfx 0) (at sfx 2) "")))
+                  (sites (pit/pit-filter-lines (pit/pit-discover-mutants (at sr 1)) dl))
+                  (out-sites (if (at lo 0) (take-sites sites (at lo 2)) sites)))
+             (mcp-tool-ok id-json (pit/pit-sites-to-json out-sites)))))))))
+
+(def- mcp-tool-apply-mutant ((id-json str) (args-obj str)) -> str (!fs-ro !try)
+  (let ((sr (mcp-resolve-source args-obj)))
+    (if (not (at sr 0))
+      (mcp-tool-err id-json (at sr 2) "INVALID_ARG")
+      (let ((mo (j-get-int args-obj "mutant_id")))
+        (if (or (not (at mo 0)) (not (at mo 1)) (fx< (at mo 2) 1))
+          (mcp-tool-err id-json "'mutant_id' must be a positive integer (1-based)" "INVALID_ARG")
+          (let* ((src (at sr 1))
+                 (mid (at mo 2))
+                 (sites (pit/pit-discover-mutants src)))
+            (if (fx> mid (pvec-len sites))
+              (mcp-tool-err id-json (cat "mutant_id out of range: " (number-to-string mid)) "OUT_OF_RANGE")
+              (let ((patched (pit/pit-apply-mutant src (pvec-ref sites (fx- mid 1)))))
+                (if (fx<= (len patched) 0)
+                  (mcp-tool-err id-json "Failed to apply mutant" "APPLY_ERROR")
+                  (mcp-tool-ok id-json
+                               (cat "{\"mutant_id\":" (number-to-string mid)
+                                    ",\"patched_source\":" (mcp-json-quote patched) "}")))))))))))
+
+(def- mcp-tool-emit-schemata ((id-json str) (args-obj str)) -> str (!fs-ro !try)
+  (let ((sr (mcp-resolve-source args-obj)))
+    (if (not (at sr 0))
+      (mcp-tool-err id-json (at sr 2) "INVALID_ARG")
+      (let ((io-opt (j-get-str args-obj "id_expr")))
+        (cond
+          ((and (at io-opt 0) (or (not (at io-opt 1)) (fx<= (len (at io-opt 2)) 0)))
+           (mcp-tool-err id-json "'id_expr' must be a non-empty string" "INVALID_ARG"))
+          (t
+           (let* ((src (at sr 1))
+                  (id-expr (if (at io-opt 0) (at io-opt 2) "(pit-active-id)"))
+                  (sites (pit/pit-discover-mutants src))
+                  (sc (pit/pit-emit-schemata src sites id-expr)))
+             (mcp-tool-ok id-json
+                          (cat "{\"id_expr\":" (mcp-json-quote id-expr)
+                               ",\"emitted\":" (number-to-string (cdr sc))
+                               ",\"schemata_source\":" (mcp-json-quote (car sc)) "}")))))))))
+
+(def- mcp-tool-score ((id-json str) (args-obj str)) -> str
+  (let* ((ko (j-get-int args-obj "killed"))
+         (to (j-get-int args-obj "timeout"))
+         (so (j-get-int args-obj "survived"))
+         (mo (j-get-int args-obj "min_score_bps")))
+    (cond
+      ((or (not (at ko 0)) (not (at ko 1)) (fx< (at ko 2) 0))
+       (mcp-tool-err id-json "'killed' must be a non-negative integer" "INVALID_ARG"))
+      ((and (at to 0) (or (not (at to 1)) (fx< (at to 2) 0)))
+       (mcp-tool-err id-json "'timeout' must be a non-negative integer" "INVALID_ARG"))
+      ((or (not (at so 0)) (not (at so 1)) (fx< (at so 2) 0))
+       (mcp-tool-err id-json "'survived' must be a non-negative integer" "INVALID_ARG"))
+      ((and (at mo 0) (or (not (at mo 1)) (fx< (at mo 2) 0) (fx> (at mo 2) 10000)))
+       (mcp-tool-err id-json "'min_score_bps' must be an integer in 0..10000" "INVALID_ARG"))
+      (t
+       (let* ((k (at ko 2))
+              (tm (if (at to 0) (at to 2) 0))
+              (s (at so 2))
+              (min-bps (if (at mo 0) (at mo 2) 0))
+              (caught (fx+ k tm))
+              (denom (fx+ caught s))
+              (bps (if (fx<= denom 0) 10000 (fx/ (fx* caught 10000) denom)))
+              (meets (fx>= bps min-bps)))
+         (mcp-tool-ok id-json
+                      (cat "{\"score_bps\":" (number-to-string bps)
+                           ",\"mutation_score_pct\":" (mcp-fmt-bps bps)
+                           ",\"meets_threshold\":" (if meets "true" "false") "}")))))))
+
+(def- mcp-tool-scan-dir ((id-json str) (args-obj str)) -> str (!fs-ro !try)
+  (let* ((do (j-get-str args-obj "dir"))
+         (top-o (j-get-int args-obj "top"))
+         (ko (mcp-parse-kinds args-obj))
+         (exo (j-get-str args-obj "exclude"))
+         (fno (j-get-str args-obj "fn")))
+    (cond
+      ((or (not (at do 0)) (not (at do 1)) (fx<= (len (at do 2)) 0))
+       (mcp-tool-err id-json "'dir' (non-empty string) is required" "INVALID_ARG"))
+      ((and (at top-o 0) (or (not (at top-o 1)) (fx< (at top-o 2) 0)))
+       (mcp-tool-err id-json "'top' must be a non-negative integer" "INVALID_ARG"))
+      ((not (at ko 0)) (mcp-tool-err id-json (at ko 3) "INVALID_ARG"))
+      ((and (at exo 0) (not (at exo 1))) (mcp-tool-err id-json "'exclude' must be a string" "INVALID_ARG"))
+      ((and (at fno 0) (not (at fno 1))) (mcp-tool-err id-json "'fn' must be a string" "INVALID_ARG"))
+      (t
+       (let* ((dir-path (at do 2))
+              (ft (lstat-ftype dir-path)))
+         (if (not (fx= ft 16384))
+           (mcp-tool-err id-json (cat "Not a directory: " dir-path) "IO_ERROR")
+           (let* ((root (strip-trailing-slashes dir-path))
+                  (base-csv (DEFAULT-EXCLUDES-CSV))
+                  (excl-csv (if (and (at exo 0) (fx> (len (at exo 2)) 0))
+                              (cat base-csv "," (at exo 2))
+                              base-csv))
+                  (excl (parse-csv-strs excl-csv))
+                  (fns (if (and (at fno 0) (fx> (len (at fno 2)) 0))
+                         (parse-csv-strs (at fno 2))
+                         (pvec-empty)))
+                  (has-fns (fx> (pvec-len fns) 0))
+                  (spec (vec t nil (pvec-empty) (at ko 1) (at ko 2) has-fns fns nil "" "" ""))
+                  (rd (xa-try (lambda () (sys-readdir root)))))
+             (if (not (equal (at rd 0) 'ok))
+               (mcp-tool-err id-json (cat "Cannot read directory: " root) "IO_ERROR")
+               (let* ((entries (if (null (at rd 1)) nil (at rd 1)))
+                      (scans (walk-dir-entries root "" entries excl (pvec-len excl) spec 0 (pvec-empty)))
+                      (top-n (if (at top-o 0) (at top-o 2) 0)))
+                 (mcp-tool-ok id-json (pit/pit-dir-scan-to-json root scans top-n)))))))))))
+
+(def- push-cli-opt ((args (list str)) (present bool) (flag str) (val str)) -> (list str)
+  (if (and present (fx> (len val) 0))
+    (cons flag (cons val args))
+    args))
+
+(def- push-cli-flag ((args (list str)) (on bool) (flag str)) -> (list str)
+  (if on (cons flag args) args))
+
+(def- inject-exit-code-json ((js str) (rc i64)) -> str
+  (let ((n (len js)))
+    (if (and (fx>= n 2) (fx= (byte js (fx- n 1)) 125))
+      (cat (sub js 0 (fx- n 1)) ",\"exit_code\":" (number-to-string rc) "}")
+      js)))
+
+(def- mcp-tool-run ((id-json str) (args-obj str)) -> str (!io !fs !exec !try)
+  (let* ((tgo (j-get-str args-obj "target"))
+         (tco (j-get-str args-obj "test_cmd"))
+         (bco (j-get-str args-obj "build_cmd"))
+         (kco (mcp-parse-kinds-csv args-obj))
+         (lno (j-get-str args-obj "lines"))
+         (fno (j-get-str args-obj "fn"))
+         (jbo (j-get-int args-obj "jobs"))
+         (sdo (j-get-str args-obj "stage_dir"))
+         (dbo (j-get-str args-obj "diff_base"))
+         (dfo (j-get-str args-obj "diff_file"))
+         (mno (j-get-int args-obj "min_score_bps"))
+         (blo (j-get-str args-obj "baseline"))
+         (mdo (j-get-int args-obj "max_drop_bps"))
+         (hfo (j-get-str args-obj "history_file"))
+         (tfo (j-get-str args-obj "test_file"))
+         (hto (j-get-str args-obj "html_out"))
+         (sro (j-get-str args-obj "sarif_out"))
+         (md-o (j-get-str args-obj "mode"))
+         (ipo (j-get-bool args-obj "in_process"))
+         (mxo (j-get-int args-obj "max"))
+         (too (j-get-int args-obj "timeout"))
+         (ieo (j-get-str args-obj "id_expr"))
+         (evo (j-get-str args-obj "env_var")))
+    (cond
+      ((or (not (at tgo 0)) (not (at tgo 1)) (fx<= (len (at tgo 2)) 0))
+       (mcp-tool-err id-json "'target' (non-empty string) is required" "INVALID_ARG"))
+      ((or (not (at tco 0)) (not (at tco 1)) (fx<= (len (at tco 2)) 0))
+       (mcp-tool-err id-json "'test_cmd' (non-empty string) is required" "INVALID_ARG"))
+      ((and (at bco 0) (not (at bco 1))) (mcp-tool-err id-json "'build_cmd' must be a string" "INVALID_ARG"))
+      ((not (at kco 0)) (mcp-tool-err id-json (at kco 3) "INVALID_ARG"))
+      ((and (at lno 0) (not (at lno 1))) (mcp-tool-err id-json "'lines' must be a string" "INVALID_ARG"))
+      ((and (at fno 0) (not (at fno 1))) (mcp-tool-err id-json "'fn' must be a string" "INVALID_ARG"))
+      ((and (at jbo 0) (or (not (at jbo 1)) (fx< (at jbo 2) 1)))
+       (mcp-tool-err id-json "'jobs' must be a positive integer" "INVALID_ARG"))
+      ((and (at sdo 0) (not (at sdo 1))) (mcp-tool-err id-json "'stage_dir' must be a string" "INVALID_ARG"))
+      ((and (at dbo 0) (not (at dbo 1))) (mcp-tool-err id-json "'diff_base' must be a string" "INVALID_ARG"))
+      ((and (at dfo 0) (not (at dfo 1))) (mcp-tool-err id-json "'diff_file' must be a string" "INVALID_ARG"))
+      ((and (at mno 0) (or (not (at mno 1)) (fx< (at mno 2) 0) (fx> (at mno 2) 10000)))
+       (mcp-tool-err id-json "'min_score_bps' must be an integer in 0..10000" "INVALID_ARG"))
+      ((and (at blo 0) (not (at blo 1))) (mcp-tool-err id-json "'baseline' must be a string" "INVALID_ARG"))
+      ((and (at mdo 0) (or (not (at mdo 1)) (fx< (at mdo 2) 0)))
+       (mcp-tool-err id-json "'max_drop_bps' must be a non-negative integer" "INVALID_ARG"))
+      ((and (at hfo 0) (not (at hfo 1))) (mcp-tool-err id-json "'history_file' must be a string" "INVALID_ARG"))
+      ((and (at tfo 0) (not (at tfo 1))) (mcp-tool-err id-json "'test_file' must be a string" "INVALID_ARG"))
+      ((and (at hto 0) (not (at hto 1))) (mcp-tool-err id-json "'html_out' must be a string" "INVALID_ARG"))
+      ((and (at sro 0) (not (at sro 1))) (mcp-tool-err id-json "'sarif_out' must be a string" "INVALID_ARG"))
+      ((and (at md-o 0) (not (at md-o 1))) (mcp-tool-err id-json "'mode' must be a string" "INVALID_ARG"))
+      ((and (at ipo 0) (not (at ipo 1))) (mcp-tool-err id-json "'in_process' must be a boolean" "INVALID_ARG"))
+      ((and (at mxo 0) (or (not (at mxo 1)) (fx< (at mxo 2) 1)))
+       (mcp-tool-err id-json "'max' must be a positive integer" "INVALID_ARG"))
+      ((and (at too 0) (or (not (at too 1)) (fx< (at too 2) 1)))
+       (mcp-tool-err id-json "'timeout' must be a positive integer" "INVALID_ARG"))
+      ((and (at ieo 0) (not (at ieo 1))) (mcp-tool-err id-json "'id_expr' must be a string" "INVALID_ARG"))
+      ((and (at evo 0) (not (at evo 1))) (mcp-tool-err id-json "'env_var' must be a string" "INVALID_ARG"))
+      (t
+       (let* ((mode-s (if (at md-o 0) (at md-o 2) ""))
+              (is-sc (equal mode-s "schemata"))
+              (is-par (equal mode-s "parallel-stage"))
+              (a0 nil)
+              (a1 (push-cli-opt a0 (at bco 0) "--build-cmd" (at bco 2)))
+              (a2 (push-cli-opt a1 (at kco 1) "--kinds" (at kco 2)))
+              (a3 (push-cli-opt a2 (at lno 0) "--lines" (at lno 2)))
+              (a4 (push-cli-opt a3 (at fno 0) "--fn" (at fno 2)))
+              (a5 (push-cli-opt a4 (or (at jbo 0) is-par) "--jobs"
+                                (if (at jbo 0) (number-to-string (at jbo 2)) "4")))
+              (a6 (push-cli-opt a5 (or (at sdo 0) is-par) "--stage-dir"
+                                (if (and (at sdo 0) (fx> (len (at sdo 2)) 0)) (at sdo 2) ".")))
+              (a7 (push-cli-opt a6 (at dbo 0) "--diff-base" (at dbo 2)))
+              (a8 (push-cli-opt a7 (at dfo 0) "--diff" (at dfo 2)))
+              (a9 (push-cli-opt a8 (at mno 0) "--min-score" (number-to-string (at mno 2))))
+              (a10 (push-cli-opt a9 (at blo 0) "--baseline" (at blo 2)))
+              (a11 (push-cli-opt a10 (at mdo 0) "--max-drop-bps" (number-to-string (at mdo 2))))
+              (a12 (push-cli-opt a11 (at hfo 0) "--history-file" (at hfo 2)))
+              (a13 (push-cli-opt a12 (at tfo 0) "--test-file" (at tfo 2)))
+              (a14 (push-cli-opt a13 (at hto 0) "--html" (at hto 2)))
+              (a15 (push-cli-opt a14 (at sro 0) "--sarif" (at sro 2)))
+              (a16 (push-cli-opt a15 (at mxo 0) "--max" (number-to-string (at mxo 2))))
+              (a17 (push-cli-opt a16 (at too 0) "--timeout" (number-to-string (at too 2))))
+              (a18 (push-cli-opt a17 (at ieo 0) "--id-expr" (at ieo 2)))
+              (a19 (push-cli-opt a18 (at evo 0) "--env-var" (at evo 2)))
+              (a20 (push-cli-flag a19 is-sc "--schemata"))
+              (a21 (push-cli-flag a20 (and (at ipo 0) (at ipo 2)) "--in-process"))
+              (cli-args (cons "run" (cons "--target" (cons (at tgo 2)
+                                                           (cons "--test-cmd" (cons (at tco 2)
+                                                                                    (cons "--json-stdout" a21)))))))
+              (res (run-mutation-core cli-args t))
+              (rc (at res 0))
+              (js (at res 1))
+              (err (at res 3)))
+         (if (fx= rc 1)
+           (mcp-tool-err id-json err "RUN_ERROR")
+           (mcp-tool-ok id-json (inject-exit-code-json js rc))))))))
+
+;; Resolves a repo doc file (e.g. `llms.txt` or `AGENTS.md`) from CWD or relative to executable path.
+(def- mcp-find-doc ((fname str) (argv0 str)) -> str (!fs-ro !try)
+  (let ((c1 fname))
+    (cond
+      ((fx= (lstat-ftype c1) 32768) c1)
+      ((fx<= (len argv0) 0) "")
+      (t
+       (let* ((d1 (path-dirname argv0))
+              (c2 (cat d1 "/" fname))
+              (d2 (path-dirname d1))
+              (c3 (cat d2 "/" fname)))
+         (cond
+           ((fx= (lstat-ftype c2) 32768) c2)
+           ((fx= (lstat-ftype c3) 32768) c3)
+           (t "")))))))
+
+(def- mcp-resources-list ((id-json str) (argv0 str)) -> str (!fs-ro !try)
+  (let* ((p-llms (mcp-find-doc "llms.txt" argv0))
+         (p-agents (mcp-find-doc "AGENTS.md" argv0))
+         (e1 (if (fx> (len p-llms) 0)
+               "{\"uri\":\"alien-pit://llms.txt\",\"name\":\"llms.txt\",\"mimeType\":\"text/plain\",\"description\":\"Compact LLM overview of alien-pit CLI, C-ABI, WASM, and JSON v2.\"}"
+               ""))
+         (e2 (if (fx> (len p-agents) 0)
+               "{\"uri\":\"alien-pit://agents.md\",\"name\":\"AGENTS.md\",\"mimeType\":\"text/markdown\",\"description\":\"Coding agent playbook for alien-pit mutation testing.\"}"
+               ""))
+         (items (cond
+                  ((and (fx> (len e1) 0) (fx> (len e2) 0)) (cat e1 "," e2))
+                  ((fx> (len e1) 0) e1)
+                  (t e2))))
+    (mcp-ok id-json (cat "{\"resources\":[" items "]}"))))
+
+(def- mcp-resources-read ((id-json str) (params-obj str) (argv0 str)) -> str (!fs-ro !try)
+  (let ((uo (j-get-str params-obj "uri")))
+    (if (or (not (at uo 0)) (not (at uo 1)))
+      (mcp-err id-json -32602 "Missing or invalid 'uri'")
+      (let* ((uri (at uo 2))
+             (info (cond
+                     ((equal uri "alien-pit://llms.txt") (cons "llms.txt" "text/plain"))
+                     ((equal uri "alien-pit://agents.md") (cons "AGENTS.md" "text/markdown"))
+                     (t (cons "" "")))))
+        (if (fx<= (len (car info)) 0)
+          (mcp-err id-json -32002 (cat "Resource not found: " uri))
+          (let ((fp (mcp-find-doc (car info) argv0)))
+            (if (fx<= (len fp) 0)
+              (mcp-err id-json -32002 (cat "Resource file missing on disk: " uri))
+              (let ((rd (xa-try (lambda () -> str (read-file fp)))))
+                (if (not (equal (at rd 0) 'ok))
+                  (mcp-err id-json -32002 (cat "Cannot read resource: " uri))
+                  (mcp-ok id-json
+                          (cat "{\"contents\":[{\"uri\":" (mcp-json-quote uri)
+                               ",\"mimeType\":" (mcp-json-quote (cdr info))
+                               ",\"text\":" (mcp-json-quote (at rd 1)) "}]}")))))))))))
+
+(def- mcp-dispatch-tool ((id-json str) (params-obj str)) -> str (!io !fs !exec !try)
+  (let* ((no (j-get-str params-obj "name"))
+         (ar (j-get-raw params-obj "arguments"))
+         (args-obj (if (car ar) (trim-str (cdr ar)) "{}")))
+    (cond
+      ((or (not (at no 0)) (not (at no 1)))
+       (mcp-err id-json -32602 "Missing tool name"))
+      ((and (car ar) (not (equal args-obj "null"))
+            (or (fx< (len args-obj) 2) (not (fx= (byte args-obj 0) 123))))
+       (mcp-tool-err id-json "Tool arguments must be a JSON object" "INVALID_ARG"))
+      (t
+       (let ((tname (at no 2))
+             (aobj (if (equal args-obj "null") "{}" args-obj)))
+         (cond
+           ((equal tname "pit_scan") (mcp-tool-scan id-json aobj))
+           ((equal tname "pit_scan_diff") (mcp-tool-scan-diff id-json aobj))
+           ((equal tname "pit_apply_mutant") (mcp-tool-apply-mutant id-json aobj))
+           ((equal tname "pit_emit_schemata") (mcp-tool-emit-schemata id-json aobj))
+           ((equal tname "pit_score") (mcp-tool-score id-json aobj))
+           ((equal tname "pit_scan_dir") (mcp-tool-scan-dir id-json aobj))
+           ((equal tname "pit_run") (mcp-tool-run id-json aobj))
+           (t (mcp-err id-json -32602 (cat "Unknown tool: " tname)))))))))
+
+;; Pure-Alien JSON-RPC 2.0 single-line dispatcher (returns "" for notifications / blank lines).
+(def- mcp-handle-line ((line str) (argv0 str)) -> str (!io !fs !exec !try)
+  (let* ((tr (trim-str line))
+         (n (len tr)))
+    (cond
+      ((fx<= n 0) "")
+      ((or (fx< n 2) (not (fx= (byte tr 0) 123)) (not (fx= (byte tr (fx- n 1)) 125)))
+       (mcp-err "null" -32700 "Parse error"))
+      (t
+       (let* ((id-info (j-extract-id tr))
+              (has-id (at id-info 0))
+              (id-valid (at id-info 1))
+              (id-json (at id-info 2))
+              (mo (j-get-str tr "method"))
+              (pr (j-get-raw tr "params"))
+              (params-obj (if (car pr) (trim-str (cdr pr)) "{}")))
+         (cond
+           ((not id-valid) (mcp-err "null" -32600 "Invalid Request id"))
+           ((or (not (at mo 0)) (not (at mo 1)))
+            (if has-id (mcp-err id-json -32600 "Missing method") ""))
+           (t
+            (let ((meth (at mo 2)))
+              (cond
+                ((or (equal meth "notifications/initialized")
+                     (str-starts-with? meth "notifications/"))
+                 "")
+                ((equal meth "initialize")
+                 (mcp-ok id-json
+                         (cat "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":\"alien-pit-native-mcp\",\"version\":"
+                              (mcp-json-quote (PIT-VERSION)) "}}")))
+                ((equal meth "ping") (mcp-ok id-json "{}"))
+                ((equal meth "tools/list") (mcp-ok id-json (mcp-tools-list-json)))
+                ((equal meth "tools/call") (mcp-dispatch-tool id-json params-obj))
+                ((equal meth "resources/list") (mcp-resources-list id-json argv0))
+                ((equal meth "resources/read") (mcp-resources-read id-json params-obj argv0))
+                (t (if has-id (mcp-err id-json -32601 (cat "Method not found: " meth)) "")))))))))))
+
+(def- mcp-stdio-loop ((argv0 str)) -> i64 (!io !fs !exec !try)
+  (let ((ln (read-line)))
+    (if (not (stringp ln))
+      0
+      (let ((resp (mcp-handle-line ln argv0)))
+        (if (fx> (len resp) 0) (print resp) 0)
+        (mcp-stdio-loop argv0)))))
+
+(def- cmd-mcp ((argv0 str)) -> i64 (!io !fs !exec !try)
+  (mcp-stdio-loop argv0))
 
 ;; ------------------------------------------------------------------
 ;; Self-Test & Aggressive Red-Team Suite
@@ -1155,16 +2156,6 @@
                (equal (pit/mutantsite-repl ms) repl))
         t
         (has-fn-site? sites fname orig repl (fx+ i 1) n)))))
-
-(def- str-contains-from ((s str) (pat str) (i i64) (sn i64) (pn i64)) -> bool
-  (cond
-    ((fx= pn 0) t)
-    ((fx> (fx+ i pn) sn) nil)
-    ((equal (sub s i (fx+ i pn)) pat) t)
-    (t (str-contains-from s pat (fx+ i 1) sn pn))))
-
-(def- str-contains? ((s str) (pat str)) -> bool
-  (str-contains-from s pat 0 (len s) (len pat)))
 
 (def- count-waves-loop ((src str) (rem (pvec pit/MutantSite)) (w i64) (cov i64)) -> (pair i64 i64)
   (if (or (fx<= (pvec-len rem) 0) (fx> w 16))
@@ -1242,15 +2233,15 @@
          (patched (pit/pit-apply-mutant sample m0))
          (p10 (check "pit-apply-mutant produces non-empty distinct source"
                      (and (fx> (len patched) 0) (not (equal patched sample))) p9))
-         ;; Full-Call Multi-Wave Schemata wraps ALL 6 families in <= 3 waves with 100% coverage!
+         ;; Full-Call Multi-Wave Schemata wraps ALL 9 families in <= 4 waves with 100% coverage!
          (sc (pit/pit-emit-schemata sample sites "(pit-id)"))
          (wc (count-waves-loop sample sites 0 0))
-         (p11 (check "Full-Call Schemata wraps >= 8 sites wave 1 & 100% across <= 3 waves"
+         (p11 (check "Full-Call Schemata wraps >= 8 sites wave 1 & 100% across <= 4 waves"
                      (and (fx>= (cdr sc) 8)
                           (str-contains? (car sc) "(fx<= x lo)")
                           (str-contains? (car sc) "(fx- x 0)")
                           (str-contains? (car sc) "(fxor x 255)")
-                          (fx<= (car wc) 3)
+                          (fx<= (car wc) 4)
                           (fx= (cdr wc) n)) p10))
          ;; Line, kind & fn filtering (plus fail-closed empty filter checks)
          (lns (pvec-push (pvec-empty) (pit/mutantsite-line m0)))
@@ -1382,11 +2373,13 @@
          ;; pit-filter-fns
          (ffn-list (pvec-push (pvec-push (pvec-empty) "gen-fn") "f-cap"))
          (ffn (pit/pit-filter-fns dsites ffn-list))
+         (ffn-arith (pit/pit-filter-kinds ffn (pvec-push (pvec-empty) (pit/PIT-KIND-ARITH))))
          (p21 (check "pit-filter-fns keeps only named functions & empty returns empty"
-                     (and (fx= (pvec-len ffn) 2)
-                          (equal (pit/mutantsite-fn-name (pvec-ref ffn 0)) "f-cap")
-                          (equal (pit/mutantsite-fn-name (pvec-ref ffn 1)) "gen-fn")
-                          (fx= (pit/mutantsite-id (pvec-ref ffn 1)) 2)
+                     (and (fx= (pvec-len ffn) 5)
+                          (fx= (pvec-len ffn-arith) 2)
+                          (equal (pit/mutantsite-fn-name (pvec-ref ffn-arith 0)) "f-cap")
+                          (equal (pit/mutantsite-fn-name (pvec-ref ffn-arith 1)) "gen-fn")
+                          (fx= (pit/mutantsite-id (pvec-ref ffn 4)) 5)
                           (fx= (pvec-len (pit/pit-filter-fns dsites (pvec-empty))) 0)) p20))
          ;; pit-extract-source-line + v2 JSON/MD/SARIF reports + baseline parsing/checking
          (sl (pit/pit-extract-source-line sample (pit/mutantsite-start m0) 240))
@@ -1453,10 +2446,87 @@
                           (not (str-contains? djs "\"path\":\"b.aln\""))
                           (str-contains? dtxt "1. ")
                           (str-contains? dtxt "a.aln")
-                          (str-contains? dtxt "top 2")) p24)))
-    p25))
+                          (str-contains? dtxt "top 2")) p24))
+         ;; v1.1.0: 3 new mutator families (eq_neg, const_num with (at tup 0) guard, return_val with linear !strbuf skip)
+         (v11-src (cat "(def eq-check ((a i64) (b i64) (xs (list i64))) -> bool\n"
+                       "  (and (fx= a b) (not (fx< a b)) (not (null xs))))\n"
+                       "(def num-and-tup ((tup (tuple i64 i64)) (v (pvec i64)) (k i64)) -> i64\n"
+                       "  (fx+ (at tup 0) (fx+ (pvec-ref v 1) (fx+ k -1))))\n"
+                       "(def ret-f64 ((x f64)) -> f64 (f64+ x 2.0))\n"
+                       "(def ret-str ((s str)) -> str (cat s \"!\"))\n"
+                       "(def lin-fn ((sb !strbuf)) -> i64 (len (strbuf-to-str sb)))\n"))
+         (v11-sites (pit/pit-discover-mutants v11-src))
+         (v11-n (pvec-len v11-sites))
+         (v11-cnum (pit/pit-filter-kinds v11-sites (pvec-push (pvec-empty) (pit/PIT-KIND-CONST-NUM))))
+         (v11-ret (pit/pit-filter-kinds v11-sites (pvec-push (pvec-empty) (pit/PIT-KIND-RETURN-VAL))))
+         (p26 (check "v1.1.0 eq_neg mutates fx= & non-narrowing not, skips (not (null xs))"
+                     (and (has-kind-mutation? v11-sites (pit/PIT-KIND-EQ-NEG) "(fx= a b)" "(not (fx= a b))" 0 v11-n)
+                          (has-kind-mutation? v11-sites (pit/PIT-KIND-EQ-NEG) "(not (fx< a b))" "(fx< a b)" 0 v11-n)
+                          (not (has-kind-mutation? v11-sites (pit/PIT-KIND-EQ-NEG) "(not (null xs))" "(null xs)" 0 v11-n)))
+                     p25))
+         (p27 (check "v1.1.0 const_num mutates -1->0 and skips (at tup 0) & (pvec-ref v 1) index args"
+                     (and (fx= (pvec-len v11-cnum) 1)
+                          (equal (pit/mutantsite-orig (pvec-ref v11-cnum 0)) "-1")
+                          (equal (pit/mutantsite-repl (pvec-ref v11-cnum 0)) "0")) p26))
+         (p28 (check "v1.1.0 return_val mutates i64/f64/str/bool bodies and skips linear !strbuf param fn"
+                     (and (has-fn-site? v11-ret "eq-check" "(and (fx= a b) (not (fx< a b)) (not (null xs)))" "nil" 0 (pvec-len v11-ret))
+                          (has-fn-site? v11-ret "ret-f64" "(f64+ x 2.0)" "0.0" 0 (pvec-len v11-ret))
+                          (has-fn-site? v11-ret "ret-str" "(cat s \"!\")" "\"\"" 0 (pvec-len v11-ret))
+                          (not (has-fn-site? v11-ret "lin-fn" "(len (strbuf-to-str sb))" "0" 0 (pvec-len v11-ret))))
+                     p27))
+         ;; v1.1.0: --kinds presets (fast=2, standard=6, strong=9, all=9) + individual new kinds
+         (k-fast (parse-csv-kinds-loop "fast" 0 0 4 (pvec-empty)))
+         (k-std (parse-csv-kinds-loop "standard" 0 0 8 (pvec-empty)))
+         (k-str (parse-csv-kinds-loop "strong" 0 0 6 (pvec-empty)))
+         (k-all (parse-csv-kinds-loop "all" 0 0 3 (pvec-empty)))
+         (k-new (parse-csv-kinds-loop "eq_neg,const_num,return_val" 0 0 27 (pvec-empty)))
+         (k-bad (parse-csv-kinds-loop "bogus" 0 0 5 (pvec-empty)))
+         (p29 (check "v1.1.0 --kinds supports all 9 names & fast/standard/strong/all presets"
+                     (and (at k-fast 0) (fx= (pvec-len (at k-fast 1)) 2)
+                          (at k-std 0) (fx= (pvec-len (at k-std 1)) 6)
+                          (at k-str 0) (fx= (pvec-len (at k-str 1)) 9)
+                          (at k-all 0) (fx= (pvec-len (at k-all 1)) 9)
+                          (at k-new 0) (fx= (pvec-len (at k-new 1)) 3)
+                          (not (at k-bad 0))) p28))
+         ;; v1.1.0: FNV-1a content-hash cache round-trip, hit/miss, latest-wins dedup
+         (h1 (pit/pit-fnv1a-hex "build|test|v1"))
+         (h2 (pit/pit-fnv1a-hex "build|test|v2"))
+         (ck1 (pit/pit-mutant-cache-key "demo.aln" sample m0 h1))
+         (ck2 (pit/pit-mutant-cache-key "demo.aln" sample m0 h2))
+         (he0 (pvec-push (pvec-empty) (pit/make-pithistoryentry ck1 (pit/PIT-STATUS-SURVIVED) 15)))
+         (he1 (pvec-push he0 (pit/make-pithistoryentry ck1 (pit/PIT-STATUS-KILLED) 9)))
+         (he-js (pit/pit-history-to-json he1))
+         (he-rt (pit/pit-parse-history-json he-js))
+         (p30 (check "v1.1.0 pit-fnv1a-hex & history cache round-trip, hit/miss & latest-wins dedup"
+                     (and (fx= (len h1) 16)
+                          (not (equal h1 h2))
+                          (fx= (len ck1) 16)
+                          (not (equal ck1 ck2))
+                          (fx= (pvec-len he-rt) 1)
+                          (fx= (pit/pit-history-lookup he-rt ck1) (pit/PIT-STATUS-KILLED))
+                          (fx= (pit/pit-history-lookup he-rt ck2) 0)
+                          (fx= (pvec-len (pit/pit-parse-history-json "not-json")) 0)) p29))
+         ;; v1.1.0: pit-summary-to-html structure & XSS escaping
+         (xss-src "(def xss ((a i64)) -> i64 ;; <script>alert(\"pwn\" & '1')</script>\n  (fx+ a 1))\n")
+         (xss-sites (pit/pit-discover-mutants xss-src))
+         (xss-m0 (pvec-ref xss-sites 0))
+         (xss-outs (pvec-push (pvec-empty) (pit/make-mutantoutcome xss-m0 (pit/PIT-STATUS-SURVIVED) 4)))
+         (xss-sum (pit/pit-score-outcomes xss-outs 8000))
+         (xss-meta (pit/make-pitrunmeta xss-src 8000 12 0 "" nil 0 0 0 t))
+         (html (pit/pit-summary-to-html "<img src=x onerror=alert(1)>" xss-src xss-sum xss-outs xss-meta 7))
+         (p31 (check "v1.1.0 pit-summary-to-html renders 9 families, cache hits & escapes XSS"
+                     (and (str-starts-with? html "<!DOCTYPE html>")
+                          (str-contains? html "Cache Hits")
+                          (str-contains? html ">7<")
+                          (str-contains? html "return_val")
+                          (str-contains? html "ln-surv")
+                          (str-contains? html "&lt;script&gt;alert(&quot;pwn&quot; &amp; &#39;1&#39;)&lt;/script&gt;")
+                          (str-contains? html "&lt;img src=x onerror=alert(1)&gt;")
+                          (not (str-contains? html "<script>"))
+                          (not (str-contains? html "<img "))) p30)))
+    p31))
 
-(def- test-aggressive ((pf0 (pair i64 i64))) -> (pair i64 i64) !io
+(def- test-aggressive ((pf0 (pair i64 i64))) -> (pair i64 i64) (!io !fs !exec !try)
   (let* (;; 1. Unterminated string, unbalanced parens, empty input -> 0 crashes
          (p1 (check "aggr empty input -> 0 mutants"
                     (fx= (pvec-len (pit/pit-discover-mutants "")) 0) pf0))
@@ -1471,11 +2541,12 @@
                        "end\"))\n"
                        "    (fx+ 1 2)))\n"))
          (str-sites (pit/pit-discover-mutants str-src))
+         (str-arith (pit/pit-filter-kinds str-sites (pvec-push (pvec-empty) (pit/PIT-KIND-ARITH))))
          (p4 (check "aggr multiline/escaped string does not leak & preserves exact line 5 col 6"
-                    (and (fx= (pvec-len str-sites) 1)
-                         (fx= (pit/mutantsite-line (pvec-ref str-sites 0)) 5)
-                         (fx= (pit/mutantsite-col (pvec-ref str-sites 0)) 6)
-                         (equal (pit/mutantsite-orig (pvec-ref str-sites 0)) "fx+")) p3))
+                    (and (fx= (pvec-len str-arith) 1)
+                         (fx= (pit/mutantsite-line (pvec-ref str-arith 0)) 5)
+                         (fx= (pit/mutantsite-col (pvec-ref str-arith 0)) 6)
+                         (equal (pit/mutantsite-orig (pvec-ref str-arith 0)) "fx+")) p3))
          ;; 3. Skip zones: struct/data/import/export/type/extern-c/defmacro/def-const/quote/quasiquote/contracts
          (skip-src (cat "(module m\n"
                         "  (import a :as b)\n"
@@ -1491,8 +2562,11 @@
                         "    (ensures (>= x 0))\n"
                         "    (let ((q1 '(fx+ 1 2)) (q2 (quote (fx< 1 2))) (q3 `(fx* ,x ,@q1)))\n"
                         "      x)))\n"))
+         (skip-sites (pit/pit-discover-mutants skip-src))
          (p5 (check "aggr decls, defmacro, def-const, contracts, quote/quasiquote skipped completely"
-                    (fx= (pvec-len (pit/pit-discover-mutants skip-src)) 0) p4))
+                    (and (fx= (pvec-len skip-sites) 1)
+                         (fx= (pit/mutantsite-kind (pvec-ref skip-sites 0)) (pit/PIT-KIND-RETURN-VAL))
+                         (equal (pit/mutantsite-fn-name (pvec-ref skip-sites 0)) "g")) p4))
          ;; 4. Out-of-bounds / mismatched MutantSite fails closed returning ""
          (bad1 (pit/make-mutantsite 1 1 1 1 -5 3 "fx+" "fx-" "f" t -5 3 "fx-"))
          (bad2 (pit/make-mutantsite 2 1 1 1 0 999 "fx+" "fx-" "f" t 0 999 "fx-"))
@@ -1531,11 +2605,12 @@
                          (not (has-mutation? fsites "-" "+" 0 fn-cnt))
                          (fx= (cdr fw) fn-cnt)
                          (fx<= (car fw) 4)) p7))
-         ;; Check specifically that unary `(fx- m)` alone yields 0 mutations!
-         (p8b (check "aggr standalone unary fx-/f64-/- produces 0 mutations"
-                     (fx= (pvec-len (pit/pit-discover-mutants
-                                      "(def u ((x i64) (y f64)) -> i64 (let ((a (fx- x)) (b (- x)) (c (f64- y))) a))"))
-                          0) p8))
+         ;; Check specifically that unary `(fx- m)` alone yields 0 arith mutations!
+         (u-sites (pit/pit-discover-mutants
+                    "(def u ((x i64) (y f64)) -> i64 (let ((a (fx- x)) (b (- x)) (c (f64- y))) a))"))
+         (u-arith (pit/pit-filter-kinds u-sites (pvec-push (pvec-empty) (pit/PIT-KIND-ARITH))))
+         (p8b (check "aggr standalone unary fx-/f64-/- produces 0 arith mutations"
+                     (fx= (pvec-len u-arith) 0) p8))
          ;; 7. Zero-outcome score is 10000 bps; 100%-unviable fails closed (score=0, meets=nil, all_unviable=t)!
          (zsum (pit/pit-score-outcomes (pvec-empty) 10000))
          (dummy-ms (pit/make-mutantsite 1 1 1 1 0 3 "fx<" "fx<=" "f" t 0 3 "fx<="))
@@ -1606,10 +2681,11 @@
                         "    (fx+ a (fx+ b (fx+ c (fx+ d (fx+ e f)))))))\n"))
          (s2 (pit/pit-discover-mutants sup2-src))
          (s2n (pvec-len s2))
+         (s2-arith (pit/pit-filter-kinds s2 (pvec-push (pvec-empty) (pit/PIT-KIND-ARITH))))
          (p12 (check "aggr suppression: prose/[]/unclosed ignored, multi-kind [a,b], @pit-ignore & blank/comment next-line"
-                     (and (fx= (pit/mutantsite-line (pvec-ref s2 0)) 2)
-                          (fx= (pit/mutantsite-line (pvec-ref s2 1)) 3)
-                          (fx= (pit/mutantsite-line (pvec-ref s2 2)) 4)
+                     (and (fx= (pit/mutantsite-line (pvec-ref s2-arith 0)) 2)
+                          (fx= (pit/mutantsite-line (pvec-ref s2-arith 1)) 3)
+                          (fx= (pit/mutantsite-line (pvec-ref s2-arith 2)) 4)
                           ;; Line 5: boundary & arith suppressed, cond_neg (fx< -> fx>=) & branch remain!
                           (not (has-kind-mutation? s2 (pit/PIT-KIND-BOUNDARY) "fx<" "fx<=" 0 s2n))
                           (has-kind-mutation? s2 (pit/PIT-KIND-COND-NEG) "fx<" "fx>=" 0 s2n)
@@ -1640,12 +2716,14 @@
          (tn (pvec-len tsites))
          (tw (pit/pit-emit-schemata-wave-ex thr-src tsites "(pit-id)"))
          (p14 (check "aggr ->> init is schemata-safe, direct steps are unschematable & wave-ex separates them"
-                     (and (fx= tn 3)
+                     (and (fx= tn 5)
                           (pit/mutantsite-schemata-safe (pvec-ref tsites 0))
-                          (not (pit/mutantsite-schemata-safe (pvec-ref tsites 1)))
+                          (pit/mutantsite-schemata-safe (pvec-ref tsites 1))
                           (not (pit/mutantsite-schemata-safe (pvec-ref tsites 2)))
+                          (not (pit/mutantsite-schemata-safe (pvec-ref tsites 3)))
+                          (pit/mutantsite-schemata-safe (pvec-ref tsites 4))
                           (fx= (pvec-len (at tw 1)) 1)
-                          (fx= (pvec-len (at tw 2)) 0)
+                          (fx= (pvec-len (at tw 2)) 2)
                           (fx= (pvec-len (at tw 3)) 2)) p13))
          ;; 13. JSON escaping torture test (\b \f \n \r \t \" \\ \u0001 \u001f valid UTF-8 & \u0080 \u00ff)
          (torture (make-json-esc-torture-str))
@@ -1680,36 +2758,81 @@
                           (not (valid-env-var? ""))
                           (equal (strip-stage-prefix "/tmp/stage/a.aln" "/tmp/stage/") "a.aln")
                           (equal (strip-stage-prefix "./lib/x.aln" "./") "lib/x.aln")
+                          (equal (replace-ids-token "./run --ids {IDS} --id {ID}" "1,2,3") "./run --ids 1,2,3 --id {ID}")
+                          (equal (replace-cmd-0 "./run --ids {IDS} --id {ID}") "./run --ids 0 --id 0")
                           (fx= (parse-strict-uint "9000") 9000)
                           (fx= (parse-strict-uint "9000%") -1)
                           (fx= (parse-strict-uint "") -1)
                           (fx= (pvec-len parsed-res) 2)
                           (at lu1 0) (fx= (at lu1 1) 2) (fx= (at lu1 2) 15)
                           (at lu2 0) (fx= (at lu2 1) 3) (fx= (at lu2 2) 1005)
-                          (not (at lu9 0))) p17)))
-    p18))
+                          (not (at lu9 0))) p17))
+         ;; 17. Native pure-Alien MCP JSON-RPC 2.0 dispatch helpers
+         (m-init (mcp-handle-line "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}" ""))
+         (m-notif (mcp-handle-line "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}" ""))
+         (m-ping (mcp-handle-line "{\"jsonrpc\":\"2.0\",\"id\":\"p-1\",\"method\":\"ping\"}" ""))
+         (m-list (mcp-handle-line "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}" ""))
+         (m-scan (mcp-handle-line "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"pit_scan\",\"arguments\":{\"source\":\"(def f ((x i64)) -> i64 (if (fx= x 0) 1 (fx+ x 1)))\",\"kinds\":[\"eq_neg\",\"arith\"],\"limit\":5}}}" ""))
+         (m-diff (mcp-handle-line "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"pit_scan_diff\",\"arguments\":{\"source\":\"(def f ((x i64)) -> i64\\n  (fx+ x 2))\\n\",\"diff\":\"+++ b/a.aln\\n@@ -2 +2 @@\\n+  (fx+ x 2)\\n\",\"target_suffix\":\"a.aln\"}}}" ""))
+         (m-apply (mcp-handle-line "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"pit_apply_mutant\",\"arguments\":{\"source\":\"(def f ((x i64)) -> i64 (fx+ x 2))\",\"mutant_id\":1}}}" ""))
+         (m-sc (mcp-handle-line "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"pit_emit_schemata\",\"arguments\":{\"source\":\"(def f ((x i64)) -> i64 (fx+ x 2))\",\"id_expr\":\"(pid)\"}}}" ""))
+         (m-score (mcp-handle-line "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"pit_score\",\"arguments\":{\"killed\":3,\"timeout\":1,\"survived\":1,\"min_score_bps\":8000}}}" ""))
+         (m-badm (mcp-handle-line "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"no/such\"}" ""))
+         (m-badt (mcp-handle-line "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"bogus\"}}" ""))
+         (m-badj (mcp-handle-line "not-json" ""))
+         (p19 (check "aggr native MCP initialize, notification, ping, tools/list & error codes"
+                     (and (str-contains? m-init "\"protocolVersion\":\"2024-11-05\"")
+                          (str-contains? m-init "\"name\":\"alien-pit-native-mcp\"")
+                          (str-contains? m-init "\"version\":\"1.1.0\"")
+                          (equal m-notif "")
+                          (equal m-ping "{\"jsonrpc\":\"2.0\",\"id\":\"p-1\",\"result\":{}}")
+                          (str-contains? m-list "\"pit_scan\"")
+                          (str-contains? m-list "\"pit_scan_diff\"")
+                          (str-contains? m-list "\"pit_apply_mutant\"")
+                          (str-contains? m-list "\"pit_emit_schemata\"")
+                          (str-contains? m-list "\"pit_score\"")
+                          (str-contains? m-list "\"pit_scan_dir\"")
+                          (str-contains? m-list "\"pit_run\"")
+                          (str-contains? m-badm "\"code\":-32601")
+                          (str-contains? m-badt "\"code\":-32602")
+                          (str-contains? m-badj "\"code\":-32700")) p18))
+         (p20 (check "aggr native MCP tools/call: pit_scan, pit_scan_diff, pit_apply_mutant, pit_emit_schemata, pit_score"
+                     (and (str-contains? m-scan "\\\"total\\\":2")
+                          (str-contains? m-scan "eq_neg")
+                          (str-contains? m-scan "arith")
+                          (str-contains? m-diff "\\\"total\\\":2")
+                          (str-contains? m-diff "return_val")
+                          (str-contains? m-apply "(fx- x 2)")
+                          (str-contains? m-sc "((fx= (pid) 1) (fx- x 2))")
+                          (str-contains? m-sc "((fx= (pid) 2) 0)")
+                          (str-contains? m-score "\\\"score_bps\\\":8000")
+                          (str-contains? m-score "\\\"meets_threshold\\\":true")) p19)))
+    p20))
 
 (def- print-help () -> i64 !io
   (progn
-    (print (cat "alien-pit v" (PIT-VERSION) " -- Pure-Alien PITest Mutation Testing Leaf Library & CLI"))
+    (print (cat "alien-pit v" (PIT-VERSION) " -- Pure-Alien PITest Mutation Testing Leaf Library, CLI & Native MCP"))
     (print "Subcommands:")
     (print "  scan <file.aln|dir> [--lines L1,L2] [--diff <patch>] [--diff-base <ref>]")
-    (print "                      [--kinds k1,k2|fast|all] [--fn f1,f2] [--exclude csv] [--top N] [--json]")
+    (print "                      [--kinds k1,k2|fast|standard|strong|all] [--fn f1,f2] [--exclude csv] [--top N] [--json]")
     (print "  scan-dir <dir> [--exclude csv] [--top N] [--diff <patch>] [--diff-base <ref>]")
-    (print "                 [--lines L1,L2] [--kinds k1,k2|fast|all] [--fn f1,f2] [--json]")
+    (print "                 [--lines L1,L2] [--kinds k1,k2|fast|standard|strong|all] [--fn f1,f2] [--json]")
     (print "  schemata <file.aln> [--id-expr EXPR] [--lines L1,L2] [--diff <patch>] [--diff-base <ref>]")
-    (print "                      [--kinds k1,k2|fast|all] [--fn f1,f2] [--out <file>]")
-    (print "  run --target <file.aln> --test-cmd <cmd> [--build-cmd <cmd>] [--schemata] [--id-expr EXPR] [--env-var VAR]")
+    (print "                      [--kinds k1,k2|fast|standard|strong|all] [--fn f1,f2] [--out <file>]")
+    (print "  run --target <file.aln> --test-cmd <cmd> [--build-cmd <cmd>] [--schemata] [--in-process] [--id-expr EXPR] [--env-var VAR]")
     (print "      [--jobs N] [--stage-dir DIR] [--stage-exclude CSV] [--no-default-stage-excludes]")
     (print "      [--timeout 5] [--max N] [--diff FILE] [--diff-base REF] [--lines L1,L2]")
-    (print "      [--kinds k1,k2|fast|all] [--fn f1,f2] [--min-score BPS] [--baseline FILE] [--max-drop-bps N]")
-    (print "      [--quiet] [--json-stdout] [--json out.json] [--md out.md] [--sarif out.sarif]")
+    (print "      [--kinds k1,k2|fast|standard|strong|all] [--fn f1,f2] [--min-score BPS] [--baseline FILE] [--max-drop-bps N]")
+    (print "      [--history-file FILE] [--test-file FILE]")
+    (print "      [--quiet] [--json-stdout] [--json out.json] [--md out.md] [--sarif out.sarif] [--html out.html]")
+    (print "  mcp")
     (print "  test [--aggressive]")
     (print "  version | --help")
     0))
 
 (def main () -> i64 (!io !fs !exec !try)
   (let* ((raw (sys-argv))
+         (argv0 (if (null raw) "" (car raw)))
          (args (if (null raw) nil (cdr raw)))
          (cmd (if (null args) "--help" (car args)))
          (arg2 (nth-arg args 1)))
@@ -1718,6 +2841,7 @@
       ((equal cmd "scan-dir") (cmd-scan-dir args))
       ((equal cmd "schemata") (cmd-schemata args))
       ((equal cmd "run") (cmd-run args))
+      ((equal cmd "mcp") (cmd-mcp argv0))
       ((and (equal cmd "test") (equal arg2 "--aggressive"))
        (let* ((pf1 (test-unit (cons 0 0)))
               (pf2 (test-aggressive pf1)))

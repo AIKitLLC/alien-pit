@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>alien-pit v1.0.0 — Agent-First Mutation Testing Engine &amp; Zero-Import WASM Lab</title>
-  <meta name="description" content="Pure-Alien PITest-style mutation testing engine, zero-import 71.06 KiB WebAssembly runtime, C99 C-ABI v2 library, and zero-dependency MCP server.">
+  <title>alien-pit v1.1.0 — Agent-First Mutation Testing Engine &amp; Zero-Import WASM Lab</title>
+  <meta name="description" content="Pure-Alien PITest-style mutation testing engine (9 mutator families), pure-Alien native binary MCP (4.86 ms median), zero-import 75.64 KiB WebAssembly runtime, C99 C-ABI v2, and zero-dependency WASM MCP server.">
   <link rel="canonical" href="https://aikitllc.github.io/alien-pit/">
   <link rel="alternate" type="text/plain" title="llms.txt" href="llms.txt">
   <link rel="alternate" type="text/plain" title="llms-full.txt" href="llms-full.txt">
@@ -14,10 +14,10 @@
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "alien-pit",
-    "softwareVersion": "1.0.0",
+    "softwareVersion": "1.1.0",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "macOS, Linux, WebAssembly",
-    "description": "Agent-first, pure-Alien PITest-style mutation testing engine, zero-import WebAssembly runtime, C99 C-ABI v2 library, and zero-dependency MCP server.",
+    "description": "Agent-first, pure-Alien PITest-style mutation testing engine (9 mutator families), pure-Alien native binary MCP server, zero-import WebAssembly runtime, C99 C-ABI v2 library, and zero-dependency WASM MCP server.",
     "license": "https://opensource.org/licenses/MIT",
     "url": "https://aikitllc.github.io/alien-pit/",
     "codeRepository": "https://github.com/AIKitLLC/alien-pit",
@@ -299,6 +299,9 @@
     .k-bitwise    { background: #102a27; color: #2dd4bf; }
     .k-bool_const { background: #331922; color: #fb7185; }
     .k-branch     { background: #162a1d; color: #4ade80; }
+    .k-eq_neg     { background: #291d3a; color: #e879f9; }
+    .k-const_num  { background: #2b2213; color: #fb923c; }
+    .k-return_val { background: #182538; color: #93c5fd; }
 
     /* Diff & Output boxes */
     pre.output {
@@ -410,21 +413,25 @@
         <a href="alien-pit.wasm">alien-pit.wasm</a>
         <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/alien-pit.wasm">copy</button>
       </span>
+      <span class="ep-chip">
+        <a href="benchmarks/mutation_matrix_24axes.json">mutation_matrix_24axes.json</a>
+        <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/benchmarks/mutation_matrix_24axes.json">copy</button>
+      </span>
     </div>
   </nav>
 
   <main class="container">
     <header class="hero">
       <div>
-        <h1><span>alien-pit</span> v1.0.0 — Zero-Import WASM Mutation Lab</h1>
+        <h1><span>alien-pit</span> v1.1.0 — Zero-Import WASM Mutation Lab</h1>
         <p class="hero-sub">
-          Agent-first, pure-Alien PITest-style mutation testing engine (<code>lib/pit_core.aln</code>),
-          MCP server (<code>@aikitllc/alien-pit</code>), C99 C-ABI v2, and offline zero-CDN WebAssembly runtime.
+          Agent-first, pure-Alien PITest-style mutation testing engine (<strong>9 mutator families</strong>, <code>lib/pit_core.aln</code>),
+          pure-Alien native binary MCP (<code>alien-pit mcp</code>, <code>4.86 ms</code> median), C99 C-ABI v2, and offline zero-CDN WebAssembly runtime.
         </p>
       </div>
       <div class="badges" id="wasm-badges">
         <span class="badge info" id="badge-status">Loading alien-pit.wasm…</span>
-        <span class="badge ok" id="badge-size">72,768 B (71.06 KiB)</span>
+        <span class="badge ok" id="badge-size">77,457 B (75.64 KiB · 32,752 B gz9)</span>
         <span class="badge ok" id="badge-imports">0 host imports</span>
         <span class="badge ok" id="badge-mem">0 KiB growth</span>
         <span class="badge info" id="badge-time">— ms</span>
@@ -462,14 +469,18 @@
           <div class="card-header">
             <span class="card-title">Discovered Mutants (Click to Patch)</span>
             <div class="toolbar" id="kind-filters">
-              <button class="btn active-chip" data-kind="all">all</button>
-              <button class="btn" data-kind="fast">fast</button>
+              <button class="btn active-chip" data-kind="all">all (9)</button>
+              <button class="btn" data-kind="fast">fast (2)</button>
+              <button class="btn" data-kind="standard">standard (6)</button>
               <button class="btn" data-kind="boundary">boundary</button>
               <button class="btn" data-kind="cond_neg">cond_neg</button>
               <button class="btn" data-kind="arith">arith</button>
               <button class="btn" data-kind="bitwise">bitwise</button>
               <button class="btn" data-kind="bool_const">bool_const</button>
               <button class="btn" data-kind="branch">branch</button>
+              <button class="btn" data-kind="eq_neg">eq_neg</button>
+              <button class="btn" data-kind="const_num">const_num</button>
+              <button class="btn" data-kind="return_val">return_val</button>
             </div>
           </div>
           <div class="mutant-list" id="mutant-list"></div>
@@ -546,13 +557,15 @@
       <div class="grid-2" style="margin-bottom:16px;">
         <div class="card">
           <div class="card-header">
-            <span class="card-title">MCP Server &amp; ADE Setup (0 npm deps)</span>
+            <span class="card-title">Dual MCP Servers: Pure-Alien Native Binary &amp; Zero-Import WASM</span>
             <button class="copy-mini" data-copy-el="mcp-snippet">copy</button>
           </div>
-          <pre class="output" id="mcp-snippet"># 1. Claude Code (local clone)
-claude mcp add alien-pit -- node mcp/server.mjs
+          <pre class="output" id="mcp-snippet"># 1. Pure-Alien Native Binary MCP (4.86 ms median · 0 Node.js · 0 WASM)
+claude mcp add alien-pit -- ./build/alien-pit mcp
+# Or JSON config: { "command": "alien-pit", "args": ["mcp"] }
 
-# 2. Any MCP ADE (Claude Code, Antigravity, Cursor, Codex, Windsurf)
+# 2. Cross-Platform Zero-Import WASM MCP (0 npm deps · Node &gt;= 20)
+claude mcp add alien-pit -- node mcp/server.mjs
 {
   "mcpServers": {
     "alien-pit": {
@@ -562,8 +575,8 @@ claude mcp add alien-pit -- node mcp/server.mjs
   }
 }
 
-# 3. Agent Skill path:
-skills/alien-pit/SKILL.md</pre>
+# 3. Agent Skill &amp; 5-ADE Configs:
+# skills/alien-pit/SKILL.md · docs/mcp-configs.json</pre>
         </div>
 
         <div class="card">
@@ -571,13 +584,15 @@ skills/alien-pit/SKILL.md</pre>
             <span class="card-title">7-Step Agent Closed Loop CLI + Live Score Calculator</span>
             <button class="copy-mini" data-copy-el="cli-snippet">copy</button>
           </div>
-          <pre class="output" id="cli-snippet"># Discover hotspots -> run fast PR diff -> kill via repro_hint -> ratchet
+          <pre class="output" id="cli-snippet"># Discover hotspots -&gt; 9-family sweep + 133x history cache + XSS-safe HTML + ratchet
 ./build/alien-pit scan src --json --top 10
 ./build/alien-pit run --target lib/ac_shape.aln \
   --build-cmd 'alien -O1 --lib-dir lib --file tests/ac_test.aln --link-exe test_shape' \
   --test-cmd './test_shape' --jobs 8 --stage-dir . \
-  --diff-base origin/main --kinds fast --min-score 8000 \
-  --baseline .pit-baseline.json --max-drop-bps 0 --json-stdout --sarif report.sarif</pre>
+  --diff-base origin/main --kinds fast \
+  --history-file .pit-history.json --test-file tests/ac_test.aln \
+  --min-score 8000 --baseline .pit-baseline.json --max-drop-bps 0 \
+  --json-stdout --sarif report.sarif --html build/pit-report.html</pre>
           <div class="score-grid">
             <div>
               <label class="field-label" for="sc-killed">killed</label>
@@ -601,7 +616,112 @@ skills/alien-pit/SKILL.md</pre>
 
       <div class="card" style="margin-bottom:16px;">
         <div class="card-header">
-          <span class="card-title">Verified Red-Team Hardening Benchmarks (Apple Silicon aarch64-apple-darwin)</span>
+          <span class="card-title">Honest 24-Axis &times; 11-Framework Multi-Level Benchmark Matrix (4 Profiles &middot; /100)</span>
+          <a href="benchmarks/mutation_matrix_24axes.json" style="font-family:var(--mono);font-size:12px;">benchmarks/mutation_matrix_24axes.json</a>
+        </div>
+        <div class="meta-strip">
+          <span>Provenance (264 cells): <strong>M=14</strong> locally measured &middot; <strong>S=10</strong> repo/spec verified (alien-pit) &middot; <strong>R=240</strong> publicly documented external tools (not local competitor runs)</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th class="num">Rank</th>
+                <th>Balanced 24-Axis (24/22/22/16/16%)</th>
+                <th>Agentic ADE (16/20/36/22/6%)</th>
+                <th>Enterprise Mainstream CI (26/28/6/6/34%)</th>
+                <th>Edge &amp; Security (22/16/12/44/6%)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="num"><strong>#1</strong></td>
+                <td class="status-pass">alien-pit v1.1.0 (86.88)</td>
+                <td class="status-pass">alien-pit v1.1.0 (91.93)</td>
+                <td><strong>StrykerJS 8+ (87.19)</strong></td>
+                <td class="status-pass">alien-pit v1.1.0 (92.59)</td>
+              </tr>
+              <tr>
+                <td class="num">#2</td>
+                <td>StrykerJS 8+ (73.87)</td>
+                <td>StrykerJS 8+ (64.90)</td>
+                <td><strong>PITest 1.17+ (86.59)</strong></td>
+                <td>StrykerJS 8+ (65.09)</td>
+              </tr>
+              <tr>
+                <td class="num">#3</td>
+                <td>Stryker.NET 4+ (72.01)</td>
+                <td>Stryker.NET 4+ (63.68)</td>
+                <td>Stryker.NET 4+ (84.29)</td>
+                <td>Stryker.NET 4+ (63.75)</td>
+              </tr>
+              <tr>
+                <td class="num">#4</td>
+                <td>PITest 1.17+ (71.89)</td>
+                <td>PITest 1.17+ (61.88)</td>
+                <td><strong style="color:var(--warn);">alien-pit v1.1.0 (76.25)</strong></td>
+                <td>PITest 1.17+ (62.25)</td>
+              </tr>
+              <tr>
+                <td class="num">#5</td>
+                <td>Mull 0.22+ (63.21)</td>
+                <td>cargo-mutants 25+ (58.18)</td>
+                <td>Mull 0.22+ (71.84)</td>
+                <td>cargo-mutants 25+ (59.18)</td>
+              </tr>
+              <tr>
+                <td class="num">#6</td>
+                <td>cargo-mutants 25+ (63.00)</td>
+                <td>Mull 0.22+ (56.48)</td>
+                <td>Mutmut 3+ (70.58)</td>
+                <td>Mull 0.22+ (57.82)</td>
+              </tr>
+              <tr>
+                <td class="num">#7</td>
+                <td>Mutmut 3+ (59.96)</td>
+                <td>gremlins 0.5+ (53.26)</td>
+                <td>cargo-mutants 25+ (70.33)</td>
+                <td>gremlins 0.5+ (55.76)</td>
+              </tr>
+              <tr>
+                <td class="num">#8</td>
+                <td>gremlins 0.5+ (56.78)</td>
+                <td>Mutmut 3+ (53.14)</td>
+                <td>gremlins 0.5+ (62.46)</td>
+                <td>Mutmut 3+ (53.42)</td>
+              </tr>
+              <tr>
+                <td class="num">#9</td>
+                <td>Cosmic Ray 8+ (54.57)</td>
+                <td>Cosmic Ray 8+ (49.54)</td>
+                <td>Cosmic Ray 8+ (61.44)</td>
+                <td>Cosmic Ray 8+ (49.86)</td>
+              </tr>
+              <tr>
+                <td class="num">#10</td>
+                <td>Vitest + v8 (48.94)</td>
+                <td>Vitest + v8 (45.25)</td>
+                <td>Vitest + v8 (59.64)</td>
+                <td>Vitest + v8 (45.16)</td>
+              </tr>
+              <tr>
+                <td class="num">#11</td>
+                <td>JUnit 5 + JaCoCo (45.72)</td>
+                <td>JUnit 5 + JaCoCo (40.67)</td>
+                <td>JUnit 5 + JaCoCo (58.23)</td>
+                <td>JUnit 5 + JaCoCo (39.56)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="meta-strip">
+          <span>Honest Enterprise CI deficits (#4 at 76.25): Ecosystem Maturity (A24: 38 vs 96/92), Per-Test Coverage Selection (A11: 68 vs 96/94), Advanced Mutators (A02: 82 vs 92/94), Interactive SPA Reports (A23: 82 vs 86/96), Single-Load Schemata (A07: 88 vs 97/95).</span>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-header">
+          <span class="card-title">Verified Red-Team Hardening &amp; v1.1.0 Benchmarks (Apple Silicon aarch64-apple-darwin)</span>
           <a href="benchmarks/redteam_hardening_vitals.json" style="font-family:var(--mono);font-size:12px;">benchmarks/redteam_hardening_vitals.json</a>
         </div>
         <div class="table-wrap">
@@ -609,17 +729,35 @@ skills/alien-pit/SKILL.md</pre>
             <thead>
               <tr>
                 <th>Category / Metric</th>
-                <th class="num">Before (v0.2.0)</th>
-                <th class="num">After (v0.3.0 / v1.0.0)</th>
+                <th class="num">Before (v0.2.0 / Cold)</th>
+                <th class="num">After (v1.1.0)</th>
                 <th>Verified Impact</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td>Real-Corpus Schemata Wave-1 Compile</td>
+                <td>Real-Corpus Schemata Wave-1 Compile (9 Families)</td>
                 <td class="num">15 / 64 (23.44%)</td>
                 <td class="num status-pass">63 / 63 (100.0%)</td>
-                <td>alien-pit 4/4, dllm-alien 23/23, alien-candle 36/36 (0 fail)</td>
+                <td>alien-pit 4/4, dllm-alien 23/23, alien-candle 36/36 (43,346 sites, 252/252 compiles)</td>
+              </tr>
+              <tr>
+                <td>Pure-Alien Native Binary MCP (<code>alien-pit mcp</code>)</td>
+                <td class="num">Node.js + WASM bridge</td>
+                <td class="num status-pass">4.86 ms median</td>
+                <td>0 Node.js, 0 WASM (<code>initialize</code>+<code>tools/list</code>+<code>pit_scan</code>); 12.47 ms warm <code>pit_run</code></td>
+              </tr>
+              <tr>
+                <td>History Cache (<code>--history-file</code> + <code>--test-file</code>)</td>
+                <td class="num">5,468 ms cold (0/11)</td>
+                <td class="num status-pass">41 ms wall / 1 ms int (11/11)</td>
+                <td><strong>133x warm speedup</strong>, 100% parity, partial 1-line invalidation (8/11 hits)</td>
+              </tr>
+              <tr>
+                <td>In-Process Schemata (<code>--schemata --in-process</code> <code>{IDS}</code>)</td>
+                <td class="num">5,493 ms sequential</td>
+                <td class="num status-pass">2,053 ms (1 proc/wave)</td>
+                <td><strong>2.68x faster</strong>, 100% parity (total=12, score_bps=7500)</td>
               </tr>
               <tr>
                 <td>Nested <code>if</code> AST Scan (D=8,000)</td>
@@ -648,8 +786,8 @@ skills/alien-pit/SKILL.md</pre>
               <tr>
                 <td>Zero-Import WASM (<code>alien-pit.wasm</code>)</td>
                 <td class="num">56,857 B (trapped at D=500)</td>
-                <td class="num status-pass">72,768 B raw / 30,854 B gz9</td>
-                <td>0 host imports, 0 traps (D=500..20,000), 0 KiB 500x reuse delta, 83/83 checks</td>
+                <td class="num status-pass">77,457 B raw / 32,752 B gz9</td>
+                <td>0 host imports, 0 traps (D=500..20,000), 0 KiB 500x reuse delta, 92/92 checks</td>
               </tr>
               <tr>
                 <td>Full-Call Schemata (<code>math_mod.aln</code>, 22 mutants)</td>
@@ -672,8 +810,8 @@ skills/alien-pit/SKILL.md</pre>
               <tr>
                 <td>Fail-Closed Repro Gate (<code>./tools/repro.sh</code>)</td>
                 <td class="num">Unit 17 / Aggr 28 / C-ABI 22</td>
-                <td class="num status-pass">31 / 31 PASS</td>
-                <td>Unit 25, Aggr 44, C-ABI 72 (+ASan), WASM 83, 0 Python, 0 path leaks</td>
+                <td class="num status-pass">41 / 41 PASS</td>
+                <td>Unit 31, Aggr 52, C-ABI 84 (+ASan), WASM 92, MCP 134, 0 Python, 0 path leaks</td>
               </tr>
             </tbody>
           </table>
@@ -747,13 +885,13 @@ skills/alien-pit/SKILL.md</pre>
     </section>
 
     <footer class="footer">
-      <span>alien-pit v1.0.0 · Dual-licensed MIT OR Apache-2.0 · Zero CDN · Zero Python · Zero WASM Host Imports</span>
+      <span>alien-pit v1.1.0 · Dual-licensed MIT OR Apache-2.0 · Zero CDN · Zero Python · Zero WASM Host Imports</span>
       <span><a href="https://github.com/AIKitLLC/alien-pit">GitHub</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a> · <a href="llms-full.txt">llms-full.txt</a></span>
     </footer>
   </main>
 
   <script type="module">
-    const SAMPLE_SOURCE = `;; alien-pit v1.0.0 live demo: all 6 mutator families + Lean contracts + ; pit:ignore
+    const SAMPLE_SOURCE = `;; alien-pit v1.1.0 live demo: all 9 mutator families + Lean contracts + ; pit:ignore
 (module sample
   (export clamp-and-mask)
 
@@ -772,7 +910,7 @@ skills/alien-pit/SKILL.md</pre>
         0)))
 
   (def in-range? ((v i64) (limit i64)) -> bool
-    (if (or (fx< v 0) (fx>= v limit))
+    (if (or (fx= v 0) (fx>= v limit))
       nil
       t)))
 `;
@@ -891,9 +1029,11 @@ skills/alien-pit/SKILL.md</pre>
 
     function renderMutantList() {
       const list = $("mutant-list");
+      const STANDARD_KINDS = new Set(["boundary", "cond_neg", "arith", "bitwise", "bool_const", "branch"]);
       const filtered = lastScan.mutants.filter((m) => {
         if (activeKind === "all") return true;
         if (activeKind === "fast") return m.kind === "boundary" || m.kind === "cond_neg";
+        if (activeKind === "standard") return STANDARD_KINDS.has(m.kind);
         return m.kind === activeKind;
       });
       $("meta-total").textContent = String(lastScan.total);

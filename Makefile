@@ -71,24 +71,27 @@ sync-site: build/alien-pit.wasm
 	cp skills/alien-pit/SKILL.md site/SKILL.md
 	cp docs/schema/report-v2.schema.json site/schema/report-v2.schema.json
 	cp benchmarks/redteam_hardening_vitals.json site/benchmarks/redteam_hardening_vitals.json
+	cp benchmarks/mutation_matrix_24axes.json site/benchmarks/mutation_matrix_24axes.json
 
 release-bundle: build/alien-pit.wasm
-	rm -rf dist/release-v1.0.0
-	mkdir -p dist/release-v1.0.0
-	cp build/alien-pit.wasm dist/release-v1.0.0/alien-pit.wasm
-	cp include/alien_pit.h dist/release-v1.0.0/alien_pit.h
-	cp lib/pit_core.aln dist/release-v1.0.0/pit_core.aln
-	cp src/pit_cli.aln dist/release-v1.0.0/pit_cli.aln
-	cp mcp/server.mjs dist/release-v1.0.0/mcp-server.mjs
-	cp skills/alien-pit/SKILL.md dist/release-v1.0.0/SKILL.md
-	cp llms.txt dist/release-v1.0.0/llms.txt
-	cp llms-full.txt dist/release-v1.0.0/llms-full.txt
-	cp docs/schema/report-v2.schema.json dist/release-v1.0.0/report-v2.schema.json
-	(cd dist/release-v1.0.0 && \
+	rm -rf dist/release-v1.1.0
+	mkdir -p dist/release-v1.1.0
+	cp build/alien-pit.wasm dist/release-v1.1.0/alien-pit.wasm
+	cp include/alien_pit.h dist/release-v1.1.0/alien_pit.h
+	cp lib/pit_core.aln dist/release-v1.1.0/pit_core.aln
+	cp src/pit_cli.aln dist/release-v1.1.0/pit_cli.aln
+	cp mcp/server.mjs dist/release-v1.1.0/mcp-server.mjs
+	cp skills/alien-pit/SKILL.md dist/release-v1.1.0/SKILL.md
+	cp llms.txt dist/release-v1.1.0/llms.txt
+	cp llms-full.txt dist/release-v1.1.0/llms-full.txt
+	cp docs/schema/report-v2.schema.json dist/release-v1.1.0/report-v2.schema.json
+	cp docs/COMPETITOR_24AXIS_REPORT.md dist/release-v1.1.0/COMPETITOR_24AXIS_REPORT.md
+	cp benchmarks/mutation_matrix_24axes.json dist/release-v1.1.0/mutation_matrix_24axes.json
+	(cd dist/release-v1.1.0 && \
 	  if command -v sha256sum >/dev/null 2>&1; then \
-	    sha256sum SKILL.md alien-pit.wasm alien_pit.h llms-full.txt llms.txt mcp-server.mjs pit_cli.aln pit_core.aln report-v2.schema.json > SHA256SUMS.txt; \
+	    sha256sum COMPETITOR_24AXIS_REPORT.md SKILL.md alien-pit.wasm alien_pit.h llms-full.txt llms.txt mcp-server.mjs mutation_matrix_24axes.json pit_cli.aln pit_core.aln report-v2.schema.json > SHA256SUMS.txt; \
 	  else \
-	    shasum -a 256 SKILL.md alien-pit.wasm alien_pit.h llms-full.txt llms.txt mcp-server.mjs pit_cli.aln pit_core.aln report-v2.schema.json > SHA256SUMS.txt; \
+	    shasum -a 256 COMPETITOR_24AXIS_REPORT.md SKILL.md alien-pit.wasm alien_pit.h llms-full.txt llms.txt mcp-server.mjs mutation_matrix_24axes.json pit_cli.aln pit_core.aln report-v2.schema.json > SHA256SUMS.txt; \
 	  fi)
 
 repro:

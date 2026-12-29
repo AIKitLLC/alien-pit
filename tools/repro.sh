@@ -111,18 +111,18 @@ fi
 CLI_VER=$(./build/alien-pit version)
 CLI_HELP=$(./build/alien-pit --help)
 case "$CLI_VER" in
-  "alien-pit 1.0.0")
+  "alien-pit 1.1.0")
     case "$CLI_HELP" in
-      *"alien-pit v1.0.0"*)
-        pass "CLI version & --help bumped to 1.0.0 ($CLI_VER)"
+      *"alien-pit v1.1.0"*)
+        pass "CLI version & --help bumped to 1.1.0 ($CLI_VER)"
         ;;
       *)
-        fail "CLI --help missing v1.0.0: $CLI_HELP"
+        fail "CLI --help missing v1.1.0: $CLI_HELP"
         ;;
     esac
     ;;
   *)
-    fail "CLI version mismatch: got '$CLI_VER', want 'alien-pit 1.0.0'"
+    fail "CLI version mismatch: got '$CLI_VER', want 'alien-pit 1.1.0'"
     ;;
 esac
 
@@ -145,23 +145,23 @@ esac
 
 MCP_OUT=$(node tests/test_mcp.mjs)
 case "$MCP_OUT" in
-  *"ALIEN_PIT_MCP PASS:"*"native-cli=live"*)
+  *"ALIEN_PIT_MCP PASS:"*"native-cli=live"*"native-mcp=live"*)
     pass "MCP stdio JSON-RPC 2.0 suite verified ($MCP_OUT)"
     ;;
   *)
-    fail "MCP suite did not report full native-cli=live pass: $MCP_OUT"
+    fail "MCP suite did not report full native-cli=live + native-mcp=live pass: $MCP_OUT"
     ;;
 esac
 
 # ---------------------------------------------------------------------------
 # 3. Agentic documentation, JSON/SARIF validity & site/ mirror parity
 # ---------------------------------------------------------------------------
-for req_doc in VERSION CLAUDE.md AGENTS.md llms.txt llms-full.txt skills/alien-pit/SKILL.md package.json site/index.html site/robots.txt site/.well-known/agent.json; do
+for req_doc in VERSION CLAUDE.md AGENTS.md llms.txt llms-full.txt skills/alien-pit/SKILL.md package.json docs/COMPETITOR_24AXIS_REPORT.md benchmarks/mutation_matrix_24axes.json site/index.html site/robots.txt site/.well-known/agent.json; do
   if [ ! -s "$req_doc" ]; then
     fail "Required agentic/site file missing or empty: $req_doc"
   fi
 done
-pass "Agentic docs & site files present (VERSION, CLAUDE.md, AGENTS.md, llms.txt, llms-full.txt, SKILL.md, package.json, site/*)"
+pass "Agentic docs & site files present (VERSION, CLAUDE.md, AGENTS.md, llms.txt, llms-full.txt, SKILL.md, package.json, 24-axis matrix, site/*)"
 
 if node -e '
   const fs = require("node:fs");
@@ -178,13 +178,23 @@ if node -e '
   for (const f of files) {
     JSON.parse(fs.readFileSync(f, "utf8"));
   }
+  const ver = fs.readFileSync("VERSION", "utf8").trim();
+  if (ver !== "1.1.0") process.exit(2);
   const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-  if (pkg.version !== "1.0.0") process.exit(2);
-  if (Object.keys(pkg.dependencies || {}).length !== 0) process.exit(3);
+  if (pkg.version !== "1.1.0") process.exit(3);
+  if (Object.keys(pkg.dependencies || {}).length !== 0) process.exit(4);
+  const card = JSON.parse(fs.readFileSync("site/.well-known/agent.json", "utf8"));
+  if (card.version !== "1.1.0") process.exit(5);
 '; then
-  pass "JSON/SARIF validity verified (package.json v1.0.0 0-deps, mcp-configs, schema, agent.json, benchmarks/*)"
+  pass "JSON/SARIF validity verified (VERSION & package.json & agent.json v1.1.0 0-deps, mcp-configs, schema, benchmarks/*)"
 else
   fail "JSON/SARIF validity check failed"
+fi
+
+if node tools/compare_mutation_frameworks.mjs --check; then
+  pass "24-axis multi-level benchmark matrix verified (compare_mutation_frameworks.mjs --check)"
+else
+  fail "24-axis benchmark matrix drift or provenance check failed"
 fi
 
 if cmp -s build/alien-pit.wasm site/alien-pit.wasm && \
@@ -193,8 +203,9 @@ if cmp -s build/alien-pit.wasm site/alien-pit.wasm && \
    cmp -s AGENTS.md site/AGENTS.md && \
    cmp -s skills/alien-pit/SKILL.md site/SKILL.md && \
    cmp -s docs/schema/report-v2.schema.json site/schema/report-v2.schema.json && \
-   cmp -s benchmarks/redteam_hardening_vitals.json site/benchmarks/redteam_hardening_vitals.json; then
-  pass "site/ mirror byte-identity verified (alien-pit.wasm + 6 docs/schemas/vitals)"
+   cmp -s benchmarks/redteam_hardening_vitals.json site/benchmarks/redteam_hardening_vitals.json && \
+   cmp -s benchmarks/mutation_matrix_24axes.json site/benchmarks/mutation_matrix_24axes.json; then
+  pass "site/ mirror byte-identity verified (alien-pit.wasm + 7 docs/schemas/benchmarks)"
 else
   fail "site/ mirror mismatch (run 'make sync-site')"
 fi
@@ -416,13 +427,13 @@ if node -e '
   const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
   if (s.version !== "2.1.0") process.exit(1);
   const run = s.runs && s.runs[0];
-  if (!run || !run.tool || !run.tool.driver || run.tool.driver.version !== "1.0.0" || !Array.isArray(run.tool.driver.rules) || run.tool.driver.rules.length < 1) process.exit(2);
+  if (!run || !run.tool || !run.tool.driver || run.tool.driver.version !== "1.1.0" || !Array.isArray(run.tool.driver.rules) || run.tool.driver.rules.length !== 9) process.exit(2);
   if (!Array.isArray(run.results) || run.results.length < 1) process.exit(3);
   const r = run.results[0];
   const snip = r.locations && r.locations[0] && r.locations[0].physicalLocation && r.locations[0].physicalLocation.region && r.locations[0].physicalLocation.region.snippet;
   if (!snip || typeof snip.text !== "string" || snip.text.length === 0) process.exit(4);
 ' "$E2E_SARIF"; then
-  pass "E2E SARIF 2.1.0 (--sarif): driver v1.0.0, tool.driver.rules and region.snippet.text valid"
+  pass "E2E SARIF 2.1.0 (--sarif): driver v1.1.0, 9 tool.driver.rules and region.snippet.text valid"
 else
   fail "E2E SARIF 2.1.0 validation failed: $(cat "$E2E_SARIF")"
 fi
@@ -473,6 +484,115 @@ if cmp -s "$TMP_DIR/noisy_stage/m.aln" "$TMP_DIR/noisy_stage/m.orig"; then
   pass "Auto-restore: 100%-unviable run restored target byte-for-byte"
 else
   fail "Auto-restore: 100%-unviable run left target modified"
+fi
+
+# 4h. v1.1.0 live E2E: --history-file warm cache + --html XSS-safe line-by-line report
+mkdir -p "$TMP_DIR/hist_html"
+cat <<'EOF' > "$TMP_DIR/hist_html/xss_mod.aln"
+;; XSS probe comment: <script>alert("xss")</script> & 'quote'
+(module xss_mod
+  (export clamp-pos is-pos?)
+  (def clamp-pos ((x i64) (hi i64)) -> i64
+    (if (fx< x 0)
+      0
+      (if (fx> x hi) hi x)))
+  (def is-pos? ((x i64)) -> bool
+    (fx> x 0)))
+EOF
+cp "$TMP_DIR/hist_html/xss_mod.aln" "$TMP_DIR/hist_html/xss_mod.aln.orig"
+
+cat <<'EOF' > "$TMP_DIR/hist_html/test_xss_mod.aln"
+(import xss_mod :as m)
+(def main () -> i64 (!io)
+  (if (and (fx= (m/clamp-pos -5 10) 0)
+           (fx= (m/clamp-pos 5 10) 5)
+           (fx= (m/clamp-pos 15 10) 10)
+           (m/is-pos? 1)
+           (not (m/is-pos? 0))
+           (not (m/is-pos? -1)))
+    0
+    1))
+EOF
+
+HIST_FILE="$TMP_DIR/hist_html/pit-history.json"
+COLD_JSON="$TMP_DIR/hist_html/cold.json"
+WARM_JSON="$TMP_DIR/hist_html/warm.json"
+WARM_HTML="$TMP_DIR/hist_html/report.html"
+
+(cd "$TMP_DIR/hist_html" && "$PIT" run \
+  --target xss_mod.aln \
+  --build-cmd "$ALIEN_BIN -O1 --lib-dir . --file test_xss_mod.aln --link-exe test_xss_mod" \
+  --test-cmd "./test_xss_mod" \
+  --kinds boundary,cond_neg \
+  --history-file "$HIST_FILE" --test-file test_xss_mod.aln \
+  --json-stdout > "$COLD_JSON")
+
+(cd "$TMP_DIR/hist_html" && "$PIT" run \
+  --target xss_mod.aln \
+  --build-cmd "$ALIEN_BIN -O1 --lib-dir . --file test_xss_mod.aln --link-exe test_xss_mod" \
+  --test-cmd "./test_xss_mod" \
+  --kinds boundary,cond_neg \
+  --history-file "$HIST_FILE" --test-file test_xss_mod.aln \
+  --html "$WARM_HTML" \
+  --json-stdout > "$WARM_JSON")
+
+if node -e '
+  const fs = require("node:fs");
+  const cold = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+  const warm = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+  const hist = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
+  const html = fs.readFileSync(process.argv[4], "utf8");
+  if (cold.total < 4 || cold.elapsed_ms <= 0) process.exit(1);
+  if (!Array.isArray(hist.entries) || hist.entries.length !== cold.total) process.exit(2);
+  if (warm.total !== cold.total || warm.killed !== cold.killed || warm.survived !== cold.survived || warm.score_bps !== cold.score_bps) process.exit(3);
+  if (warm.elapsed_ms >= cold.elapsed_ms) process.exit(4);
+  if (!html.includes(`<div class="l">Cache Hits</div><div class="v">${warm.total}</div>`)) process.exit(5);
+' "$COLD_JSON" "$WARM_JSON" "$HIST_FILE" "$WARM_HTML"; then
+  pass "E2E v1.1.0 --history-file + --test-file warm cache (100% cache_hits & exact parity)"
+else
+  fail "E2E v1.1.0 --history-file warm cache check failed"
+fi
+
+if node -e '
+  const fs = require("node:fs");
+  const html = fs.readFileSync(process.argv[1], "utf8");
+  if (!html.startsWith("<!DOCTYPE html>")) process.exit(1);
+  if (!html.includes("<tr class=\"ln-kill\">") || !html.includes("<tr class=\"ln-surv\">")) process.exit(2);
+  if (!html.includes("Cache Hits")) process.exit(3);
+  if (html.includes("<script>alert")) process.exit(4);
+  if (!html.includes("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt; &amp; &#39;quote&#39;")) process.exit(5);
+  if (/cdn\.|unpkg\.com|jsdelivr|fonts\.googleapis|cdnjs\.cloudflare/i.test(html)) process.exit(6);
+' "$WARM_HTML"; then
+  pass "E2E v1.1.0 --html XSS-safe zero-CDN line-by-line report (ln-kill/ln-surv, Cache Hits, escaped <script>)"
+else
+  fail "E2E v1.1.0 --html XSS-safe report check failed"
+fi
+
+# 4i. v1.1.0 live E2E: Pure-Alien Native Binary MCP (`./build/alien-pit mcp`) stdio JSON-RPC 2.0
+NATIVE_MCP_OUT="$TMP_DIR/native_mcp_out.ndjson"
+printf '%s\n%s\n%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"repro","version":"1.1.0"}}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"pit_scan","arguments":{"source":"(def f ((x i64)) -> i64 (if (fx= x 0) 1 x))","kinds":"all"}}}' \
+  | "$PIT" mcp > "$NATIVE_MCP_OUT"
+
+if node -e '
+  const fs = require("node:fs");
+  const lines = fs.readFileSync(process.argv[1], "utf8").trim().split(/\r?\n/);
+  if (lines.length !== 3) process.exit(1);
+  const r1 = JSON.parse(lines[0]);
+  const r2 = JSON.parse(lines[1]);
+  const r3 = JSON.parse(lines[2]);
+  if (r1.id !== 1 || !r1.result || r1.result.serverInfo?.name !== "alien-pit-native-mcp" || r1.result.serverInfo?.version !== "1.1.0") process.exit(2);
+  if (r2.id !== 2 || !Array.isArray(r2.result?.tools) || r2.result.tools.length !== 7) process.exit(3);
+  const txt = r3.result?.content?.[0]?.text || "";
+  const scan = JSON.parse(txt);
+  const kinds = new Set((scan.mutants || []).map((m) => m.kind));
+  if (scan.total < 3 || !kinds.has("eq_neg") || !kinds.has("const_num") || !kinds.has("return_val")) process.exit(4);
+' "$NATIVE_MCP_OUT"; then
+  pass "E2E v1.1.0 native ./build/alien-pit mcp stdio JSON-RPC 2.0 (7 tools, 9-family pit_scan)"
+else
+  fail "E2E v1.1.0 native ./build/alien-pit mcp check failed: $(cat "$NATIVE_MCP_OUT")"
 fi
 
 printf '=== ALIEN-PIT REPRO COMPLETE: %d passed, %d failed ===\n' "$PASSED" "$FAILED"

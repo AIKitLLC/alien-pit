@@ -9,17 +9,42 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..");
 const SERVER_PATH = path.join(REPO_ROOT, "mcp", "server.mjs");
 
-function hasNativePitBin() {
+function resolveNativePitBin() {
   if (process.env.ALIEN_PIT_BIN) {
-    return fs.existsSync(process.env.ALIEN_PIT_BIN);
+    return fs.existsSync(process.env.ALIEN_PIT_BIN)
+      ? process.env.ALIEN_PIT_BIN
+      : null;
   }
   const localBin = path.join(REPO_ROOT, "build", "alien-pit");
-  if (fs.existsSync(localBin)) return true;
+  if (fs.existsSync(localBin)) return localBin;
   const probe = spawnSync("alien-pit", ["version"], { stdio: "ignore" });
-  return probe.status === 0;
+  return probe.status === 0 ? "alien-pit" : null;
 }
 
-const NATIVE_PIT_AVAILABLE = hasNativePitBin();
+function getNativePitVersion(binPath) {
+  if (!binPath) return null;
+  const res = spawnSync(binPath, ["version"], { encoding: "utf8" });
+  if (res.status !== 0 || typeof res.stdout !== "string") return null;
+  const m = /(\d+)\.(\d+)\.(\d+)/.exec(res.stdout);
+  if (!m) return null;
+  return {
+    raw: m[0],
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+  };
+}
+
+function versionAtLeast(v, major, minor, patch = 0) {
+  if (!v) return false;
+  if (v.major !== major) return v.major > major;
+  if (v.minor !== minor) return v.minor > minor;
+  return v.patch >= patch;
+}
+
+const NATIVE_PIT_BIN = resolveNativePitBin();
+const NATIVE_PIT_AVAILABLE = NATIVE_PIT_BIN !== null;
+const NATIVE_PIT_VERSION = getNativePitVersion(NATIVE_PIT_BIN);
 
 let checks = 0;
 function check(label, cond) {
@@ -131,8 +156,8 @@ function validateSchema(rootSchema, schema, value, loc = "$") {
 // Stdio JSON-RPC 2.0 MCP Client Helper
 // ---------------------------------------------------------------------------
 class McpStdioClient {
-  constructor() {
-    this.proc = spawn(process.execPath, [SERVER_PATH], {
+  constructor(command = process.execPath, args = [SERVER_PATH]) {
+    this.proc = spawn(command, args, {
       cwd: REPO_ROOT,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -226,7 +251,7 @@ try {
   });
   checkEq("initialize protocolVersion", initResp.result.protocolVersion, "2024-11-05");
   checkEq("initialize serverInfo.name", initResp.result.serverInfo.name, "alien-pit-mcp");
-  checkEq("initialize serverInfo.version", initResp.result.serverInfo.version, "1.0.0");
+  checkEq("initialize serverInfo.version", initResp.result.serverInfo.version, "1.1.0");
   check("initialize capabilities has tools/resources/prompts",
     Boolean(initResp.result.capabilities.tools && initResp.result.capabilities.resources && initResp.result.capabilities.prompts));
   client.notify("notifications/initialized");
@@ -248,6 +273,18 @@ try {
     "pit_run",
   ]) {
     check(`tools/list contains ${expected}`, toolNames.includes(expected));
+  }
+  const pitRunTool = toolsResp.result.tools.find((t) => t.name === "pit_run");
+  for (const optProp of [
+    "history_file",
+    "test_file",
+    "html_out",
+    "in_process",
+    "file_path",
+    "source",
+  ]) {
+    check(`pit_run schema advertises ${optProp}`,
+      Boolean(pitRunTool.inputSchema.properties && pitRunTool.inputSchema.properties[optProp]));
   }
 
   // 3. resources/list (4 resources) & resources/read
@@ -280,6 +317,82 @@ try {
   const schemaObj = JSON.parse(schemaRead.result.contents[0].text);
   checkEq("schema $schema Draft 2020-12", schemaObj.$schema, "https://json-schema.org/draft/2020-12/schema");
   checkEq("schema mimeType", schemaRead.result.contents[0].mimeType, "application/schema+json");
+  const all9Kinds = [
+    "boundary",
+    "cond_neg",
+    "arith",
+    "bitwise",
+    "bool_const",
+    "branch",
+    "eq_neg",
+    "const_num",
+    "return_val",
+  ];
+  for (const k of all9Kinds) {
+    check(`schema by_kind.properties has ${k}`, Boolean(schemaObj.properties.by_kind.properties[k]));
+    check(`schema mutantKind enum has ${k}`, schemaObj.$defs.mutantKind.enum.includes(k));
+  }
+  check("schema defines optional cache_hits integer >= 0",
+    schemaObj.properties.cache_hits &&
+    schemaObj.properties.cache_hits.type === "integer" &&
+    schemaObj.properties.cache_hits.minimum === 0 &&
+    !schemaObj.required.includes("cache_hits"));
+
+  // Validate a synthetic v1.1.0 report with all 9 by_kind families + cache_hits + new survivor kinds
+  const emptyStats = { total: 0, killed: 0, timeout: 0, survived: 0, unviable: 0, score_bps: 10000 };
+  const v11SyntheticReport = {
+    target: "lib/v11_demo.aln",
+    total: 3,
+    killed: 0,
+    timeout: 0,
+    survived: 3,
+    unviable: 0,
+    equivalent: 0,
+    suppressed: 0,
+    score_bps: 0,
+    threshold_bps: 0,
+    mutation_score_pct: 0,
+    unviable_rate_bps: 0,
+    unviable_rate_pct: 0,
+    all_unviable: false,
+    elapsed_ms: 12,
+    cache_hits: 2,
+    meets_threshold: true,
+    by_kind: {
+      boundary: emptyStats,
+      cond_neg: emptyStats,
+      arith: emptyStats,
+      bitwise: emptyStats,
+      bool_const: emptyStats,
+      branch: emptyStats,
+      eq_neg: { total: 1, killed: 0, timeout: 0, survived: 1, unviable: 0, score_bps: 0 },
+      const_num: { total: 1, killed: 0, timeout: 0, survived: 1, unviable: 0, score_bps: 0 },
+      return_val: { total: 1, killed: 0, timeout: 0, survived: 1, unviable: 0, score_bps: 0 },
+    },
+    baseline: null,
+    survived_mutants: [
+      {
+        id: 1, kind: "eq_neg", line: 2, col: 7, start: 30, end: 39, fn: "is-zero",
+        orig: "(fx= x 0)", repl: "(not (fx= x 0))", source_line: "(if (fx= x 0) t nil)",
+        elapsed_ms: 4, repro_hint: "--lines 2 --kinds eq_neg",
+      },
+      {
+        id: 2, kind: "const_num", line: 3, col: 15, start: 60, end: 61, fn: "pick",
+        orig: "0", repl: "1", source_line: "(b (fx+ x 0)))",
+        elapsed_ms: 4, repro_hint: "--lines 3 --kinds const_num",
+      },
+      {
+        id: 3, kind: "return_val", line: 4, col: 30, start: 90, end: 99, fn: "rv-i64",
+        orig: "(fx+ x 2)", repl: "0", source_line: "(def rv-i64 ((x i64)) -> i64 (fx+ x 2))",
+        elapsed_ms: 4, repro_hint: "--lines 4 --kinds return_val",
+      },
+    ],
+  };
+  const v11SchemaErrs = validateSchema(schemaObj, schemaObj, v11SyntheticReport);
+  checkEq(`v1.1.0 9-family report conforms to report-v2.schema.json (${v11SchemaErrs.join("; ")})`,
+    v11SchemaErrs.length, 0);
+  const badCacheReport = { ...v11SyntheticReport, cache_hits: -1 };
+  check("schema rejects negative cache_hits", validateSchema(schemaObj, schemaObj, badCacheReport).length > 0);
 
   // 4. prompts/list (2 prompts) & prompts/get
   const promptsResp = await client.request("prompts/list");
@@ -328,6 +441,56 @@ try {
   check("pit_scan kinds=[boundary] non-empty", scanKinds.data.total >= 2);
   check("pit_scan kinds=[boundary] all boundary",
     scanKinds.data.mutants.every((m) => m.kind === "boundary"));
+
+  // 5b. pit_scan v1.1.0 3 new families (eq_neg, const_num, return_val) + standard/strong/all presets
+  const v11Sample =
+    "(def is-zero ((x i64)) -> bool\n" +
+    "  (if (fx= x 0) t nil))\n" +
+    "(def pick ((tup (tuple i64 i64)) (x i64)) -> i64\n" +
+    "  (let ((a (at tup 0))\n" +
+    "        (b (fx+ x 0)))\n" +
+    "    (fx+ a b)))\n" +
+    '(def greet ((s str)) -> str (cat s "!"))\n' +
+    "(def finish ((sb !strbuf)) -> str (strbuf-to-str sb))\n";
+
+  const scanV11 = await client.callTool("pit_scan", {
+    source: v11Sample,
+    kinds: ["strong"],
+  });
+  check("pit_scan v1.1.0 strong succeeds", !scanV11.isError);
+  check("pit_scan discovers eq_neg (fx= x 0) -> (not (fx= x 0))",
+    scanV11.data.mutants.some(
+      (m) => m.kind === "eq_neg" && m.orig === "(fx= x 0)" && m.repl === "(not (fx= x 0))"
+    ));
+  check("pit_scan discovers const_num 0 -> 1 on line 5 and skips (at tup 0) on line 4",
+    scanV11.data.mutants.some(
+      (m) => m.kind === "const_num" && m.line === 5 && m.orig === "0" && m.repl === "1"
+    ) && !scanV11.data.mutants.some((m) => m.kind === "const_num" && m.line === 4));
+  check("pit_scan discovers return_val (0 / \"\" / nil) and skips linear !strbuf",
+    scanV11.data.mutants.some((m) => m.kind === "return_val" && m.fn === "is-zero" && m.repl === "nil") &&
+    scanV11.data.mutants.some((m) => m.kind === "return_val" && m.fn === "pick" && m.repl === "0") &&
+    scanV11.data.mutants.some((m) => m.kind === "return_val" && m.fn === "greet" && m.repl === '""') &&
+    !scanV11.data.mutants.some((m) => m.kind === "return_val" && m.fn === "finish"));
+
+  const scanStd = await client.callTool("pit_scan", {
+    source: v11Sample,
+    kinds: ["standard"],
+  });
+  check("pit_scan kinds=[standard] excludes eq_neg/const_num/return_val",
+    !scanStd.isError &&
+    scanStd.data.mutants.every((m) => !["eq_neg", "const_num", "return_val"].includes(m.kind)) &&
+    scanStd.data.total < scanV11.data.total);
+
+  const scanNew3 = await client.callTool("pit_scan", {
+    source: v11Sample,
+    kinds: ["eq_neg", "const_num", "return_val"],
+  });
+  check("pit_scan kinds=[eq_neg,const_num,return_val] returns all 3 new families",
+    !scanNew3.isError &&
+    scanNew3.data.mutants.some((m) => m.kind === "eq_neg") &&
+    scanNew3.data.mutants.some((m) => m.kind === "const_num") &&
+    scanNew3.data.mutants.some((m) => m.kind === "return_val") &&
+    scanNew3.data.mutants.every((m) => ["eq_neg", "const_num", "return_val"].includes(m.kind)));
 
   // 6. pit_scan_diff: matching suffix + non-matching bar_demo.aln suffix collision guard
   const matchDiff =
@@ -509,12 +672,51 @@ try {
   checkEq(`demo_alien_candle_ac_shape.json conforms to report-v2.schema.json (${candleErrs.slice(0, 3).join("; ")})`,
     candleErrs.length, 0);
 
-  // 14. Validate docs/mcp-configs.json parses cleanly and has all 5 clients
+  // 14. Validate docs/mcp-configs.json parses cleanly and has BOTH native_binary & WASM configs for all 5 clients
   const mcpCfgs = JSON.parse(
     fs.readFileSync(path.join(REPO_ROOT, "docs", "mcp-configs.json"), "utf8")
   );
   for (const c of ["claude_code", "antigravity", "cursor", "codex", "windsurf"]) {
-    check(`mcp-configs.json includes ${c}`, Boolean(mcpCfgs.clients && mcpCfgs.clients[c]));
+    const entry = mcpCfgs.clients && mcpCfgs.clients[c];
+    check(`mcp-configs.json includes ${c}`, Boolean(entry));
+    check(`mcp-configs.json ${c} includes native_binary (alien-pit mcp)`,
+      Boolean(entry && entry.native_binary));
+    check(`mcp-configs.json ${c} includes WASM npx & local`,
+      Boolean(entry && entry.npx && entry.local));
+  }
+
+  // 14b. Native Pure-Alien Binary MCP (`build/alien-pit mcp`) stdio JSON-RPC 2.0 check when version >= 1.1.0
+  let nativeMcpStatus = "skip";
+  if (NATIVE_PIT_AVAILABLE && versionAtLeast(NATIVE_PIT_VERSION, 1, 1, 0)) {
+    const nativeClient = new McpStdioClient(NATIVE_PIT_BIN, ["mcp"]);
+    try {
+      const nInit = await nativeClient.request("initialize", {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "test-native-mcp", version: "1.1.0" },
+      });
+      checkEq("native mcp initialize protocolVersion", nInit.result.protocolVersion, "2024-11-05");
+      checkEq("native mcp serverInfo.version", nInit.result.serverInfo.version, "1.1.0");
+      nativeClient.notify("notifications/initialized");
+
+      const nPing = await nativeClient.request("ping");
+      checkEq("native mcp ping returns {}", JSON.stringify(nPing.result), "{}");
+
+      const nTools = await nativeClient.request("tools/list");
+      const nToolNames = nTools.result.tools.map((t) => t.name);
+      check("native mcp tools/list advertises pit_scan & pit_run",
+        nToolNames.includes("pit_scan") && nToolNames.includes("pit_run"));
+
+      const nScan = await nativeClient.callTool("pit_scan", { source: v11Sample });
+      check("native mcp pit_scan succeeds", !nScan.isError);
+      check("native mcp pit_scan discovers eq_neg, const_num, return_val",
+        nScan.data.mutants.some((m) => m.kind === "eq_neg") &&
+        nScan.data.mutants.some((m) => m.kind === "const_num") &&
+        nScan.data.mutants.some((m) => m.kind === "return_val"));
+      nativeMcpStatus = "live";
+    } finally {
+      await nativeClient.close();
+    }
   }
 
   // 15. Verify Content-Length framing support on a fresh server invocation (shebang ./mcp/server.mjs)
@@ -535,12 +737,14 @@ try {
   check("Content-Length framing replies with Content-Length header & id=42",
     clOut.startsWith("Content-Length:") && clOut.includes('"id":42') && clOut.includes('"result":{}'));
 
-  // 16. Verify 0 host home path leaks across all 6 owned files
+  // 16. Verify 0 host home path leaks across all 8 owned files
   const leakNeedle = "/" + "Users" + "/";
   const ownedFiles = [
     "package.json",
     "mcp/server.mjs",
     "tests/test_mcp.mjs",
+    "tests/test_cabi.c",
+    "tests/test_wasm.mjs",
     "skills/alien-pit/SKILL.md",
     "docs/schema/report-v2.schema.json",
     "docs/mcp-configs.json",
@@ -551,7 +755,7 @@ try {
   }
 
   console.log(
-    `ALIEN_PIT_MCP PASS: ${checks} checks, 7 tools, 4 resources, 2 prompts, ${NATIVE_PIT_AVAILABLE ? "native-cli=live" : "native-cli=graceful-skip"}, 100x rapid scan (${dt.toFixed(1)}ms), schema & benchmarks valid`
+    `ALIEN_PIT_MCP PASS: ${checks} checks, 7 tools, 4 resources, 2 prompts, ${NATIVE_PIT_AVAILABLE ? "native-cli=live" : "native-cli=graceful-skip"}, native-mcp=${nativeMcpStatus}, 100x rapid scan (${dt.toFixed(1)}ms), schema & benchmarks valid`
   );
 } finally {
   await client.close();

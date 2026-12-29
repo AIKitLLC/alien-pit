@@ -1,0 +1,3878 @@
+{
+  "schema_version": "1.1.0",
+  "matrix_id": "alien-pit-24axis-competitor-matrix-v1.1.0",
+  "subject": {
+    "id": "alien_pit",
+    "name": "alien-pit v1.1.0",
+    "version": "1.1.0",
+    "language": "Alien",
+    "category": "mutation_testing"
+  },
+  "dimensions": {
+    "tools": 11,
+    "pillars": 5,
+    "axes": 24,
+    "profiles": 4,
+    "total_cells": 264
+  },
+  "provenance_legend": {
+    "M": "Measured locally on alien-pit (repo benchmarks, corpus compiles, test suites, WASM/binary measurements).",
+    "S": "Spec/source verified directly in this repository (alien-pit source, JSON Schema, C-ABI header, MCP server, workflows).",
+    "R": "Publicly documented competitor capability (external official docs/manuals/release notes — NOT a local competitor benchmark run)."
+  },
+  "provenance_counts": {
+    "M": 14,
+    "S": 10,
+    "R": 240,
+    "total_cells": 264,
+    "by_tool": {
+      "alien_pit": {
+        "M": 14,
+        "S": 10,
+        "R": 0,
+        "total": 24
+      },
+      "pitest": {
+        "M": 0,
+        "S": 0,
+        "R": 24,
+        "total": 24
+      },
+      "stryker_js": {
+        "M": 0,
+        "S": 0,
+        "R": 24,
+        "total": 24
+      },
+      "stryker_net": {
+        "M": 0,
+        "S": 0,
+        "R": 24,
+        "total": 24
+      },
+      "cargo_mutants": {
+        "M": 0,
+        "S": 0,
+        "R": 24,
+        "total": 24
+      },
+      "mull": {
+        "M": 0,
+        "S": 0,
+        "R": 24,
+        "total": 24
+      },
+      "mutmut": {
+        "M": 0,
+        "S": 0,
+        "R": 24,
+        "total": 24
+      },
+      "cosmic_ray": {
+        "M": 0,
+        "S": 0,
+        "R": 24,
+        "total": 24
+      },
+      "gremlins": {
+        "M": 0,
+        "S": 0,
+        "R": 24,
+        "total": 24
+      },
+      "junit5_jacoco": {
+        "M": 0,
+        "S": 0,
+        "R": 24,
+        "total": 24
+      },
+      "vitest_v8": {
+        "M": 0,
+        "S": 0,
+        "R": 24,
+        "total": 24
+      }
+    }
+  },
+  "local_grounding": {
+    "source_files": [
+      "benchmarks/redteam_hardening_vitals.json",
+      "benchmarks/self_mutation_pit_core.json",
+      "benchmarks/dllm_hotspot_scan.json"
+    ],
+    "v1_1_mutator_families": [
+      "boundary",
+      "cond_neg",
+      "arith",
+      "bitwise",
+      "bool_const",
+      "branch",
+      "eq_neg",
+      "const_num",
+      "return_val"
+    ],
+    "corpus_63_files_schemata_v1_1": {
+      "passed": 63,
+      "failed": 0,
+      "total": 63,
+      "pass_rate_pct": 100,
+      "breakdown": {
+        "alien_pit": "4/4",
+        "dllm_alien": "23/23",
+        "alien_candle_lib": "33/33",
+        "alien_candle_src": "3/3"
+      },
+      "v1_1_9family_total_mutants": 43346,
+      "v1_1_isolated_new_family_compiles_passed": 252,
+      "v1_1_isolated_new_family_compiles_total": 252,
+      "v1_1_by_kind_counts": {
+        "boundary": 4849,
+        "cond_neg": 6460,
+        "arith": 7306,
+        "bitwise": 986,
+        "bool_const": 1081,
+        "branch": 6572,
+        "eq_neg": 3701,
+        "const_num": 10693,
+        "return_val": 1698
+      }
+    },
+    "self_mutation_pit_core": {
+      "target": "lib/pit_core.aln",
+      "total": 702,
+      "killed": 370,
+      "timeout": 10,
+      "survived": 322,
+      "unviable": 0,
+      "score_bps": 5413,
+      "mutation_score_pct": 54.13,
+      "elapsed_ms": 137795
+    },
+    "dllm_hotspot_scan": {
+      "root": "src/dllm",
+      "total_files": 21,
+      "total_mutants": 9331,
+      "elapsed_ms": 57
+    },
+    "schemata_math_mod": {
+      "target": "math_mod.aln",
+      "families_covered": 6,
+      "total": 22,
+      "killed": 20,
+      "survived": 2,
+      "unviable": 0,
+      "score_bps": 9090,
+      "mutation_score_pct": 90.9,
+      "sequential_compiles": 22,
+      "sequential_ms": 7266,
+      "schemata_compiles": 2,
+      "schemata_waves": [
+        16,
+        6
+      ],
+      "schemata_unschematable": 0,
+      "schemata_ms": 1226,
+      "speedup_x": 5.93,
+      "diff_u_parity_exact": true,
+      "sarif_artifact": "benchmarks/bench_schemata_math.sarif"
+    },
+    "parallel_staging_ac_shape": {
+      "target": "lib/ac_shape.aln",
+      "mutants": 16,
+      "score_bps": 8125,
+      "sequential_jobs1_ms": 18427,
+      "parallel_no_default_excludes_ms": 12164,
+      "parallel_default_excludes_ms": 6397,
+      "speedup_vs_sequential_x": 2.88,
+      "speedup_vs_unexcluded_staging_x": 1.9
+    },
+    "alien_candle_ac_shape_full": {
+      "total": 73,
+      "unviable": 0,
+      "score_bps": 5479,
+      "elapsed_ms": 25853
+    },
+    "complexity_and_stack_safety": {
+      "nested_if_D8000": {
+        "before_ms": 3544.3,
+        "after_ms": 8,
+        "speedup_x": 443
+      },
+      "pure_parens_D40000": {
+        "before_ms": ">15000 (TIMEOUT)",
+        "after_ms": 12,
+        "speedup_x": ">1250"
+      },
+      "wasm_pure_parens": {
+        "before": "RuntimeError: unreachable trap at D=500",
+        "after_D500_ms": 2.66,
+        "after_D5000_ms": 12.34,
+        "after_D20000_ms": 30.63,
+        "traps": 0
+      },
+      "unified_diff_L8000": {
+        "before_ms": 318.6,
+        "after_ms": 4,
+        "speedup_x": 79.65
+      },
+      "filter_lines_M9000_L8000": {
+        "before_ms": 738.9,
+        "after_ms": 5,
+        "speedup_x": 147.78
+      }
+    },
+    "wasm_v1_1_vitals": {
+      "artifact": "build/alien-pit.wasm",
+      "raw_bytes": 77457,
+      "raw_kib": 75.64,
+      "gzip9_bytes": 32752,
+      "gzip9_kib": 31.98,
+      "budget_kib": 128,
+      "host_imports": 0,
+      "traps": 0,
+      "reuse_500x_delta_kib": 0,
+      "checks_passed": 83
+    },
+    "cabi_v2_vitals": {
+      "abi_version": 2,
+      "symbols": 7,
+      "strict_c99_passed": 72,
+      "asan_ubsan_passed": 72,
+      "asan_ubsan_errors": 0
+    }
+  },
+  "pillars": [
+    {
+      "id": "P1",
+      "name": "Mutation Depth & Language Correctness",
+      "short_name": "Mutation Depth",
+      "description": "Breadth of core and advanced mutators, real-corpus compile viability, semantic/type/macro awareness, equivalent-mutant suppression, and timeout/restore safety.",
+      "axes": [
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A06"
+      ],
+      "balanced_weight_pct": 24,
+      "balanced_weight_bps": 2400
+    },
+    {
+      "id": "P2",
+      "name": "Execution Speed & Incrementalism",
+      "short_name": "Speed & Incremental",
+      "description": "Mutant Schemata / bytecode instrumentation speedup, parallel workspace isolation, git-diff PR scoping, incremental history caching, per-test coverage selection, and adversarial O(N log N) scaling.",
+      "axes": [
+        "A07",
+        "A08",
+        "A09",
+        "A10",
+        "A11",
+        "A12"
+      ],
+      "balanced_weight_pct": 22,
+      "balanced_weight_bps": 2200
+    },
+    {
+      "id": "P3",
+      "name": "Agentic Development Environment (ADE) Readiness",
+      "short_name": "Agentic DX / ADE",
+      "description": "First-party MCP servers, strict machine-readable JSON Schema contracts, agent discovery bundles, deterministic CI ratchet exit codes, and single-survivor closed-loop re-verification.",
+      "axes": [
+        "A13",
+        "A14",
+        "A15",
+        "A16",
+        "A17"
+      ],
+      "balanced_weight_pct": 22,
+      "balanced_weight_bps": 2200
+    },
+    {
+      "id": "P4",
+      "name": "Portability, Purity & Security",
+      "short_name": "Portability & Security",
+      "description": "Zero-dependency footprint and cold-start speed, offline zero-import WASM browser/edge execution, embeddable C-ABI libraries, and sandbox/sanitizer hardening.",
+      "axes": [
+        "A18",
+        "A19",
+        "A20",
+        "A21"
+      ],
+      "balanced_weight_pct": 16,
+      "balanced_weight_bps": 1600
+    },
+    {
+      "id": "P5",
+      "name": "Reporting, CI/CD & Ecosystem Maturity",
+      "short_name": "Reporting & Maturity",
+      "description": "CI/CD & SARIF 2.1.0 code scanning integration, human visual HTML/Markdown reporting, and real-world multi-language ecosystem maturity & battle-tested adoption.",
+      "axes": [
+        "A22",
+        "A23",
+        "A24"
+      ],
+      "balanced_weight_pct": 16,
+      "balanced_weight_bps": 1600
+    }
+  ],
+  "axes": [
+    {
+      "id": "A01",
+      "pillar_id": "P1",
+      "name": "Core Mutator Breadth",
+      "short_name": "Core Mutators",
+      "description": "Coverage of core operator families: boundary, conditional negation, arithmetic, bitwise, boolean constants, and branch forcing.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A02",
+      "pillar_id": "P1",
+      "name": "Advanced Mutators",
+      "short_name": "Advanced Mutators",
+      "description": "Higher-order mutators: equality negation, numeric/literal constants, return-value replacement, void-call removal, OO/LINQ/match/async transforms.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A03",
+      "pillar_id": "P1",
+      "name": "Real-Corpus Compile Viability",
+      "short_name": "Compile Viability",
+      "description": "1 - unviable_rate on real multi-repo codebases (avoiding broken syntax/type-error mutants that waste CI cycles or hide weak tests).",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A04",
+      "pillar_id": "P1",
+      "name": "Type/Contract/Macro Semantics Awareness",
+      "short_name": "Semantic Awareness",
+      "description": "Respects type narrowing, macros/metaprogramming, formal contracts (requires/ensures/invariant), linear resources, and generics.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A05",
+      "pillar_id": "P1",
+      "name": "Equivalent-Mutant Suppression & Scoped Ignores",
+      "short_name": "Suppression & Ignores",
+      "description": "Inline scoped ignore directives (e.g., `; pit:ignore[kind]`, annotations/pragmas) and equivalent-mutant filtering with explicit accounting.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A06",
+      "pillar_id": "P1",
+      "name": "Infinite-Loop Timeout, Process-Group Kill & Auto-Restore Safety",
+      "short_name": "Timeout & Restore",
+      "description": "Reliable infinite-loop termination (process-group kill / worker recycle) and zero working-tree corruption on crash or Ctrl-C.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A07",
+      "pillar_id": "P2",
+      "name": "1-Compile Mutant Schemata / Bytecode Instrumentation Speedup",
+      "short_name": "Schemata / Bytecode",
+      "description": "Eliminates per-mutant recompilation via Mutant Schemata, bytecode hot-swap, or compiler IR instrumentation.",
+      "balanced_weight_pct": 5,
+      "balanced_weight_bps": 500
+    },
+    {
+      "id": "A08",
+      "pillar_id": "P2",
+      "name": "Parallel Execution & Workspace Isolation",
+      "short_name": "Parallel & Isolation",
+      "description": "Multi-worker parallelism, excluded/CoW staging or sandboxed workers, and horizontal CI sharding / distributed queues.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A09",
+      "pillar_id": "P2",
+      "name": "Git-Diff / PR Incremental Mutation",
+      "short_name": "Git-Diff / PR Scope",
+      "description": "First-class unified-diff / git-ref targeting (`--diff-base`, `--since`, `--in-diff`) to mutate only PR-touched lines.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A10",
+      "pillar_id": "P2",
+      "name": "Incremental History Cache",
+      "short_name": "History Cache",
+      "description": "Content-hash outcome caching across CI runs to skip unchanged mutants when neither target logic nor test suite changed.",
+      "balanced_weight_pct": 3,
+      "balanced_weight_bps": 300
+    },
+    {
+      "id": "A11",
+      "pillar_id": "P2",
+      "name": "Per-Test Coverage Selection & In-Process Execution",
+      "short_name": "Per-Test Coverage",
+      "description": "Automatic per-test line-coverage matrix to run only covering tests plus low-overhead in-process mutant execution.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A12",
+      "pillar_id": "P2",
+      "name": "Algorithmic Complexity & Adversarial Scale",
+      "short_name": "O(N log N) Scale",
+      "description": "Linear / O(N log N) parsing, filtering, and reporting resilient to deeply nested or adversarial inputs (no quadratic DoS or stack overflow).",
+      "balanced_weight_pct": 2,
+      "balanced_weight_bps": 200
+    },
+    {
+      "id": "A13",
+      "pillar_id": "P3",
+      "name": "Native MCP Server",
+      "short_name": "Native MCP Server",
+      "description": "First-party Model Context Protocol server exposing tools, resources, prompts, token-saving field projection, and zero-overhead native/WASM execution.",
+      "balanced_weight_pct": 6,
+      "balanced_weight_bps": 600
+    },
+    {
+      "id": "A14",
+      "pillar_id": "P3",
+      "name": "Machine-Readable Contract",
+      "short_name": "JSON Schema Contract",
+      "description": "Versioned JSON Schema (Draft 2020-12) report contract with `source_line`, `repro_hint`, `by_kind`, unviable accounting, and deterministic ordering.",
+      "balanced_weight_pct": 5,
+      "balanced_weight_bps": 500
+    },
+    {
+      "id": "A15",
+      "pillar_id": "P3",
+      "name": "Agent Discovery & Playbooks",
+      "short_name": "Agent Discovery",
+      "description": "First-party `llms.txt`, `llms-full.txt`, `AGENTS.md`, `CLAUDE.md`, `SKILL.md`, `.well-known/agent.json`, and copy-paste ADE configs.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A16",
+      "pillar_id": "P3",
+      "name": "Deterministic Exit Codes & Baseline Ratchet Gating",
+      "short_name": "Ratchet & Exit Codes",
+      "description": "Strict `0/1/2` exit taxonomy, threshold gates, `--baseline` + `--max-drop-bps` regression ratchet, and fail-closed `all_unviable` protection.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A17",
+      "pillar_id": "P3",
+      "name": "Single-Survivor Closed-Loop Re-Verification UX & Latency",
+      "short_name": "Survivor Re-Verify",
+      "description": "Fast, copy-pasteable single-survivor reproduction (`repro_hint`, line/kind/ID targeting) for tight human/agent test-strengthening loops.",
+      "balanced_weight_pct": 3,
+      "balanced_weight_bps": 300
+    },
+    {
+      "id": "A18",
+      "pillar_id": "P4",
+      "name": "Zero-Dependency Footprint & Cold-Start Latency",
+      "short_name": "Zero-Dep & Cold-Start",
+      "description": "Minimal runtime/toolchain dependencies, compact native/WASM binary footprint, and sub-10 ms cold-start CLI responsiveness.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A19",
+      "pillar_id": "P4",
+      "name": "Offline Browser / Edge Execution",
+      "short_name": "Offline WASM / Edge",
+      "description": "Zero-import WebAssembly (< 128 KiB) executing offline in browser playgrounds and edge runtimes with zero host imports or traps.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A20",
+      "pillar_id": "P4",
+      "name": "Embeddable Multi-Language Library / C-ABI",
+      "short_name": "Embeddable C-ABI",
+      "description": "Stable C99 C-ABI static/shared library verified under strict C99 and ASan/UBSan for embedding in C, Rust, Go, Swift, or Python hosts.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A21",
+      "pillar_id": "P4",
+      "name": "Security & Sandbox Hardening",
+      "short_name": "Security & Hardening",
+      "description": "Capability isolation (`--caps none`), zero-import WASM, sanitizer cleanliness, XSS escaping, shell/git flag injection guards, symlink/pipe safety.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A22",
+      "pillar_id": "P5",
+      "name": "CI/CD & Code Scanning Standards",
+      "short_name": "CI/CD & SARIF 2.1.0",
+      "description": "First-class SARIF 2.1.0 with rules & code snippets, GitHub Actions / GitLab / Code Scanning upload, and CI dashboards.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A23",
+      "pillar_id": "P5",
+      "name": "Human Visual Reports",
+      "short_name": "Visual HTML Reports",
+      "description": "Annotated line-by-line HTML source reports (killed/survived/untouched), interactive dashboards, Markdown summaries, and hotspot rankings.",
+      "balanced_weight_pct": 4,
+      "balanced_weight_bps": 400
+    },
+    {
+      "id": "A24",
+      "pillar_id": "P5",
+      "name": "Ecosystem Maturity, Multi-Language Adoption & Battle-Tested Community",
+      "short_name": "Ecosystem Maturity",
+      "description": "Years in production, enterprise adoption, community plugins, StackOverflow/book ecosystem, and mainstream language reach.",
+      "balanced_weight_pct": 8,
+      "balanced_weight_bps": 800
+    }
+  ],
+  "profile_order": [
+    "balanced_24axes",
+    "agentic_ade",
+    "enterprise_mainstream_ci",
+    "edge_security_embedded"
+  ],
+  "profiles": {
+    "balanced_24axes": {
+      "id": "balanced_24axes",
+      "name": "Balanced 24-Axis Benchmark",
+      "description": "Reference multi-pillar weights balancing Mutation Depth (24%), Speed & Incrementalism (22%), Agentic DX / ADE (22%), Portability & Security (16%), and Reporting & Maturity (16%).",
+      "weight_sum_bps": 10000,
+      "weight_sum_pct": 100,
+      "pillar_weights_pct": {
+        "P1": 24,
+        "P2": 22,
+        "P3": 22,
+        "P4": 16,
+        "P5": 16
+      },
+      "pillar_weights_bps": {
+        "P1": 2400,
+        "P2": 2200,
+        "P3": 2200,
+        "P4": 1600,
+        "P5": 1600
+      },
+      "axis_weights_pct": {
+        "A01": 4,
+        "A02": 4,
+        "A03": 4,
+        "A04": 4,
+        "A05": 4,
+        "A06": 4,
+        "A07": 5,
+        "A08": 4,
+        "A09": 4,
+        "A10": 3,
+        "A11": 4,
+        "A12": 2,
+        "A13": 6,
+        "A14": 5,
+        "A15": 4,
+        "A16": 4,
+        "A17": 3,
+        "A18": 4,
+        "A19": 4,
+        "A20": 4,
+        "A21": 4,
+        "A22": 4,
+        "A23": 4,
+        "A24": 8
+      },
+      "axis_weights_bps": {
+        "A01": 400,
+        "A02": 400,
+        "A03": 400,
+        "A04": 400,
+        "A05": 400,
+        "A06": 400,
+        "A07": 500,
+        "A08": 400,
+        "A09": 400,
+        "A10": 300,
+        "A11": 400,
+        "A12": 200,
+        "A13": 600,
+        "A14": 500,
+        "A15": 400,
+        "A16": 400,
+        "A17": 300,
+        "A18": 400,
+        "A19": 400,
+        "A20": 400,
+        "A21": 400,
+        "A22": 400,
+        "A23": 400,
+        "A24": 800
+      },
+      "rankings": [
+        {
+          "rank": 1,
+          "tool_id": "alien_pit",
+          "name": "alien-pit v1.1.0",
+          "language": "Alien",
+          "category": "mutation_testing",
+          "weighted_score": 86.88,
+          "weighted_score_bps": 8688,
+          "pillar_contributions": {
+            "P1": 21.6,
+            "P2": 18.8,
+            "P3": 21.2,
+            "P4": 15.44,
+            "P5": 9.84
+          },
+          "pillar_scores": {
+            "P1": 90,
+            "P2": 85.45,
+            "P3": 96.36,
+            "P4": 96.5,
+            "P5": 61.5
+          },
+          "delta_vs_leader": 0,
+          "delta_vs_alien_pit": 0
+        },
+        {
+          "rank": 2,
+          "tool_id": "stryker_js",
+          "name": "StrykerJS 8+",
+          "language": "JavaScript / TypeScript",
+          "category": "mutation_testing",
+          "weighted_score": 73.87,
+          "weighted_score_bps": 7387,
+          "pillar_contributions": {
+            "P1": 21.8,
+            "P2": 19.85,
+            "P3": 10.3,
+            "P4": 7.04,
+            "P5": 14.88
+          },
+          "pillar_scores": {
+            "P1": 90.83,
+            "P2": 90.23,
+            "P3": 46.82,
+            "P4": 44,
+            "P5": 93
+          },
+          "delta_vs_leader": -13.01,
+          "delta_vs_alien_pit": -13.01
+        },
+        {
+          "rank": 3,
+          "tool_id": "stryker_net",
+          "name": "Stryker.NET 4+",
+          "language": "C# / .NET",
+          "category": "mutation_testing",
+          "weighted_score": 72.01,
+          "weighted_score_bps": 7201,
+          "pillar_contributions": {
+            "P1": 21.48,
+            "P2": 19.49,
+            "P3": 10.08,
+            "P4": 6.88,
+            "P5": 14.08
+          },
+          "pillar_scores": {
+            "P1": 89.5,
+            "P2": 88.59,
+            "P3": 45.82,
+            "P4": 43,
+            "P5": 88
+          },
+          "delta_vs_leader": -14.87,
+          "delta_vs_alien_pit": -14.87
+        },
+        {
+          "rank": 4,
+          "tool_id": "pitest",
+          "name": "PITest 1.17+",
+          "language": "Java / JVM",
+          "category": "mutation_testing",
+          "weighted_score": 71.89,
+          "weighted_score_bps": 7189,
+          "pillar_contributions": {
+            "P1": 21.88,
+            "P2": 19.85,
+            "P3": 9.28,
+            "P4": 6.16,
+            "P5": 14.72
+          },
+          "pillar_scores": {
+            "P1": 91.17,
+            "P2": 90.23,
+            "P3": 42.18,
+            "P4": 38.5,
+            "P5": 92
+          },
+          "delta_vs_leader": -14.99,
+          "delta_vs_alien_pit": -14.99
+        },
+        {
+          "rank": 5,
+          "tool_id": "mull",
+          "name": "Mull 0.22+",
+          "language": "C / C++",
+          "category": "mutation_testing",
+          "weighted_score": 63.21,
+          "weighted_score_bps": 6321,
+          "pillar_contributions": {
+            "P1": 20,
+            "P2": 16.87,
+            "P3": 8.9,
+            "P4": 6.16,
+            "P5": 11.28
+          },
+          "pillar_scores": {
+            "P1": 83.33,
+            "P2": 76.68,
+            "P3": 40.45,
+            "P4": 38.5,
+            "P5": 70.5
+          },
+          "delta_vs_leader": -23.67,
+          "delta_vs_alien_pit": -23.67
+        },
+        {
+          "rank": 6,
+          "tool_id": "cargo_mutants",
+          "name": "cargo-mutants 25+",
+          "language": "Rust",
+          "category": "mutation_testing",
+          "weighted_score": 63,
+          "weighted_score_bps": 6300,
+          "pillar_contributions": {
+            "P1": 20.16,
+            "P2": 13.56,
+            "P3": 10.2,
+            "P4": 7.32,
+            "P5": 11.76
+          },
+          "pillar_scores": {
+            "P1": 84,
+            "P2": 61.64,
+            "P3": 46.36,
+            "P4": 45.75,
+            "P5": 73.5
+          },
+          "delta_vs_leader": -23.88,
+          "delta_vs_alien_pit": -23.88
+        },
+        {
+          "rank": 7,
+          "tool_id": "mutmut",
+          "name": "Mutmut 3+",
+          "language": "Python",
+          "category": "mutation_testing",
+          "weighted_score": 59.96,
+          "weighted_score_bps": 5996,
+          "pillar_contributions": {
+            "P1": 18.56,
+            "P2": 16.06,
+            "P3": 8.46,
+            "P4": 5.76,
+            "P5": 11.12
+          },
+          "pillar_scores": {
+            "P1": 77.33,
+            "P2": 73,
+            "P3": 38.45,
+            "P4": 36,
+            "P5": 69.5
+          },
+          "delta_vs_leader": -26.92,
+          "delta_vs_alien_pit": -26.92
+        },
+        {
+          "rank": 8,
+          "tool_id": "gremlins",
+          "name": "gremlins 0.5+",
+          "language": "Go",
+          "category": "mutation_testing",
+          "weighted_score": 56.78,
+          "weighted_score_bps": 5678,
+          "pillar_contributions": {
+            "P1": 17.44,
+            "P2": 13.44,
+            "P3": 8.7,
+            "P4": 7.6,
+            "P5": 9.6
+          },
+          "pillar_scores": {
+            "P1": 72.67,
+            "P2": 61.09,
+            "P3": 39.55,
+            "P4": 47.5,
+            "P5": 60
+          },
+          "delta_vs_leader": -30.1,
+          "delta_vs_alien_pit": -30.1
+        },
+        {
+          "rank": 9,
+          "tool_id": "cosmic_ray",
+          "name": "Cosmic Ray 8+",
+          "language": "Python",
+          "category": "mutation_testing",
+          "weighted_score": 54.57,
+          "weighted_score_bps": 5457,
+          "pillar_contributions": {
+            "P1": 17.36,
+            "P2": 13.41,
+            "P3": 8.2,
+            "P4": 5.68,
+            "P5": 9.92
+          },
+          "pillar_scores": {
+            "P1": 72.33,
+            "P2": 60.95,
+            "P3": 37.27,
+            "P4": 35.5,
+            "P5": 62
+          },
+          "delta_vs_leader": -32.31,
+          "delta_vs_alien_pit": -32.31
+        },
+        {
+          "rank": 10,
+          "tool_id": "vitest_v8",
+          "name": "Vitest + v8 Coverage",
+          "language": "JavaScript / TypeScript",
+          "category": "coverage_baseline",
+          "weighted_score": 48.94,
+          "weighted_score_bps": 4894,
+          "pillar_contributions": {
+            "P1": 3.72,
+            "P2": 15.02,
+            "P3": 7.88,
+            "P4": 7.68,
+            "P5": 14.64
+          },
+          "pillar_scores": {
+            "P1": 15.5,
+            "P2": 68.27,
+            "P3": 35.82,
+            "P4": 48,
+            "P5": 91.5
+          },
+          "delta_vs_leader": -37.94,
+          "delta_vs_alien_pit": -37.94
+        },
+        {
+          "rank": 11,
+          "tool_id": "junit5_jacoco",
+          "name": "JUnit 5 + JaCoCo",
+          "language": "Java / JVM",
+          "category": "coverage_baseline",
+          "weighted_score": 45.72,
+          "weighted_score_bps": 4572,
+          "pillar_contributions": {
+            "P1": 3.72,
+            "P2": 13.76,
+            "P3": 7.2,
+            "P4": 6,
+            "P5": 15.04
+          },
+          "pillar_scores": {
+            "P1": 15.5,
+            "P2": 62.55,
+            "P3": 32.73,
+            "P4": 37.5,
+            "P5": 94
+          },
+          "delta_vs_leader": -41.16,
+          "delta_vs_alien_pit": -41.16
+        }
+      ]
+    },
+    "agentic_ade": {
+      "id": "agentic_ade",
+      "name": "Agentic Development Environment (ADE)",
+      "description": "Prioritizes autonomous coding-agent workflows: Native MCP, JSON Schema contracts, agent discovery, ratchet gating (P3 36%), Portability & Security (P4 22%), and PR Incrementalism (P2 20%).",
+      "weight_sum_bps": 10000,
+      "weight_sum_pct": 100,
+      "pillar_weights_pct": {
+        "P1": 16,
+        "P2": 20,
+        "P3": 36,
+        "P4": 22,
+        "P5": 6
+      },
+      "pillar_weights_bps": {
+        "P1": 1600,
+        "P2": 2000,
+        "P3": 3600,
+        "P4": 2200,
+        "P5": 600
+      },
+      "axis_weights_pct": {
+        "A01": 2,
+        "A02": 2,
+        "A03": 4,
+        "A04": 3,
+        "A05": 2,
+        "A06": 3,
+        "A07": 4,
+        "A08": 3,
+        "A09": 5,
+        "A10": 3,
+        "A11": 3,
+        "A12": 2,
+        "A13": 10,
+        "A14": 8,
+        "A15": 6,
+        "A16": 6,
+        "A17": 6,
+        "A18": 6,
+        "A19": 5,
+        "A20": 5,
+        "A21": 6,
+        "A22": 2,
+        "A23": 2,
+        "A24": 2
+      },
+      "axis_weights_bps": {
+        "A01": 200,
+        "A02": 200,
+        "A03": 400,
+        "A04": 300,
+        "A05": 200,
+        "A06": 300,
+        "A07": 400,
+        "A08": 300,
+        "A09": 500,
+        "A10": 300,
+        "A11": 300,
+        "A12": 200,
+        "A13": 1000,
+        "A14": 800,
+        "A15": 600,
+        "A16": 600,
+        "A17": 600,
+        "A18": 600,
+        "A19": 500,
+        "A20": 500,
+        "A21": 600,
+        "A22": 200,
+        "A23": 200,
+        "A24": 200
+      },
+      "rankings": [
+        {
+          "rank": 1,
+          "tool_id": "alien_pit",
+          "name": "alien-pit v1.1.0",
+          "language": "Alien",
+          "category": "mutation_testing",
+          "weighted_score": 91.93,
+          "weighted_score_bps": 9193,
+          "pillar_contributions": {
+            "P1": 14.56,
+            "P2": 17.33,
+            "P3": 34.66,
+            "P4": 21.22,
+            "P5": 4.16
+          },
+          "pillar_scores": {
+            "P1": 91,
+            "P2": 86.65,
+            "P3": 96.28,
+            "P4": 96.45,
+            "P5": 69.33
+          },
+          "delta_vs_leader": 0,
+          "delta_vs_alien_pit": 0
+        },
+        {
+          "rank": 2,
+          "tool_id": "stryker_js",
+          "name": "StrykerJS 8+",
+          "language": "JavaScript / TypeScript",
+          "category": "mutation_testing",
+          "weighted_score": 64.9,
+          "weighted_score_bps": 6490,
+          "pillar_contributions": {
+            "P1": 14.52,
+            "P2": 17.88,
+            "P3": 16.96,
+            "P4": 9.94,
+            "P5": 5.6
+          },
+          "pillar_scores": {
+            "P1": 90.75,
+            "P2": 89.4,
+            "P3": 47.11,
+            "P4": 45.18,
+            "P5": 93.33
+          },
+          "delta_vs_leader": -27.03,
+          "delta_vs_alien_pit": -27.03
+        },
+        {
+          "rank": 3,
+          "tool_id": "stryker_net",
+          "name": "Stryker.NET 4+",
+          "language": "C# / .NET",
+          "category": "mutation_testing",
+          "weighted_score": 63.68,
+          "weighted_score_bps": 6368,
+          "pillar_contributions": {
+            "P1": 14.36,
+            "P2": 17.66,
+            "P3": 16.56,
+            "P4": 9.78,
+            "P5": 5.32
+          },
+          "pillar_scores": {
+            "P1": 89.75,
+            "P2": 88.3,
+            "P3": 46,
+            "P4": 44.45,
+            "P5": 88.67
+          },
+          "delta_vs_leader": -28.25,
+          "delta_vs_alien_pit": -28.25
+        },
+        {
+          "rank": 4,
+          "tool_id": "pitest",
+          "name": "PITest 1.17+",
+          "language": "Java / JVM",
+          "category": "mutation_testing",
+          "weighted_score": 61.88,
+          "weighted_score_bps": 6188,
+          "pillar_contributions": {
+            "P1": 14.64,
+            "P2": 17.8,
+            "P3": 15.24,
+            "P4": 8.76,
+            "P5": 5.44
+          },
+          "pillar_scores": {
+            "P1": 91.5,
+            "P2": 89,
+            "P3": 42.33,
+            "P4": 39.82,
+            "P5": 90.67
+          },
+          "delta_vs_leader": -30.05,
+          "delta_vs_alien_pit": -30.05
+        },
+        {
+          "rank": 5,
+          "tool_id": "cargo_mutants",
+          "name": "cargo-mutants 25+",
+          "language": "Rust",
+          "category": "mutation_testing",
+          "weighted_score": 58.18,
+          "weighted_score_bps": 5818,
+          "pillar_contributions": {
+            "P1": 13.48,
+            "P2": 12.81,
+            "P3": 16.92,
+            "P4": 10.73,
+            "P5": 4.24
+          },
+          "pillar_scores": {
+            "P1": 84.25,
+            "P2": 64.05,
+            "P3": 47,
+            "P4": 48.77,
+            "P5": 70.67
+          },
+          "delta_vs_leader": -33.75,
+          "delta_vs_alien_pit": -33.75
+        },
+        {
+          "rank": 6,
+          "tool_id": "mull",
+          "name": "Mull 0.22+",
+          "language": "C / C++",
+          "category": "mutation_testing",
+          "weighted_score": 56.48,
+          "weighted_score_bps": 5648,
+          "pillar_contributions": {
+            "P1": 13.6,
+            "P2": 15.18,
+            "P3": 14.72,
+            "P4": 8.7,
+            "P5": 4.28
+          },
+          "pillar_scores": {
+            "P1": 85,
+            "P2": 75.9,
+            "P3": 40.89,
+            "P4": 39.55,
+            "P5": 71.33
+          },
+          "delta_vs_leader": -35.45,
+          "delta_vs_alien_pit": -35.45
+        },
+        {
+          "rank": 7,
+          "tool_id": "gremlins",
+          "name": "gremlins 0.5+",
+          "language": "Go",
+          "category": "mutation_testing",
+          "weighted_score": 53.26,
+          "weighted_score_bps": 5326,
+          "pillar_contributions": {
+            "P1": 11.92,
+            "P2": 12.36,
+            "P3": 14.32,
+            "P4": 11.1,
+            "P5": 3.56
+          },
+          "pillar_scores": {
+            "P1": 74.5,
+            "P2": 61.8,
+            "P3": 39.78,
+            "P4": 50.45,
+            "P5": 59.33
+          },
+          "delta_vs_leader": -38.67,
+          "delta_vs_alien_pit": -38.67
+        },
+        {
+          "rank": 8,
+          "tool_id": "mutmut",
+          "name": "Mutmut 3+",
+          "language": "Python",
+          "category": "mutation_testing",
+          "weighted_score": 53.14,
+          "weighted_score_bps": 5314,
+          "pillar_contributions": {
+            "P1": 12.34,
+            "P2": 14.14,
+            "P3": 14.24,
+            "P4": 8.34,
+            "P5": 4.08
+          },
+          "pillar_scores": {
+            "P1": 77.13,
+            "P2": 70.7,
+            "P3": 39.56,
+            "P4": 37.91,
+            "P5": 68
+          },
+          "delta_vs_leader": -38.79,
+          "delta_vs_alien_pit": -38.79
+        },
+        {
+          "rank": 9,
+          "tool_id": "cosmic_ray",
+          "name": "Cosmic Ray 8+",
+          "language": "Python",
+          "category": "mutation_testing",
+          "weighted_score": 49.54,
+          "weighted_score_bps": 4954,
+          "pillar_contributions": {
+            "P1": 11.54,
+            "P2": 12.42,
+            "P3": 13.6,
+            "P4": 8.14,
+            "P5": 3.84
+          },
+          "pillar_scores": {
+            "P1": 72.13,
+            "P2": 62.1,
+            "P3": 37.78,
+            "P4": 37,
+            "P5": 64
+          },
+          "delta_vs_leader": -42.39,
+          "delta_vs_alien_pit": -42.39
+        },
+        {
+          "rank": 10,
+          "tool_id": "vitest_v8",
+          "name": "Vitest + v8 Coverage",
+          "language": "JavaScript / TypeScript",
+          "category": "coverage_baseline",
+          "weighted_score": 45.25,
+          "weighted_score_bps": 4525,
+          "pillar_contributions": {
+            "P1": 2.79,
+            "P2": 14,
+            "P3": 12.2,
+            "P4": 10.84,
+            "P5": 5.42
+          },
+          "pillar_scores": {
+            "P1": 17.44,
+            "P2": 70,
+            "P3": 33.89,
+            "P4": 49.27,
+            "P5": 90.33
+          },
+          "delta_vs_leader": -46.68,
+          "delta_vs_alien_pit": -46.68
+        },
+        {
+          "rank": 11,
+          "tool_id": "junit5_jacoco",
+          "name": "JUnit 5 + JaCoCo",
+          "language": "Java / JVM",
+          "category": "coverage_baseline",
+          "weighted_score": 40.67,
+          "weighted_score_bps": 4067,
+          "pillar_contributions": {
+            "P1": 2.79,
+            "P2": 12.63,
+            "P3": 11.14,
+            "P4": 8.55,
+            "P5": 5.56
+          },
+          "pillar_scores": {
+            "P1": 17.44,
+            "P2": 63.15,
+            "P3": 30.94,
+            "P4": 38.86,
+            "P5": 92.67
+          },
+          "delta_vs_leader": -51.26,
+          "delta_vs_alien_pit": -51.26
+        }
+      ]
+    },
+    "enterprise_mainstream_ci": {
+      "id": "enterprise_mainstream_ci",
+      "name": "Enterprise Mainstream CI/CD",
+      "description": "Reflects established JVM/JS/.NET enterprise engineering priorities: Battle-Tested Ecosystem Maturity (A24 22%), Visual Dashboards & CI (P5 34%), Per-Test Coverage & Schemata Speed (P2 28%), and Deep Mutators (P1 26%).",
+      "weight_sum_bps": 10000,
+      "weight_sum_pct": 100,
+      "pillar_weights_pct": {
+        "P1": 26,
+        "P2": 28,
+        "P3": 6,
+        "P4": 6,
+        "P5": 34
+      },
+      "pillar_weights_bps": {
+        "P1": 2600,
+        "P2": 2800,
+        "P3": 600,
+        "P4": 600,
+        "P5": 3400
+      },
+      "axis_weights_pct": {
+        "A01": 5,
+        "A02": 7,
+        "A03": 3,
+        "A04": 4,
+        "A05": 4,
+        "A06": 3,
+        "A07": 6,
+        "A08": 5,
+        "A09": 4,
+        "A10": 4,
+        "A11": 8,
+        "A12": 1,
+        "A13": 1,
+        "A14": 2,
+        "A15": 1,
+        "A16": 1,
+        "A17": 1,
+        "A18": 2,
+        "A19": 1,
+        "A20": 1,
+        "A21": 2,
+        "A22": 5,
+        "A23": 7,
+        "A24": 22
+      },
+      "axis_weights_bps": {
+        "A01": 500,
+        "A02": 700,
+        "A03": 300,
+        "A04": 400,
+        "A05": 400,
+        "A06": 300,
+        "A07": 600,
+        "A08": 500,
+        "A09": 400,
+        "A10": 400,
+        "A11": 800,
+        "A12": 100,
+        "A13": 100,
+        "A14": 200,
+        "A15": 100,
+        "A16": 100,
+        "A17": 100,
+        "A18": 200,
+        "A19": 100,
+        "A20": 100,
+        "A21": 200,
+        "A22": 500,
+        "A23": 700,
+        "A24": 2200
+      },
+      "rankings": [
+        {
+          "rank": 1,
+          "tool_id": "stryker_js",
+          "name": "StrykerJS 8+",
+          "language": "JavaScript / TypeScript",
+          "category": "mutation_testing",
+          "weighted_score": 87.19,
+          "weighted_score_bps": 8719,
+          "pillar_contributions": {
+            "P1": 23.75,
+            "P2": 25.58,
+            "P3": 3.4,
+            "P4": 2.9,
+            "P5": 31.56
+          },
+          "pillar_scores": {
+            "P1": 91.35,
+            "P2": 91.36,
+            "P3": 56.67,
+            "P4": 48.33,
+            "P5": 92.82
+          },
+          "delta_vs_leader": 0,
+          "delta_vs_alien_pit": 10.94
+        },
+        {
+          "rank": 2,
+          "tool_id": "pitest",
+          "name": "PITest 1.17+",
+          "language": "Java / JVM",
+          "category": "mutation_testing",
+          "weighted_score": 86.59,
+          "weighted_score_bps": 8659,
+          "pillar_contributions": {
+            "P1": 23.69,
+            "P2": 25.64,
+            "P3": 3.02,
+            "P4": 2.6,
+            "P5": 31.64
+          },
+          "pillar_scores": {
+            "P1": 91.12,
+            "P2": 91.57,
+            "P3": 50.33,
+            "P4": 43.33,
+            "P5": 93.06
+          },
+          "delta_vs_leader": -0.6,
+          "delta_vs_alien_pit": 10.34
+        },
+        {
+          "rank": 3,
+          "tool_id": "stryker_net",
+          "name": "Stryker.NET 4+",
+          "language": "C# / .NET",
+          "category": "mutation_testing",
+          "weighted_score": 84.29,
+          "weighted_score_bps": 8429,
+          "pillar_contributions": {
+            "P1": 23.31,
+            "P2": 25,
+            "P3": 3.32,
+            "P4": 2.9,
+            "P5": 29.76
+          },
+          "pillar_scores": {
+            "P1": 89.65,
+            "P2": 89.29,
+            "P3": 55.33,
+            "P4": 48.33,
+            "P5": 87.53
+          },
+          "delta_vs_leader": -2.9,
+          "delta_vs_alien_pit": 8.04
+        },
+        {
+          "rank": 4,
+          "tool_id": "alien_pit",
+          "name": "alien-pit v1.1.0",
+          "language": "Alien",
+          "category": "mutation_testing",
+          "weighted_score": 76.25,
+          "weighted_score_bps": 7625,
+          "pillar_contributions": {
+            "P1": 23.06,
+            "P2": 23.14,
+            "P3": 5.77,
+            "P4": 5.78,
+            "P5": 18.5
+          },
+          "pillar_scores": {
+            "P1": 88.69,
+            "P2": 82.64,
+            "P3": 96.17,
+            "P4": 96.33,
+            "P5": 54.41
+          },
+          "delta_vs_leader": -10.94,
+          "delta_vs_alien_pit": 0
+        },
+        {
+          "rank": 5,
+          "tool_id": "mull",
+          "name": "Mull 0.22+",
+          "language": "C / C++",
+          "category": "mutation_testing",
+          "weighted_score": 71.84,
+          "weighted_score_bps": 7184,
+          "pillar_contributions": {
+            "P1": 21.4,
+            "P2": 21.24,
+            "P3": 2.96,
+            "P4": 2.54,
+            "P5": 23.7
+          },
+          "pillar_scores": {
+            "P1": 82.31,
+            "P2": 75.86,
+            "P3": 49.33,
+            "P4": 42.33,
+            "P5": 69.71
+          },
+          "delta_vs_leader": -15.35,
+          "delta_vs_alien_pit": -4.41
+        },
+        {
+          "rank": 6,
+          "tool_id": "mutmut",
+          "name": "Mutmut 3+",
+          "language": "Python",
+          "category": "mutation_testing",
+          "weighted_score": 70.58,
+          "weighted_score_bps": 7058,
+          "pillar_contributions": {
+            "P1": 20.12,
+            "P2": 21.06,
+            "P3": 2.76,
+            "P4": 2.58,
+            "P5": 24.06
+          },
+          "pillar_scores": {
+            "P1": 77.38,
+            "P2": 75.21,
+            "P3": 46,
+            "P4": 43,
+            "P5": 70.76
+          },
+          "delta_vs_leader": -16.61,
+          "delta_vs_alien_pit": -5.67
+        },
+        {
+          "rank": 7,
+          "tool_id": "cargo_mutants",
+          "name": "cargo-mutants 25+",
+          "language": "Rust",
+          "category": "mutation_testing",
+          "weighted_score": 70.33,
+          "weighted_score_bps": 7033,
+          "pillar_contributions": {
+            "P1": 21.74,
+            "P2": 16.22,
+            "P3": 3.34,
+            "P4": 3.41,
+            "P5": 25.62
+          },
+          "pillar_scores": {
+            "P1": 83.62,
+            "P2": 57.93,
+            "P3": 55.67,
+            "P4": 56.83,
+            "P5": 75.35
+          },
+          "delta_vs_leader": -16.86,
+          "delta_vs_alien_pit": -5.92
+        },
+        {
+          "rank": 8,
+          "tool_id": "gremlins",
+          "name": "gremlins 0.5+",
+          "language": "Go",
+          "category": "mutation_testing",
+          "weighted_score": 62.46,
+          "weighted_score_bps": 6246,
+          "pillar_contributions": {
+            "P1": 18.4,
+            "P2": 17.32,
+            "P3": 2.84,
+            "P4": 3.5,
+            "P5": 20.4
+          },
+          "pillar_scores": {
+            "P1": 70.77,
+            "P2": 61.86,
+            "P3": 47.33,
+            "P4": 58.33,
+            "P5": 60
+          },
+          "delta_vs_leader": -24.73,
+          "delta_vs_alien_pit": -13.79
+        },
+        {
+          "rank": 9,
+          "tool_id": "cosmic_ray",
+          "name": "Cosmic Ray 8+",
+          "language": "Python",
+          "category": "mutation_testing",
+          "weighted_score": 61.44,
+          "weighted_score_bps": 6144,
+          "pillar_contributions": {
+            "P1": 18.8,
+            "P2": 16.94,
+            "P3": 2.72,
+            "P4": 2.46,
+            "P5": 20.52
+          },
+          "pillar_scores": {
+            "P1": 72.31,
+            "P2": 60.5,
+            "P3": 45.33,
+            "P4": 41,
+            "P5": 60.35
+          },
+          "delta_vs_leader": -25.75,
+          "delta_vs_alien_pit": -14.81
+        },
+        {
+          "rank": 10,
+          "tool_id": "vitest_v8",
+          "name": "Vitest + v8 Coverage",
+          "language": "JavaScript / TypeScript",
+          "category": "coverage_baseline",
+          "weighted_score": 59.64,
+          "weighted_score_bps": 5964,
+          "pillar_contributions": {
+            "P1": 2.94,
+            "P2": 19.58,
+            "P3": 2.54,
+            "P4": 3.16,
+            "P5": 31.42
+          },
+          "pillar_scores": {
+            "P1": 11.31,
+            "P2": 69.93,
+            "P3": 42.33,
+            "P4": 52.67,
+            "P5": 92.41
+          },
+          "delta_vs_leader": -27.55,
+          "delta_vs_alien_pit": -16.61
+        },
+        {
+          "rank": 11,
+          "tool_id": "junit5_jacoco",
+          "name": "JUnit 5 + JaCoCo",
+          "language": "Java / JVM",
+          "category": "coverage_baseline",
+          "weighted_score": 58.23,
+          "weighted_score_bps": 5823,
+          "pillar_contributions": {
+            "P1": 2.94,
+            "P2": 18.11,
+            "P3": 2.31,
+            "P4": 2.55,
+            "P5": 32.32
+          },
+          "pillar_scores": {
+            "P1": 11.31,
+            "P2": 64.68,
+            "P3": 38.5,
+            "P4": 42.5,
+            "P5": 95.06
+          },
+          "delta_vs_leader": -28.96,
+          "delta_vs_alien_pit": -18.02
+        }
+      ]
+    },
+    "edge_security_embedded": {
+      "id": "edge_security_embedded",
+      "name": "Edge, Embedded & Security-First",
+      "description": "Prioritizes Zero-Dep Footprint, Offline Zero-Import WASM, C99 C-ABI Embedding, Security Hardening (P4 44%), Compile Viability & Safety (P1 22%), and Adversarial Scale (P2 16%).",
+      "weight_sum_bps": 10000,
+      "weight_sum_pct": 100,
+      "pillar_weights_pct": {
+        "P1": 22,
+        "P2": 16,
+        "P3": 12,
+        "P4": 44,
+        "P5": 6
+      },
+      "pillar_weights_bps": {
+        "P1": 2200,
+        "P2": 1600,
+        "P3": 1200,
+        "P4": 4400,
+        "P5": 600
+      },
+      "axis_weights_pct": {
+        "A01": 3,
+        "A02": 2,
+        "A03": 7,
+        "A04": 4,
+        "A05": 2,
+        "A06": 4,
+        "A07": 4,
+        "A08": 3,
+        "A09": 2,
+        "A10": 2,
+        "A11": 1,
+        "A12": 4,
+        "A13": 3,
+        "A14": 3,
+        "A15": 2,
+        "A16": 2,
+        "A17": 2,
+        "A18": 11,
+        "A19": 11,
+        "A20": 11,
+        "A21": 11,
+        "A22": 2,
+        "A23": 2,
+        "A24": 2
+      },
+      "axis_weights_bps": {
+        "A01": 300,
+        "A02": 200,
+        "A03": 700,
+        "A04": 400,
+        "A05": 200,
+        "A06": 400,
+        "A07": 400,
+        "A08": 300,
+        "A09": 200,
+        "A10": 200,
+        "A11": 100,
+        "A12": 400,
+        "A13": 300,
+        "A14": 300,
+        "A15": 200,
+        "A16": 200,
+        "A17": 200,
+        "A18": 1100,
+        "A19": 1100,
+        "A20": 1100,
+        "A21": 1100,
+        "A22": 200,
+        "A23": 200,
+        "A24": 200
+      },
+      "rankings": [
+        {
+          "rank": 1,
+          "tool_id": "alien_pit",
+          "name": "alien-pit v1.1.0",
+          "language": "Alien",
+          "category": "mutation_testing",
+          "weighted_score": 92.59,
+          "weighted_score_bps": 9259,
+          "pillar_contributions": {
+            "P1": 20.22,
+            "P2": 14.2,
+            "P3": 11.55,
+            "P4": 42.46,
+            "P5": 4.16
+          },
+          "pillar_scores": {
+            "P1": 91.91,
+            "P2": 88.75,
+            "P3": 96.25,
+            "P4": 96.5,
+            "P5": 69.33
+          },
+          "delta_vs_leader": 0,
+          "delta_vs_alien_pit": 0
+        },
+        {
+          "rank": 2,
+          "tool_id": "stryker_js",
+          "name": "StrykerJS 8+",
+          "language": "JavaScript / TypeScript",
+          "category": "mutation_testing",
+          "weighted_score": 65.09,
+          "weighted_score_bps": 6509,
+          "pillar_contributions": {
+            "P1": 20.01,
+            "P2": 14.18,
+            "P3": 5.94,
+            "P4": 19.36,
+            "P5": 5.6
+          },
+          "pillar_scores": {
+            "P1": 90.95,
+            "P2": 88.63,
+            "P3": 49.5,
+            "P4": 44,
+            "P5": 93.33
+          },
+          "delta_vs_leader": -27.5,
+          "delta_vs_alien_pit": -27.5
+        },
+        {
+          "rank": 3,
+          "tool_id": "stryker_net",
+          "name": "Stryker.NET 4+",
+          "language": "C# / .NET",
+          "category": "mutation_testing",
+          "weighted_score": 63.75,
+          "weighted_score_bps": 6375,
+          "pillar_contributions": {
+            "P1": 19.81,
+            "P2": 13.9,
+            "P3": 5.8,
+            "P4": 18.92,
+            "P5": 5.32
+          },
+          "pillar_scores": {
+            "P1": 90.05,
+            "P2": 86.88,
+            "P3": 48.33,
+            "P4": 43,
+            "P5": 88.67
+          },
+          "delta_vs_leader": -28.84,
+          "delta_vs_alien_pit": -28.84
+        },
+        {
+          "rank": 4,
+          "tool_id": "pitest",
+          "name": "PITest 1.17+",
+          "language": "Java / JVM",
+          "category": "mutation_testing",
+          "weighted_score": 62.25,
+          "weighted_score_bps": 6225,
+          "pillar_contributions": {
+            "P1": 20.25,
+            "P2": 14.3,
+            "P3": 5.32,
+            "P4": 16.94,
+            "P5": 5.44
+          },
+          "pillar_scores": {
+            "P1": 92.05,
+            "P2": 89.38,
+            "P3": 44.33,
+            "P4": 38.5,
+            "P5": 90.67
+          },
+          "delta_vs_leader": -30.34,
+          "delta_vs_alien_pit": -30.34
+        },
+        {
+          "rank": 5,
+          "tool_id": "cargo_mutants",
+          "name": "cargo-mutants 25+",
+          "language": "Rust",
+          "category": "mutation_testing",
+          "weighted_score": 59.18,
+          "weighted_score_bps": 5918,
+          "pillar_contributions": {
+            "P1": 18.54,
+            "P2": 10.37,
+            "P3": 5.9,
+            "P4": 20.13,
+            "P5": 4.24
+          },
+          "pillar_scores": {
+            "P1": 84.27,
+            "P2": 64.81,
+            "P3": 49.17,
+            "P4": 45.75,
+            "P5": 70.67
+          },
+          "delta_vs_leader": -33.41,
+          "delta_vs_alien_pit": -33.41
+        },
+        {
+          "rank": 6,
+          "tool_id": "mull",
+          "name": "Mull 0.22+",
+          "language": "C / C++",
+          "category": "mutation_testing",
+          "weighted_score": 57.82,
+          "weighted_score_bps": 5782,
+          "pillar_contributions": {
+            "P1": 18.98,
+            "P2": 12.46,
+            "P3": 5.16,
+            "P4": 16.94,
+            "P5": 4.28
+          },
+          "pillar_scores": {
+            "P1": 86.27,
+            "P2": 77.88,
+            "P3": 43,
+            "P4": 38.5,
+            "P5": 71.33
+          },
+          "delta_vs_leader": -34.77,
+          "delta_vs_alien_pit": -34.77
+        },
+        {
+          "rank": 7,
+          "tool_id": "gremlins",
+          "name": "gremlins 0.5+",
+          "language": "Go",
+          "category": "mutation_testing",
+          "weighted_score": 55.76,
+          "weighted_score_bps": 5576,
+          "pillar_contributions": {
+            "P1": 16.74,
+            "P2": 9.56,
+            "P3": 5,
+            "P4": 20.9,
+            "P5": 3.56
+          },
+          "pillar_scores": {
+            "P1": 76.09,
+            "P2": 59.75,
+            "P3": 41.67,
+            "P4": 47.5,
+            "P5": 59.33
+          },
+          "delta_vs_leader": -36.83,
+          "delta_vs_alien_pit": -36.83
+        },
+        {
+          "rank": 8,
+          "tool_id": "mutmut",
+          "name": "Mutmut 3+",
+          "language": "Python",
+          "category": "mutation_testing",
+          "weighted_score": 53.42,
+          "weighted_score_bps": 5342,
+          "pillar_contributions": {
+            "P1": 17.04,
+            "P2": 11.52,
+            "P3": 4.94,
+            "P4": 15.84,
+            "P5": 4.08
+          },
+          "pillar_scores": {
+            "P1": 77.45,
+            "P2": 72,
+            "P3": 41.17,
+            "P4": 36,
+            "P5": 68
+          },
+          "delta_vs_leader": -39.17,
+          "delta_vs_alien_pit": -39.17
+        },
+        {
+          "rank": 9,
+          "tool_id": "cosmic_ray",
+          "name": "Cosmic Ray 8+",
+          "language": "Python",
+          "category": "mutation_testing",
+          "weighted_score": 49.86,
+          "weighted_score_bps": 4986,
+          "pillar_contributions": {
+            "P1": 15.98,
+            "P2": 9.66,
+            "P3": 4.76,
+            "P4": 15.62,
+            "P5": 3.84
+          },
+          "pillar_scores": {
+            "P1": 72.64,
+            "P2": 60.38,
+            "P3": 39.67,
+            "P4": 35.5,
+            "P5": 64
+          },
+          "delta_vs_leader": -42.73,
+          "delta_vs_alien_pit": -42.73
+        },
+        {
+          "rank": 10,
+          "tool_id": "vitest_v8",
+          "name": "Vitest + v8 Coverage",
+          "language": "JavaScript / TypeScript",
+          "category": "coverage_baseline",
+          "weighted_score": 45.16,
+          "weighted_score_bps": 4516,
+          "pillar_contributions": {
+            "P1": 3.72,
+            "P2": 10.58,
+            "P3": 4.32,
+            "P4": 21.12,
+            "P5": 5.42
+          },
+          "pillar_scores": {
+            "P1": 16.91,
+            "P2": 66.13,
+            "P3": 36,
+            "P4": 48,
+            "P5": 90.33
+          },
+          "delta_vs_leader": -47.43,
+          "delta_vs_alien_pit": -47.43
+        },
+        {
+          "rank": 11,
+          "tool_id": "junit5_jacoco",
+          "name": "JUnit 5 + JaCoCo",
+          "language": "Java / JVM",
+          "category": "coverage_baseline",
+          "weighted_score": 39.56,
+          "weighted_score_bps": 3956,
+          "pillar_contributions": {
+            "P1": 3.72,
+            "P2": 9.84,
+            "P3": 3.94,
+            "P4": 16.5,
+            "P5": 5.56
+          },
+          "pillar_scores": {
+            "P1": 16.91,
+            "P2": 61.5,
+            "P3": 32.83,
+            "P4": 37.5,
+            "P5": 92.67
+          },
+          "delta_vs_leader": -53.03,
+          "delta_vs_alien_pit": -53.03
+        }
+      ]
+    }
+  },
+  "head_to_head_honesty": {
+    "vs_pitest": {
+      "leads": [
+        {
+          "axis_id": "A19",
+          "axis_name": "Offline WASM / Edge",
+          "pillar_id": "P4",
+          "alien_pit": 98,
+          "competitor": 0,
+          "delta": 98
+        },
+        {
+          "axis_id": "A13",
+          "axis_name": "Native MCP Server",
+          "pillar_id": "P3",
+          "alien_pit": 97,
+          "competitor": 0,
+          "delta": 97
+        },
+        {
+          "axis_id": "A15",
+          "axis_name": "Agent Discovery",
+          "pillar_id": "P3",
+          "alien_pit": 98,
+          "competitor": 10,
+          "delta": 88
+        },
+        {
+          "axis_id": "A18",
+          "axis_name": "Zero-Dep & Cold-Start",
+          "pillar_id": "P4",
+          "alien_pit": 97,
+          "competitor": 32,
+          "delta": 65
+        },
+        {
+          "axis_id": "A20",
+          "axis_name": "Embeddable C-ABI",
+          "pillar_id": "P4",
+          "alien_pit": 96,
+          "competitor": 48,
+          "delta": 48
+        },
+        {
+          "axis_id": "A17",
+          "axis_name": "Survivor Re-Verify",
+          "pillar_id": "P3",
+          "alien_pit": 94,
+          "competitor": 64,
+          "delta": 30
+        },
+        {
+          "axis_id": "A14",
+          "axis_name": "JSON Schema Contract",
+          "pillar_id": "P3",
+          "alien_pit": 96,
+          "competitor": 72,
+          "delta": 24
+        },
+        {
+          "axis_id": "A21",
+          "axis_name": "Security & Hardening",
+          "pillar_id": "P4",
+          "alien_pit": 95,
+          "competitor": 74,
+          "delta": 21
+        },
+        {
+          "axis_id": "A09",
+          "axis_name": "Git-Diff / PR Scope",
+          "pillar_id": "P2",
+          "alien_pit": 95,
+          "competitor": 78,
+          "delta": 17
+        },
+        {
+          "axis_id": "A12",
+          "axis_name": "O(N log N) Scale",
+          "pillar_id": "P2",
+          "alien_pit": 96,
+          "competitor": 84,
+          "delta": 12
+        },
+        {
+          "axis_id": "A16",
+          "axis_name": "Ratchet & Exit Codes",
+          "pillar_id": "P3",
+          "alien_pit": 96,
+          "competitor": 84,
+          "delta": 12
+        },
+        {
+          "axis_id": "A04",
+          "axis_name": "Semantic Awareness",
+          "pillar_id": "P1",
+          "alien_pit": 86,
+          "competitor": 84,
+          "delta": 2
+        },
+        {
+          "axis_id": "A06",
+          "axis_name": "Timeout & Restore",
+          "pillar_id": "P1",
+          "alien_pit": 94,
+          "competitor": 92,
+          "delta": 2
+        },
+        {
+          "axis_id": "A03",
+          "axis_name": "Compile Viability",
+          "pillar_id": "P1",
+          "alien_pit": 98,
+          "competitor": 97,
+          "delta": 1
+        }
+      ],
+      "trails": [
+        {
+          "axis_id": "A24",
+          "axis_name": "Ecosystem Maturity",
+          "pillar_id": "P5",
+          "alien_pit": 38,
+          "competitor": 96,
+          "delta": -58
+        },
+        {
+          "axis_id": "A11",
+          "axis_name": "Per-Test Coverage",
+          "pillar_id": "P2",
+          "alien_pit": 68,
+          "competitor": 96,
+          "delta": -28
+        },
+        {
+          "axis_id": "A02",
+          "axis_name": "Advanced Mutators",
+          "pillar_id": "P1",
+          "alien_pit": 82,
+          "competitor": 92,
+          "delta": -10
+        },
+        {
+          "axis_id": "A07",
+          "axis_name": "Schemata / Bytecode",
+          "pillar_id": "P2",
+          "alien_pit": 88,
+          "competitor": 97,
+          "delta": -9
+        },
+        {
+          "axis_id": "A10",
+          "axis_name": "History Cache",
+          "pillar_id": "P2",
+          "alien_pit": 84,
+          "competitor": 92,
+          "delta": -8
+        },
+        {
+          "axis_id": "A08",
+          "axis_name": "Parallel & Isolation",
+          "pillar_id": "P2",
+          "alien_pit": 86,
+          "competitor": 90,
+          "delta": -4
+        },
+        {
+          "axis_id": "A23",
+          "axis_name": "Visual HTML Reports",
+          "pillar_id": "P5",
+          "alien_pit": 82,
+          "competitor": 86,
+          "delta": -4
+        },
+        {
+          "axis_id": "A01",
+          "axis_name": "Core Mutators",
+          "pillar_id": "P1",
+          "alien_pit": 92,
+          "competitor": 94,
+          "delta": -2
+        },
+        {
+          "axis_id": "A22",
+          "axis_name": "CI/CD & SARIF 2.1.0",
+          "pillar_id": "P5",
+          "alien_pit": 88,
+          "competitor": 90,
+          "delta": -2
+        }
+      ],
+      "ties": [
+        {
+          "axis_id": "A05",
+          "axis_name": "Suppression & Ignores",
+          "pillar_id": "P1",
+          "alien_pit": 88,
+          "competitor": 88,
+          "delta": 0
+        }
+      ]
+    },
+    "vs_stryker_js": {
+      "leads": [
+        {
+          "axis_id": "A13",
+          "axis_name": "Native MCP Server",
+          "pillar_id": "P3",
+          "alien_pit": 97,
+          "competitor": 0,
+          "delta": 97
+        },
+        {
+          "axis_id": "A19",
+          "axis_name": "Offline WASM / Edge",
+          "pillar_id": "P4",
+          "alien_pit": 98,
+          "competitor": 10,
+          "delta": 88
+        },
+        {
+          "axis_id": "A15",
+          "axis_name": "Agent Discovery",
+          "pillar_id": "P3",
+          "alien_pit": 98,
+          "competitor": 12,
+          "delta": 86
+        },
+        {
+          "axis_id": "A18",
+          "axis_name": "Zero-Dep & Cold-Start",
+          "pillar_id": "P4",
+          "alien_pit": 97,
+          "competitor": 46,
+          "delta": 51
+        },
+        {
+          "axis_id": "A20",
+          "axis_name": "Embeddable C-ABI",
+          "pillar_id": "P4",
+          "alien_pit": 96,
+          "competitor": 52,
+          "delta": 44
+        },
+        {
+          "axis_id": "A21",
+          "axis_name": "Security & Hardening",
+          "pillar_id": "P4",
+          "alien_pit": 95,
+          "competitor": 68,
+          "delta": 27
+        },
+        {
+          "axis_id": "A17",
+          "axis_name": "Survivor Re-Verify",
+          "pillar_id": "P3",
+          "alien_pit": 94,
+          "competitor": 72,
+          "delta": 22
+        },
+        {
+          "axis_id": "A12",
+          "axis_name": "O(N log N) Scale",
+          "pillar_id": "P2",
+          "alien_pit": 96,
+          "competitor": 80,
+          "delta": 16
+        },
+        {
+          "axis_id": "A16",
+          "axis_name": "Ratchet & Exit Codes",
+          "pillar_id": "P3",
+          "alien_pit": 96,
+          "competitor": 84,
+          "delta": 12
+        },
+        {
+          "axis_id": "A09",
+          "axis_name": "Git-Diff / PR Scope",
+          "pillar_id": "P2",
+          "alien_pit": 95,
+          "competitor": 84,
+          "delta": 11
+        },
+        {
+          "axis_id": "A14",
+          "axis_name": "JSON Schema Contract",
+          "pillar_id": "P3",
+          "alien_pit": 96,
+          "competitor": 86,
+          "delta": 10
+        },
+        {
+          "axis_id": "A03",
+          "axis_name": "Compile Viability",
+          "pillar_id": "P1",
+          "alien_pit": 98,
+          "competitor": 92,
+          "delta": 6
+        },
+        {
+          "axis_id": "A06",
+          "axis_name": "Timeout & Restore",
+          "pillar_id": "P1",
+          "alien_pit": 94,
+          "competitor": 90,
+          "delta": 4
+        },
+        {
+          "axis_id": "A05",
+          "axis_name": "Suppression & Ignores",
+          "pillar_id": "P1",
+          "alien_pit": 88,
+          "competitor": 86,
+          "delta": 2
+        }
+      ],
+      "trails": [
+        {
+          "axis_id": "A24",
+          "axis_name": "Ecosystem Maturity",
+          "pillar_id": "P5",
+          "alien_pit": 38,
+          "competitor": 92,
+          "delta": -54
+        },
+        {
+          "axis_id": "A11",
+          "axis_name": "Per-Test Coverage",
+          "pillar_id": "P2",
+          "alien_pit": 68,
+          "competitor": 94,
+          "delta": -26
+        },
+        {
+          "axis_id": "A23",
+          "axis_name": "Visual HTML Reports",
+          "pillar_id": "P5",
+          "alien_pit": 82,
+          "competitor": 96,
+          "delta": -14
+        },
+        {
+          "axis_id": "A02",
+          "axis_name": "Advanced Mutators",
+          "pillar_id": "P1",
+          "alien_pit": 82,
+          "competitor": 94,
+          "delta": -12
+        },
+        {
+          "axis_id": "A07",
+          "axis_name": "Schemata / Bytecode",
+          "pillar_id": "P2",
+          "alien_pit": 88,
+          "competitor": 95,
+          "delta": -7
+        },
+        {
+          "axis_id": "A08",
+          "axis_name": "Parallel & Isolation",
+          "pillar_id": "P2",
+          "alien_pit": 86,
+          "competitor": 92,
+          "delta": -6
+        },
+        {
+          "axis_id": "A10",
+          "axis_name": "History Cache",
+          "pillar_id": "P2",
+          "alien_pit": 84,
+          "competitor": 90,
+          "delta": -6
+        },
+        {
+          "axis_id": "A22",
+          "axis_name": "CI/CD & SARIF 2.1.0",
+          "pillar_id": "P5",
+          "alien_pit": 88,
+          "competitor": 92,
+          "delta": -4
+        },
+        {
+          "axis_id": "A01",
+          "axis_name": "Core Mutators",
+          "pillar_id": "P1",
+          "alien_pit": 92,
+          "competitor": 95,
+          "delta": -3
+        },
+        {
+          "axis_id": "A04",
+          "axis_name": "Semantic Awareness",
+          "pillar_id": "P1",
+          "alien_pit": 86,
+          "competitor": 88,
+          "delta": -2
+        }
+      ],
+      "ties": []
+    }
+  },
+  "tools": [
+    {
+      "id": "alien_pit",
+      "name": "alien-pit v1.1.0",
+      "version_label": "v1.1.0",
+      "language": "Alien",
+      "category": "mutation_testing",
+      "architecture": "Pure native binary + native MCP + zero-import WASM + C-ABI v2",
+      "tagline": "Pure-Alien mutation engine with 9 mutator families, zero-import WASM (<76 KiB), C-ABI v2, and native + WASM MCP.",
+      "scores": {
+        "A01": {
+          "score": 92,
+          "evidence": "M",
+          "note": "6 core families (boundary, cond_neg, arith, bitwise, bool_const, branch); 27,254 sites across 63 real files."
+        },
+        "A02": {
+          "score": 82,
+          "evidence": "M",
+          "note": "v1.1.0 adds eq_neg (3,701), const_num (10,693), return_val (1,698) = 43,346 total across 63 files (252/252 isolated compiles); lacks void-call & OO/async/match-arm mutators."
+        },
+        "A03": {
+          "score": 98,
+          "evidence": "M",
+          "note": "Measured 63/63 (100.0%) Schemata wave-1 compile across alien-pit (4/4), dllm-alien (23/23), alien-candle (36/36); 0% unviable across all live runs (0/702, 0/73, 0/16, 0/22)."
+        },
+        "A04": {
+          "score": 86,
+          "evidence": "S",
+          "note": "Skips if-narrowing conditions, defmacro/quote, formal contracts (requires/ensures/invariant), tuple (at tup 0) index, linear !strbuf returns; no compiler-plugin HM type oracle."
+        },
+        "A05": {
+          "score": 88,
+          "evidence": "S",
+          "note": "Scoped `; pit:ignore`, `; pit:ignore[kind,...]`, `; pit:ignore-next-line[...]` with O(log N) resolution and report accounting; no automatic ML/static equivalent-mutant pruner."
+        },
+        "A06": {
+          "score": 94,
+          "evidence": "M",
+          "note": "Process-group kill(-pid, SIGKILL) caught 10/10 infinite loops in self_mutation_pit_core.json; atomic temp staging with auto-restore and 0 leaked files."
+        },
+        "A07": {
+          "score": 88,
+          "evidence": "M",
+          "note": "Measured 5.93x speedup on math_mod.aln (7,266 ms -> 1,226 ms, 22 compiles -> 2 waves, 100% diff -u parity, 0 unschematable); wave-batched (16/wave), trails single-load bytecode/JS Schemata."
+        },
+        "A08": {
+          "score": 86,
+          "evidence": "M",
+          "note": "Measured --jobs 8 --stage-dir . with default excludes: 2.88x vs sequential, 1.90x vs unexcluded staging (702 mutants in 137.8 s); lacks multi-node cluster queue or CI --shard."
+        },
+        "A09": {
+          "score": 95,
+          "evidence": "M",
+          "note": "Measured L=8,000 unified-diff parse in 4.0 ms (79.65x speedup); --diff-base/--diff/--lines/pit_scan_diff with combined-diff and git-quoted path support."
+        },
+        "A10": {
+          "score": 84,
+          "evidence": "S",
+          "note": "v1.1.0 pure-core overflow-safe dual-32-bit FNV-1a (16-hex) content-hash cache (--history-file, --test-file); newly shipped, less CI mileage than PITest/Stryker history."
+        },
+        "A11": {
+          "score": 68,
+          "evidence": "S",
+          "note": "Honest gap: supports --in-process {IDS} wave execution and --fn scoping, but lacks an automatic per-test line-coverage matrix."
+        },
+        "A12": {
+          "score": 96,
+          "evidence": "M",
+          "note": "Measured adversarial stress: nested if D=8000 8.0 ms (443x), parens D=40000 12.0 ms (>1250x), WASM D=20000 30.63 ms (0 traps), dllm-alien 21 files / 9,331 mutants in 57 ms, O(M log M + L) HTML."
+        },
+        "A13": {
+          "score": 97,
+          "evidence": "S",
+          "note": "Dual first-party MCP servers: pure-Alien native binary `alien-pit mcp` (0 Node, 0 WASM) + zero-import WASM `mcp/server.mjs` (7 tools, 4 resources, 2 prompts, `fields` projection)."
+        },
+        "A14": {
+          "score": 96,
+          "evidence": "S",
+          "note": "JSON Schema Draft 2020-12 (`report-v2.schema.json`) with `source_line`, `repro_hint`, 9-family `by_kind`, `unviable_rate_bps`, `all_unviable`, and `baseline` delta."
+        },
+        "A15": {
+          "score": 98,
+          "evidence": "S",
+          "note": "Ships full ADE discovery bundle: `llms.txt`, `llms-full.txt`, `AGENTS.md`, `CLAUDE.md`, `skills/alien-pit/SKILL.md`, `.well-known/agent.json`, and 5-client `docs/mcp-configs.json`."
+        },
+        "A16": {
+          "score": 96,
+          "evidence": "M",
+          "note": "Verified 31/31 E2E gate (`repro.sh`): deterministic 0/1/2 exit codes, `--min-score-bps`, `--baseline` + `--max-drop-bps` ratchet, fail-closed `all_unviable`."
+        },
+        "A17": {
+          "score": 94,
+          "evidence": "M",
+          "note": "Every survivor emits copy-pasteable `repro_hint` (`--lines N --kinds K`) + sub-10 ms `pit_apply_mutant` + targeted `--lines`/`--fn`/`--in-process` verification."
+        },
+        "A18": {
+          "score": 97,
+          "evidence": "M",
+          "note": "Pure `--caps none` leaf (0 imports), 433,848 B native CLI, 77,457 B raw (32,752 B gz9) WASM, 0 Python, 0 npm runtime deps, sub-10 ms cold start."
+        },
+        "A19": {
+          "score": 98,
+          "evidence": "M",
+          "note": "Measured `build/alien-pit.wasm`: 77,457 B (75.64 KiB raw / 31.98 KiB gz9) < 128 KiB budget, 0 host imports, 0 traps, 0 KiB 500x reuse delta, 83/83 checks PASS, offline browser playground."
+        },
+        "A20": {
+          "score": 96,
+          "evidence": "M",
+          "note": "C99 C-ABI v2 (`include/alien_pit.h`, `libpit.a` 214 KiB, `libpit.dylib` 236 KiB, 7 symbols); 72/72 strict C99 & 72/72 ASan/UBSan PASS (0 errors)."
+        },
+        "A21": {
+          "score": 95,
+          "evidence": "M",
+          "note": "`--caps none` pure core, 0 WASM host imports, 0 ASan/UBSan errors, 0 OOB/traps, strict HTML XSS escaping (&<>\"'), shell/git injection guards, symlink/pipe isolation, 0 path leaks."
+        },
+        "A22": {
+          "score": 88,
+          "evidence": "S",
+          "note": "Native SARIF 2.1.0 (`version: 1.1.0`, 9 rules + snippets), GitHub Actions `ci.yml` & `pages.yml`; lacks hosted SaaS dashboard or SonarQube plugin."
+        },
+        "A23": {
+          "score": 82,
+          "evidence": "S",
+          "note": "v1.1.0 zero-CDN dark-mode standalone HTML (8 KPI cards, 9-family table, O(M log M + L) line-annotated source + inline `repro_hint`), Markdown & hotspot scan; trails Stryker interactive SPA."
+        },
+        "A24": {
+          "score": 38,
+          "evidence": "S",
+          "note": "Honest gap: brand-new v1.1.0 targeting the Alien language with early community adoption versus decade-old JVM/JS/.NET/Rust/Python ecosystems."
+        }
+      },
+      "pillar_unweighted_means": {
+        "P1": 90,
+        "P2": 86.17,
+        "P3": 96.2,
+        "P4": 96.5,
+        "P5": 69.33
+      },
+      "unweighted_mean_24": 88.83
+    },
+    {
+      "id": "pitest",
+      "name": "PITest 1.17+",
+      "version_label": "1.17+",
+      "language": "Java / JVM",
+      "category": "mutation_testing",
+      "architecture": "JVM bytecode ASM mutation + minion runner",
+      "tagline": "Industry gold-standard JVM bytecode mutation testing with per-test coverage prioritization.",
+      "scores": {
+        "A01": {
+          "score": 94,
+          "evidence": "R",
+          "note": "DEFAULTS + STRONGER cover conditionals boundary, negate conditionals, math, increments, invert negatives, booleans, and switches."
+        },
+        "A02": {
+          "score": 92,
+          "evidence": "R",
+          "note": "Void method call removal, empty/primitive/null/true/false returns, constructor calls, inline constants, experimental switch/member mutators."
+        },
+        "A03": {
+          "score": 97,
+          "evidence": "R",
+          "note": "Mutates compiled JVM bytecode directly via ASM, eliminating source-level compile failures (rare verifier edge cases only)."
+        },
+        "A04": {
+          "score": 84,
+          "evidence": "R",
+          "note": "Understands JVM bytecode types and common Java/Kotlin bytecode idioms; lacks source-level macro/formal-contract awareness without plugins."
+        },
+        "A05": {
+          "score": 88,
+          "evidence": "R",
+          "note": "Rich bytecode equivalent-mutant filters (logging, assertions, synthetic/enum/generated code) plus Arcmutate/annotation exclusions."
+        },
+        "A06": {
+          "score": 92,
+          "evidence": "R",
+          "note": "Configurable timeout constant + factor; in-memory bytecode instrumentation never touches source files on disk."
+        },
+        "A07": {
+          "score": 97,
+          "evidence": "R",
+          "note": "Zero recompilation: hot-swaps mutated bytecode directly inside JVM minion processes."
+        },
+        "A08": {
+          "score": 90,
+          "evidence": "R",
+          "note": "Multi-threaded JVM minions plus Maven/Gradle module parallelism; no native distributed cluster broker."
+        },
+        "A09": {
+          "score": 78,
+          "evidence": "R",
+          "note": "Git-diff incremental analysis supported via `pitest-git-plugin` / Arcmutate rather than zero-config core CLI."
+        },
+        "A10": {
+          "score": 92,
+          "evidence": "R",
+          "note": "Battle-tested `withHistory` bytecode and test-hash cache across CI runs."
+        },
+        "A11": {
+          "score": 96,
+          "evidence": "R",
+          "note": "Industry-leading automatic per-test line-coverage matrix + test-speed prioritization + in-process JVM minion execution."
+        },
+        "A12": {
+          "score": 84,
+          "evidence": "R",
+          "note": "ASM linear bytecode transforms scale across massive enterprise JVM monorepos; no published adversarial depth fuzz proofs."
+        },
+        "A13": {
+          "score": 0,
+          "evidence": "R",
+          "note": "No official first-party MCP server."
+        },
+        "A14": {
+          "score": 72,
+          "evidence": "R",
+          "note": "Machine-readable XML/CSV mutation reports; lacks JSON Schema 2020-12 contract and per-survivor `repro_hint`."
+        },
+        "A15": {
+          "score": 10,
+          "evidence": "R",
+          "note": "Extensive human documentation; no repo-shipped `llms.txt`, `AGENTS.md`, `SKILL.md`, or `agent.json`."
+        },
+        "A16": {
+          "score": 84,
+          "evidence": "R",
+          "note": "`mutationThreshold` and `coverageThreshold` fail builds deterministically; lacks built-in `--baseline` + `--max-drop-bps` CLI ratchet."
+        },
+        "A17": {
+          "score": 64,
+          "evidence": "R",
+          "note": "Supports `targetClasses`/`targetTests` scoping, but no single-mutant ID CLI `repro_hint` replay."
+        },
+        "A18": {
+          "score": 32,
+          "evidence": "R",
+          "note": "Requires JDK + Maven/Gradle build system and JVM cold-start overhead."
+        },
+        "A19": {
+          "score": 0,
+          "evidence": "R",
+          "note": "JVM-only; does not run offline in browser or edge WebAssembly."
+        },
+        "A20": {
+          "score": 48,
+          "evidence": "R",
+          "note": "Extensible JVM SPI and Maven/Gradle plugin APIs; no C99 C-ABI for non-JVM languages."
+        },
+        "A21": {
+          "score": 74,
+          "evidence": "R",
+          "note": "JVM memory safety and in-memory mutation; relies on Maven/Gradle plugin classpath."
+        },
+        "A22": {
+          "score": 90,
+          "evidence": "R",
+          "note": "First-class Maven/Gradle CI plugins, GitHub Actions, SonarQube integrations; SARIF via third-party converters."
+        },
+        "A23": {
+          "score": 86,
+          "evidence": "R",
+          "note": "Classic multi-package line-by-line HTML reports combining line coverage and mutant kill status."
+        },
+        "A24": {
+          "score": 96,
+          "evidence": "R",
+          "note": "Battle-tested industry gold standard for JVM mutation testing since 2010+ with massive enterprise adoption."
+        }
+      },
+      "pillar_unweighted_means": {
+        "P1": 91.17,
+        "P2": 89.5,
+        "P3": 46,
+        "P4": 38.5,
+        "P5": 90.67
+      },
+      "unweighted_mean_24": 72.5
+    },
+    {
+      "id": "stryker_js",
+      "name": "StrykerJS 8+",
+      "version_label": "8+",
+      "language": "JavaScript / TypeScript",
+      "category": "mutation_testing",
+      "architecture": "AST Mutant Schemata + TS type checker + HTML dashboard",
+      "tagline": "Premier JS/TS mutation testing framework with Mutant Schemata, per-test coverage, and interactive HTML SPA.",
+      "scores": {
+        "A01": {
+          "score": 95,
+          "evidence": "R",
+          "note": "Comprehensive arithmetic, equality, conditional, logical, boolean, bitwise, unary, and update core mutators."
+        },
+        "A02": {
+          "score": 94,
+          "evidence": "R",
+          "note": "Rich JS/TS mutators: string/array/object literals, block/arrow/method expressions, optional chaining, regex, and async constructs."
+        },
+        "A03": {
+          "score": 92,
+          "evidence": "R",
+          "note": "Official `@stryker-mutator/typescript-checker` prunes static type errors ahead of test runs; occasional dynamic/bundler edge cases."
+        },
+        "A04": {
+          "score": 88,
+          "evidence": "R",
+          "note": "Integrates directly with TypeScript compiler type-checking; lacks formal verification contract awareness."
+        },
+        "A05": {
+          "score": 86,
+          "evidence": "R",
+          "note": "Scoped `// Stryker disable next-line ...` comments plus built-in static ignorers (console/logger/etc.)."
+        },
+        "A06": {
+          "score": 90,
+          "evidence": "R",
+          "note": "Adaptive timeout factor + worker process recycling + sandboxed workspace copy leaves source tree untouched."
+        },
+        "A07": {
+          "score": 95,
+          "evidence": "R",
+          "note": "Pioneered modern AST Mutant Schemata (`strykerNS` mutant switching) compiling/instrumenting once."
+        },
+        "A08": {
+          "score": 92,
+          "evidence": "R",
+          "note": "Concurrent Node test-runner workers across isolated sandboxed copies."
+        },
+        "A09": {
+          "score": 84,
+          "evidence": "R",
+          "note": "Supports `--incremental` diff-aware workflows and file/line `mutate` globs; git-diff selection via CI/tooling."
+        },
+        "A10": {
+          "score": 90,
+          "evidence": "R",
+          "note": "`--incremental` reuses prior JSON mutation reports by diffing ASTs and test files across CI runs."
+        },
+        "A11": {
+          "score": 94,
+          "evidence": "R",
+          "note": "Built-in `perTest` coverage analysis + static-mutant classification + in-process Jest/Vitest/Mocha runners."
+        },
+        "A12": {
+          "score": 80,
+          "evidence": "R",
+          "note": "Babel/TS AST scales well on large JS monorepos; Node heap pressure can grow on very large bundles."
+        },
+        "A13": {
+          "score": 0,
+          "evidence": "R",
+          "note": "No official first-party MCP server."
+        },
+        "A14": {
+          "score": 86,
+          "evidence": "R",
+          "note": "Backed by formal `mutation-testing-report-schema` JSON Schema with rich source positions; no `repro_hint`."
+        },
+        "A15": {
+          "score": 12,
+          "evidence": "R",
+          "note": "Strong human documentation; no native `llms.txt`, `AGENTS.md`, `SKILL.md`, or `agent.json`."
+        },
+        "A16": {
+          "score": 84,
+          "evidence": "R",
+          "note": "`thresholds.break` fail-closed exit code + Stryker Dashboard tracking; lacks built-in `--max-drop-bps` CLI ratchet."
+        },
+        "A17": {
+          "score": 72,
+          "evidence": "R",
+          "note": "Supports `--mutate file.ts:10-20` line-range reruns; no single-mutant ID `repro_hint`."
+        },
+        "A18": {
+          "score": 46,
+          "evidence": "R",
+          "note": "Requires Node.js + npm plugin ecosystem + Babel/TS AST load overhead."
+        },
+        "A19": {
+          "score": 10,
+          "evidence": "R",
+          "note": "HTML report viewer runs offline in browsers, but the mutation engine requires Node.js."
+        },
+        "A20": {
+          "score": 52,
+          "evidence": "R",
+          "note": "Clean Node/TypeScript programmatic API; no C99 C-ABI."
+        },
+        "A21": {
+          "score": 68,
+          "evidence": "R",
+          "note": "Sandboxed copy directory avoids source corruption; large npm transitive dependency surface."
+        },
+        "A22": {
+          "score": 92,
+          "evidence": "R",
+          "note": "Stryker Dashboard, GitHub Actions, badges, JSON schema reports; SARIF via community adapters."
+        },
+        "A23": {
+          "score": 96,
+          "evidence": "R",
+          "note": "Gold-standard interactive `mutation-testing-elements` HTML SPA with diff overlay, filters, and dashboard."
+        },
+        "A24": {
+          "score": 92,
+          "evidence": "R",
+          "note": "Premier JS/TS mutation testing ecosystem with wide community adoption and plugin support."
+        }
+      },
+      "pillar_unweighted_means": {
+        "P1": 90.83,
+        "P2": 89.17,
+        "P3": 50.8,
+        "P4": 44,
+        "P5": 93.33
+      },
+      "unweighted_mean_24": 74.58
+    },
+    {
+      "id": "stryker_net",
+      "name": "Stryker.NET 4+",
+      "version_label": "4+",
+      "language": "C# / .NET",
+      "category": "mutation_testing",
+      "architecture": "Roslyn Mutant Schemata + compiler rollback + vstest coverage",
+      "tagline": "Roslyn-powered .NET mutation testing with semantic rollback, git `--since`, and interactive HTML reports.",
+      "scores": {
+        "A01": {
+          "score": 92,
+          "evidence": "R",
+          "note": "Full arithmetic, equality, relational, logical, bitwise, boolean, and assignment mutators."
+        },
+        "A02": {
+          "score": 90,
+          "evidence": "R",
+          "note": "Rich C# mutators including LINQ method swaps, string/regex, block/statement, null-coalescing, and return mutations."
+        },
+        "A03": {
+          "score": 91,
+          "evidence": "R",
+          "note": "Roslyn compiler diagnostics automatically roll back non-compiling mutants inside the Schemata pass."
+        },
+        "A04": {
+          "score": 92,
+          "evidence": "R",
+          "note": "Full Roslyn semantic model understands C# types, nullability, generics, and LINQ expression semantics."
+        },
+        "A05": {
+          "score": 84,
+          "evidence": "R",
+          "note": "Scoped `// Stryker disable once ...` comments plus ignore-methods and ignore-mutations configuration."
+        },
+        "A06": {
+          "score": 88,
+          "evidence": "R",
+          "note": "Adaptive timeout multiplier + vstest runner isolation + in-memory Roslyn assembly emission."
+        },
+        "A07": {
+          "score": 93,
+          "evidence": "R",
+          "note": "Roslyn Mutant Schemata emits a single mutated assembly with automatic compile-error rollback."
+        },
+        "A08": {
+          "score": 88,
+          "evidence": "R",
+          "note": "`--concurrency` parallel vstest worker sessions across multi-core CI runners."
+        },
+        "A09": {
+          "score": 88,
+          "evidence": "R",
+          "note": "First-class built-in `--since:<git-ref>` git-diff incremental mutation."
+        },
+        "A10": {
+          "score": 88,
+          "evidence": "R",
+          "note": "`--baseline` / `--since` reuses baseline reports from Stryker Dashboard, Azure, or S3 storage."
+        },
+        "A11": {
+          "score": 90,
+          "evidence": "R",
+          "note": "`perTest` and `perTestInIsolation` coverage analysis via vstest runs only covering tests per mutant."
+        },
+        "A12": {
+          "score": 78,
+          "evidence": "R",
+          "note": "Roslyn syntax/semantic trees handle enterprise solutions; high memory footprint on massive .NET repos."
+        },
+        "A13": {
+          "score": 0,
+          "evidence": "R",
+          "note": "No official first-party MCP server."
+        },
+        "A14": {
+          "score": 84,
+          "evidence": "R",
+          "note": "Uses `mutation-testing-report-schema` JSON plus Markdown and cleartext outputs; no `repro_hint`."
+        },
+        "A15": {
+          "score": 10,
+          "evidence": "R",
+          "note": "Human documentation only; no `llms.txt`, `AGENTS.md`, `SKILL.md`, or `agent.json`."
+        },
+        "A16": {
+          "score": 86,
+          "evidence": "R",
+          "note": "`--break-at` threshold gate and `--baseline` comparison against stored baseline reports."
+        },
+        "A17": {
+          "score": 68,
+          "evidence": "R",
+          "note": "`--mutate` glob and line-range targeting for focused reruns; no single-ID `repro_hint`."
+        },
+        "A18": {
+          "score": 44,
+          "evidence": "R",
+          "note": "Requires .NET SDK, Roslyn compiler pipeline, and NuGet restore."
+        },
+        "A19": {
+          "score": 8,
+          "evidence": "R",
+          "note": "HTML report runs offline in browsers; mutation engine requires the .NET runtime."
+        },
+        "A20": {
+          "score": 46,
+          "evidence": "R",
+          "note": ".NET library / MSBuild tool; no C99 C-ABI."
+        },
+        "A21": {
+          "score": 74,
+          "evidence": "R",
+          "note": "Managed .NET runtime with in-memory Roslyn compilation leaving working files intact."
+        },
+        "A22": {
+          "score": 88,
+          "evidence": "R",
+          "note": "GitHub Actions, Azure DevOps, Stryker Dashboard, and built-in Markdown PR summaries."
+        },
+        "A23": {
+          "score": 92,
+          "evidence": "R",
+          "note": "Interactive `mutation-testing-elements` HTML SPA plus Markdown summary."
+        },
+        "A24": {
+          "score": 86,
+          "evidence": "R",
+          "note": "Mature enterprise .NET mutation tester backed by the Stryker organization."
+        }
+      },
+      "pillar_unweighted_means": {
+        "P1": 89.5,
+        "P2": 87.5,
+        "P3": 49.6,
+        "P4": 43,
+        "P5": 88.67
+      },
+      "unweighted_mean_24": 72.83
+    },
+    {
+      "id": "cargo_mutants",
+      "name": "cargo-mutants 25+",
+      "version_label": "25+",
+      "language": "Rust",
+      "category": "mutation_testing",
+      "architecture": "Rust syn AST + parallel isolated build copies + CI sharding",
+      "tagline": "Pragmatic Rust mutation testing with `--in-diff`, `--shard`, and isolated parallel Cargo workspaces.",
+      "scores": {
+        "A01": {
+          "score": 82,
+          "evidence": "R",
+          "note": "Binary ops, relational comparisons, boolean/logical, bitwise, and match guards."
+        },
+        "A02": {
+          "score": 84,
+          "evidence": "R",
+          "note": "Type-guided function-body return replacement (`Default::default()`, `Ok`/`Err`/`Some`/`None`) and match-arm deletion."
+        },
+        "A03": {
+          "score": 84,
+          "evidence": "R",
+          "note": "Marks non-compiling mutants cleanly as `unviable`; Rust borrow/trait rules still yield some unviables on generic code."
+        },
+        "A04": {
+          "score": 80,
+          "evidence": "R",
+          "note": "`syn` AST + return-type synthesis + skips `#[test]` and macro-expanded internals."
+        },
+        "A05": {
+          "score": 82,
+          "evidence": "R",
+          "note": "`#[mutants::skip]` attribute plus regex/path exclusion filters."
+        },
+        "A06": {
+          "score": 92,
+          "evidence": "R",
+          "note": "Auto-calibrated timeout multiplier, process termination, and isolated copied scratch build trees."
+        },
+        "A07": {
+          "score": 28,
+          "evidence": "R",
+          "note": "No Mutant Schemata; recompiles per mutant relying on Cargo incremental build cache."
+        },
+        "A08": {
+          "score": 92,
+          "evidence": "R",
+          "note": "`-j` parallel isolated build directories plus first-class `--shard k/n` horizontal CI sharding."
+        },
+        "A09": {
+          "score": 90,
+          "evidence": "R",
+          "note": "First-class `--in-diff <file>` unified-diff PR mutation scoping."
+        },
+        "A10": {
+          "score": 48,
+          "evidence": "R",
+          "note": "Reuses Cargo `target/` build artifacts; no built-in mutant-outcome content-hash cache across CI runs."
+        },
+        "A11": {
+          "score": 45,
+          "evidence": "R",
+          "note": "Executes `cargo test` or `cargo nextest` per mutant; lacks automatic per-test line-coverage matrix."
+        },
+        "A12": {
+          "score": 82,
+          "evidence": "R",
+          "note": "Fast Rust `syn` AST discovery; compile time per mutant dominates at monorepo scale."
+        },
+        "A13": {
+          "score": 0,
+          "evidence": "R",
+          "note": "No official first-party MCP server."
+        },
+        "A14": {
+          "score": 78,
+          "evidence": "R",
+          "note": "Structured `outcomes.json`, `mutants.json`, `caught.txt`, `missed.txt`, `unviable.txt`; no JSON Schema 2020-12 or `repro_hint`."
+        },
+        "A15": {
+          "score": 14,
+          "evidence": "R",
+          "note": "Clear CLI book and docs; no `llms.txt`, `AGENTS.md`, `SKILL.md`, or `agent.json`."
+        },
+        "A16": {
+          "score": 82,
+          "evidence": "R",
+          "note": "Distinct exit codes (`0/2/3/4`) for caught/missed/timeout/error; no built-in `--baseline` `--max-drop-bps` ratchet."
+        },
+        "A17": {
+          "score": 82,
+          "evidence": "R",
+          "note": "Ergonomic `--re`, `--file`, `--line`, and `--iterate` filters for rapid single-survivor re-runs."
+        },
+        "A18": {
+          "score": 74,
+          "evidence": "R",
+          "note": "Single fast native Rust binary, though mutation execution requires Cargo/rustc toolchain."
+        },
+        "A19": {
+          "score": 0,
+          "evidence": "R",
+          "note": "Native Rust CLI only; no browser/edge WASM runtime."
+        },
+        "A20": {
+          "score": 25,
+          "evidence": "R",
+          "note": "CLI-centric Rust crate; no embeddable C-ABI."
+        },
+        "A21": {
+          "score": 84,
+          "evidence": "R",
+          "note": "Memory-safe Rust implementation with isolated temp build workspaces."
+        },
+        "A22": {
+          "score": 76,
+          "evidence": "R",
+          "note": "GitHub Actions workflows, `--shard`, and JSON outcomes; no native SARIF 2.1.0."
+        },
+        "A23": {
+          "score": 54,
+          "evidence": "R",
+          "note": "Colored terminal diffs and text/JSON logs; no built-in line-annotated HTML viewer."
+        },
+        "A24": {
+          "score": 82,
+          "evidence": "R",
+          "note": "De facto standard mutation tester across the Rust ecosystem with active maintenance."
+        }
+      },
+      "pillar_unweighted_means": {
+        "P1": 84,
+        "P2": 64.17,
+        "P3": 51.2,
+        "P4": 45.75,
+        "P5": 70.67
+      },
+      "unweighted_mean_24": 64.17
+    },
+    {
+      "id": "mull",
+      "name": "Mull 0.22+",
+      "version_label": "0.22+",
+      "language": "C / C++",
+      "category": "mutation_testing",
+      "architecture": "LLVM IR compiler plugin + Mutant Schemata + DWARF mapping",
+      "tagline": "LLVM compiler-plugin mutation testing for C/C++ with IR-level Mutant Schemata and git-diff filtering.",
+      "scores": {
+        "A01": {
+          "score": 84,
+          "evidence": "R",
+          "note": "LLVM IR arithmetic, relational, boundary, logical, bitwise, and negation mutators."
+        },
+        "A02": {
+          "score": 78,
+          "evidence": "R",
+          "note": "Scalar values, void-call removal, and return replacement at IR level; fewer high-level C++ AST mutators."
+        },
+        "A03": {
+          "score": 94,
+          "evidence": "R",
+          "note": "Mutates valid LLVM IR post-frontend, avoiding C/C++ source compile errors."
+        },
+        "A04": {
+          "score": 88,
+          "evidence": "R",
+          "note": "Typed LLVM IR after macro expansion with DWARF debug info mapping back to source lines."
+        },
+        "A05": {
+          "score": 72,
+          "evidence": "R",
+          "note": "Junk-mutant detection and path/regex filters; limited inline source pragma ignores."
+        },
+        "A06": {
+          "score": 84,
+          "evidence": "R",
+          "note": "Per-mutant timeout + forked child kill; binary instrumentation keeps source tree untouched."
+        },
+        "A07": {
+          "score": 91,
+          "evidence": "R",
+          "note": "LLVM compiler plugin injects conditional Mutant Schemata directly into the compiled test binary."
+        },
+        "A08": {
+          "score": 82,
+          "evidence": "R",
+          "note": "`--workers` parallel forked execution of instrumented binaries."
+        },
+        "A09": {
+          "score": 80,
+          "evidence": "R",
+          "note": "Built-in `gitDiffRef` incremental git-diff mutation filtering."
+        },
+        "A10": {
+          "score": 40,
+          "evidence": "R",
+          "note": "Relies on external CMake/Ninja build caches; no built-in mutant-outcome history cache."
+        },
+        "A11": {
+          "score": 76,
+          "evidence": "R",
+          "note": "Coverage-guided junk detection and dynamic mutant activation inside instrumented test binaries."
+        },
+        "A12": {
+          "score": 80,
+          "evidence": "R",
+          "note": "Compiled C++/LLVM passes scale well to large C/C++ repositories."
+        },
+        "A13": {
+          "score": 0,
+          "evidence": "R",
+          "note": "No official first-party MCP server."
+        },
+        "A14": {
+          "score": 76,
+          "evidence": "R",
+          "note": "Exports Elements JSON, SQLite, and unified patches; no `repro_hint`."
+        },
+        "A15": {
+          "score": 8,
+          "evidence": "R",
+          "note": "Human manuals only; no `llms.txt`, `AGENTS.md`, `SKILL.md`, or `agent.json`."
+        },
+        "A16": {
+          "score": 70,
+          "evidence": "R",
+          "note": "Basic exit/score threshold flags; lacks built-in baseline ratchet."
+        },
+        "A17": {
+          "score": 66,
+          "evidence": "R",
+          "note": "Patch export and targeted binary rerun; no single-line CLI `repro_hint`."
+        },
+        "A18": {
+          "score": 38,
+          "evidence": "R",
+          "note": "Tightly coupled to exact LLVM/Clang major version toolchains."
+        },
+        "A19": {
+          "score": 0,
+          "evidence": "R",
+          "note": "Native LLVM compiler plugin only; no browser/edge WASM."
+        },
+        "A20": {
+          "score": 54,
+          "evidence": "R",
+          "note": "C++ LLVM pass plugin architecture; no standalone zero-dep C-ABI."
+        },
+        "A21": {
+          "score": 62,
+          "evidence": "R",
+          "note": "C++ native engine executing forked native C/C++ binaries."
+        },
+        "A22": {
+          "score": 74,
+          "evidence": "R",
+          "note": "GitHub Actions, Elements JSON, SQLite; no native SARIF 2.1.0."
+        },
+        "A23": {
+          "score": 72,
+          "evidence": "R",
+          "note": "Elements JSON interoperable with Stryker HTML viewer plus IDE/patch output."
+        },
+        "A24": {
+          "score": 68,
+          "evidence": "R",
+          "note": "Leading modern C/C++ LLVM mutation tester with a focused systems-engineering community."
+        }
+      },
+      "pillar_unweighted_means": {
+        "P1": 83.33,
+        "P2": 74.83,
+        "P3": 44,
+        "P4": 38.5,
+        "P5": 71.33
+      },
+      "unweighted_mean_24": 64.04
+    },
+    {
+      "id": "mutmut",
+      "name": "Mutmut 3+",
+      "version_label": "3+",
+      "language": "Python",
+      "category": "mutation_testing",
+      "architecture": "Python libcst trampolines + pytest per-test stats coverage",
+      "tagline": "Fast Python mutation testing with v3 function trampolines and pytest per-test coverage mapping.",
+      "scores": {
+        "A01": {
+          "score": 82,
+          "evidence": "R",
+          "note": "Arithmetic, comparison, boolean, logical, bitwise, and branch mutations."
+        },
+        "A02": {
+          "score": 80,
+          "evidence": "R",
+          "note": "Numeric/string constants, dict/list/lambda/default-argument, and return mutations."
+        },
+        "A03": {
+          "score": 82,
+          "evidence": "R",
+          "note": "libcst-based AST transforms keep Python syntax valid; occasional dynamic/trampoline edge cases."
+        },
+        "A04": {
+          "score": 58,
+          "evidence": "R",
+          "note": "Syntactic Python CST transforms; minimal static type/mypy awareness."
+        },
+        "A05": {
+          "score": 78,
+          "evidence": "R",
+          "note": "Inline `# pragma: no mutate` suppression comments."
+        },
+        "A06": {
+          "score": 84,
+          "evidence": "R",
+          "note": "Timeout enforcement plus v3 `mutants/` staging directory avoids mutating the working tree."
+        },
+        "A07": {
+          "score": 80,
+          "evidence": "R",
+          "note": "v3 function trampolines implement in-memory Mutant Schemata switching for Python."
+        },
+        "A08": {
+          "score": 80,
+          "evidence": "R",
+          "note": "v3 parallel forked worker execution across CPU cores."
+        },
+        "A09": {
+          "score": 52,
+          "evidence": "R",
+          "note": "Path/file selection; lacks first-class built-in unified-diff `--diff-base` parser."
+        },
+        "A10": {
+          "score": 70,
+          "evidence": "R",
+          "note": "Persists mutant meta/result cache across incremental runs."
+        },
+        "A11": {
+          "score": 84,
+          "evidence": "R",
+          "note": "v3 stats pass records per-test coverage to run only covering pytest tests in-process."
+        },
+        "A12": {
+          "score": 66,
+          "evidence": "R",
+          "note": "Python CST + pytest startup scales to medium repos; slower on massive Python monorepos."
+        },
+        "A13": {
+          "score": 0,
+          "evidence": "R",
+          "note": "No official first-party MCP server."
+        },
+        "A14": {
+          "score": 58,
+          "evidence": "R",
+          "note": "Meta files, JUnit XML, and CLI show/browse; lacks formal JSON Schema v2 contract."
+        },
+        "A15": {
+          "score": 10,
+          "evidence": "R",
+          "note": "Human README/docs only; no `llms.txt`, `AGENTS.md`, `SKILL.md`, or `agent.json`."
+        },
+        "A16": {
+          "score": 66,
+          "evidence": "R",
+          "note": "CI exit codes; lacks built-in `--baseline` + `--max-drop-bps` ratchet."
+        },
+        "A17": {
+          "score": 84,
+          "evidence": "R",
+          "note": "`mutmut show`, `mutmut apply`, and single-mutant `mutmut run <name>` give fast survivor loops."
+        },
+        "A18": {
+          "score": 56,
+          "evidence": "R",
+          "note": "Requires CPython runtime, pytest, and libcst dependencies."
+        },
+        "A19": {
+          "score": 0,
+          "evidence": "R",
+          "note": "CPython-only; no browser/edge WASM."
+        },
+        "A20": {
+          "score": 30,
+          "evidence": "R",
+          "note": "Python package only; no embeddable C-ABI."
+        },
+        "A21": {
+          "score": 58,
+          "evidence": "R",
+          "note": "Dynamic Python execution and POSIX fork assumptions."
+        },
+        "A22": {
+          "score": 66,
+          "evidence": "R",
+          "note": "JUnit XML and standard CI recipes; no native SARIF 2.1.0."
+        },
+        "A23": {
+          "score": 64,
+          "evidence": "R",
+          "note": "Interactive `mutmut browse` TUI plus basic HTML export."
+        },
+        "A24": {
+          "score": 74,
+          "evidence": "R",
+          "note": "Most widely adopted Python mutation testing tool."
+        }
+      },
+      "pillar_unweighted_means": {
+        "P1": 77.33,
+        "P2": 72,
+        "P3": 43.6,
+        "P4": 36,
+        "P5": 68
+      },
+      "unweighted_mean_24": 60.92
+    },
+    {
+      "id": "cosmic_ray",
+      "name": "Cosmic Ray 8+",
+      "version_label": "8+",
+      "language": "Python",
+      "category": "mutation_testing",
+      "architecture": "Python parso CST + SQLite session DB + distributed work queue",
+      "tagline": "Extensible Python mutation testing with distributed multi-machine execution queues and SQLite sessions.",
+      "scores": {
+        "A01": {
+          "score": 80,
+          "evidence": "R",
+          "note": "Arithmetic, comparison, boolean, logical, bitwise, and break/continue operators."
+        },
+        "A02": {
+          "score": 74,
+          "evidence": "R",
+          "note": "Numeric, return, exception, and unary mutations via extensible operator plugins."
+        },
+        "A03": {
+          "score": 78,
+          "evidence": "R",
+          "note": "`parso` CST preserves valid Python syntax; occasional runtime import/decorator issues."
+        },
+        "A04": {
+          "score": 50,
+          "evidence": "R",
+          "note": "Syntactic CST mutation without static type or formal contract awareness."
+        },
+        "A05": {
+          "score": 72,
+          "evidence": "R",
+          "note": "Filter plugins including pragma, git, and operator exclusion filters."
+        },
+        "A06": {
+          "score": 80,
+          "evidence": "R",
+          "note": "Configurable timeout and isolated worker execution."
+        },
+        "A07": {
+          "score": 25,
+          "evidence": "R",
+          "note": "No Mutant Schemata; applies mutant per distributed work item."
+        },
+        "A08": {
+          "score": 88,
+          "evidence": "R",
+          "note": "Distributed Celery/HTTP/local work-queue architecture scales horizontally across machines."
+        },
+        "A09": {
+          "score": 72,
+          "evidence": "R",
+          "note": "Git-diff scoping via `cr-filter-git` filter plugin."
+        },
+        "A10": {
+          "score": 72,
+          "evidence": "R",
+          "note": "SQLite session database enables resumable runs and post-hoc querying."
+        },
+        "A11": {
+          "score": 58,
+          "evidence": "R",
+          "note": "Pluggable test runners; lacks built-in fine-grained per-test coverage matrix by default."
+        },
+        "A12": {
+          "score": 64,
+          "evidence": "R",
+          "note": "Distributed throughput helps scale, but per-job Python overhead remains high."
+        },
+        "A13": {
+          "score": 0,
+          "evidence": "R",
+          "note": "No official first-party MCP server."
+        },
+        "A14": {
+          "score": 68,
+          "evidence": "R",
+          "note": "SQLite session DB + JSON export (`cr-report`); lacks JSON Schema 2020-12 or `repro_hint`."
+        },
+        "A15": {
+          "score": 8,
+          "evidence": "R",
+          "note": "Human documentation only; no `llms.txt`, `AGENTS.md`, `SKILL.md`, or `agent.json`."
+        },
+        "A16": {
+          "score": 64,
+          "evidence": "R",
+          "note": "Threshold checks via `cr-rate`; lacks built-in baseline ratchet."
+        },
+        "A17": {
+          "score": 64,
+          "evidence": "R",
+          "note": "SQLite job inspection and targeted `cosmic-ray exec` replay."
+        },
+        "A18": {
+          "score": 44,
+          "evidence": "R",
+          "note": "Requires Python, SQLAlchemy, parso, and optional broker infrastructure."
+        },
+        "A19": {
+          "score": 0,
+          "evidence": "R",
+          "note": "Python-only; no browser/edge WASM."
+        },
+        "A20": {
+          "score": 38,
+          "evidence": "R",
+          "note": "Python plugin API; no C-ABI."
+        },
+        "A21": {
+          "score": 60,
+          "evidence": "R",
+          "note": "Python worker processes; optional network broker expands attack surface."
+        },
+        "A22": {
+          "score": 66,
+          "evidence": "R",
+          "note": "Badge, HTML, and SQLite CI artifacts; no native SARIF 2.1.0."
+        },
+        "A23": {
+          "score": 70,
+          "evidence": "R",
+          "note": "`cr-html` generates standalone HTML mutation reports."
+        },
+        "A24": {
+          "score": 56,
+          "evidence": "R",
+          "note": "Well-engineered Python framework with a smaller community than Mutmut."
+        }
+      },
+      "pillar_unweighted_means": {
+        "P1": 72.33,
+        "P2": 63.17,
+        "P3": 40.8,
+        "P4": 35.5,
+        "P5": 64
+      },
+      "unweighted_mean_24": 56.29
+    },
+    {
+      "id": "gremlins",
+      "name": "gremlins 0.5+",
+      "version_label": "0.5+",
+      "language": "Go",
+      "category": "mutation_testing",
+      "architecture": "Go go/ast mutation + go test -coverprofile pre-filter + worker pool",
+      "tagline": "Fast single-binary Go AST mutation testing with coverage pre-filtering and `--diff` support.",
+      "scores": {
+        "A01": {
+          "score": 78,
+          "evidence": "R",
+          "note": "Conditionals boundary, conditionals negation, arithmetic, bitwise, invert negatives, and increments/decrements."
+        },
+        "A02": {
+          "score": 62,
+          "evidence": "R",
+          "note": "Loop/invert basic transforms; lacks return-value, struct/interface, and goroutine/channel mutators."
+        },
+        "A03": {
+          "score": 84,
+          "evidence": "R",
+          "note": "`go/ast` mutations handle strict Go unused-var/type rules by classifying compile errors as NOT VIABLE."
+        },
+        "A04": {
+          "score": 68,
+          "evidence": "R",
+          "note": "`go/ast` + `go/types` awareness for Go constructs; no formal contract awareness."
+        },
+        "A05": {
+          "score": 60,
+          "evidence": "R",
+          "note": "Mutant-type toggles and file/build-tag filters; limited inline line-level ignore pragmas."
+        },
+        "A06": {
+          "score": 84,
+          "evidence": "R",
+          "note": "Per-mutant timeout and isolated temporary working-directory copies."
+        },
+        "A07": {
+          "score": 24,
+          "evidence": "R",
+          "note": "No Mutant Schemata; invokes `go test` per mutant."
+        },
+        "A08": {
+          "score": 82,
+          "evidence": "R",
+          "note": "`--workers` goroutine worker pool with isolated temp workdirs."
+        },
+        "A09": {
+          "score": 76,
+          "evidence": "R",
+          "note": "Built-in `--diff` git-diff scoping."
+        },
+        "A10": {
+          "score": 44,
+          "evidence": "R",
+          "note": "Leverages Go build cache; lacks built-in mutant-outcome content-hash cache."
+        },
+        "A11": {
+          "score": 78,
+          "evidence": "R",
+          "note": "Runs `go test -coverprofile` upfront to skip uncovered mutants and target covering packages."
+        },
+        "A12": {
+          "score": 74,
+          "evidence": "R",
+          "note": "Fast Go AST parsing; per-mutant `go test` compilation dominates runtime at scale."
+        },
+        "A13": {
+          "score": 0,
+          "evidence": "R",
+          "note": "No official first-party MCP server."
+        },
+        "A14": {
+          "score": 68,
+          "evidence": "R",
+          "note": "`--output` structured JSON report with file/line/col/status; no JSON Schema 2020-12 or `repro_hint`."
+        },
+        "A15": {
+          "score": 10,
+          "evidence": "R",
+          "note": "Human docs only; no `llms.txt`, `AGENTS.md`, `SKILL.md`, or `agent.json`."
+        },
+        "A16": {
+          "score": 76,
+          "evidence": "R",
+          "note": "`--threshold-efficacy` and `--threshold-mcover` exit codes; no baseline ratchet."
+        },
+        "A17": {
+          "score": 62,
+          "evidence": "R",
+          "note": "Package/file/diff filtering; no single-mutant ID CLI replay."
+        },
+        "A18": {
+          "score": 82,
+          "evidence": "R",
+          "note": "Single static Go binary with fast cold start (requires Go toolchain for test execution)."
+        },
+        "A19": {
+          "score": 0,
+          "evidence": "R",
+          "note": "Native Go CLI only; no browser/edge WASM."
+        },
+        "A20": {
+          "score": 30,
+          "evidence": "R",
+          "note": "Go packages only; no C-ABI."
+        },
+        "A21": {
+          "score": 78,
+          "evidence": "R",
+          "note": "Memory-safe Go runtime with isolated temporary directories."
+        },
+        "A22": {
+          "score": 68,
+          "evidence": "R",
+          "note": "GitHub Actions and JSON output; no native SARIF 2.1.0."
+        },
+        "A23": {
+          "score": 48,
+          "evidence": "R",
+          "note": "Clean CLI summary and JSON; no built-in line-annotated HTML viewer."
+        },
+        "A24": {
+          "score": 62,
+          "evidence": "R",
+          "note": "Promising modern Go mutation tester, still pre-1.0 with growing adoption."
+        }
+      },
+      "pillar_unweighted_means": {
+        "P1": 72.67,
+        "P2": 63,
+        "P3": 43.2,
+        "P4": 47.5,
+        "P5": 59.33
+      },
+      "unweighted_mean_24": 58.25
+    },
+    {
+      "id": "junit5_jacoco",
+      "name": "JUnit 5 + JaCoCo",
+      "version_label": "5.x + 0.8.x",
+      "language": "Java / JVM",
+      "category": "coverage_baseline",
+      "architecture": "JVM test platform + ASM line/branch bytecode coverage (non-mutation baseline)",
+      "tagline": "Ubiquitous Java test and line/branch coverage baseline — measures execution, not assertion strength.",
+      "scores": {
+        "A01": {
+          "score": 0,
+          "evidence": "R",
+          "note": "Non-mutation coverage baseline: measures line/branch execution only; injects 0 core mutants."
+        },
+        "A02": {
+          "score": 0,
+          "evidence": "R",
+          "note": "Non-mutation coverage baseline: injects 0 advanced mutants."
+        },
+        "A03": {
+          "score": 0,
+          "evidence": "R",
+          "note": "Non-mutation coverage baseline: no mutant corpus compilation."
+        },
+        "A04": {
+          "score": 15,
+          "evidence": "R",
+          "note": "Understands JVM bytecode branches for coverage probes; no semantic mutation gating."
+        },
+        "A05": {
+          "score": 0,
+          "evidence": "R",
+          "note": "Non-mutation baseline: coverage exclusions only, no equivalent-mutant suppression."
+        },
+        "A06": {
+          "score": 78,
+          "evidence": "R",
+          "note": "JUnit 5 `@Timeout` interrupts slow tests; no source mutation/auto-restore needed."
+        },
+        "A07": {
+          "score": 0,
+          "evidence": "R",
+          "note": "No Mutant Schemata; instruments bytecode solely for coverage counters."
+        },
+        "A08": {
+          "score": 90,
+          "evidence": "R",
+          "note": "Native JUnit 5 parallel test execution + Maven/Gradle parallel workers."
+        },
+        "A09": {
+          "score": 65,
+          "evidence": "R",
+          "note": "Affected-test/diff coverage supported via CI/Gradle/Maven plugins rather than built-in diff mutator."
+        },
+        "A10": {
+          "score": 78,
+          "evidence": "R",
+          "note": "Gradle/Maven build and test-task caching integrates cleanly with JaCoCo."
+        },
+        "A11": {
+          "score": 88,
+          "evidence": "R",
+          "note": "In-process JVM test execution with JaCoCo bytecode coverage probes."
+        },
+        "A12": {
+          "score": 85,
+          "evidence": "R",
+          "note": "Linear ASM bytecode coverage probes scale effortlessly to giant enterprise JVM codebases."
+        },
+        "A13": {
+          "score": 0,
+          "evidence": "R",
+          "note": "No official first-party MCP server."
+        },
+        "A14": {
+          "score": 68,
+          "evidence": "R",
+          "note": "JUnit XML and JaCoCo XML/CSV reports; no mutation schema or survivor `repro_hint`."
+        },
+        "A15": {
+          "score": 15,
+          "evidence": "R",
+          "note": "Ubiquitous in LLM training corpora, but ships no `llms.txt`, `AGENTS.md`, `SKILL.md`, or `agent.json`."
+        },
+        "A16": {
+          "score": 80,
+          "evidence": "R",
+          "note": "JaCoCo line/branch ratio checks enforce exit codes, but pass silently on assertion-free tests."
+        },
+        "A17": {
+          "score": 0,
+          "evidence": "R",
+          "note": "Non-mutation baseline: produces no mutation survivors to re-verify."
+        },
+        "A18": {
+          "score": 35,
+          "evidence": "R",
+          "note": "Requires JDK + Maven/Gradle + JUnit5/JaCoCo JAR ecosystem."
+        },
+        "A19": {
+          "score": 0,
+          "evidence": "R",
+          "note": "JVM-only; does not execute in browser or edge WASM."
+        },
+        "A20": {
+          "score": 45,
+          "evidence": "R",
+          "note": "Java JUnit Platform Launcher & JaCoCo Java APIs; no C-ABI."
+        },
+        "A21": {
+          "score": 70,
+          "evidence": "R",
+          "note": "JVM memory safety; standard classpath security model."
+        },
+        "A22": {
+          "score": 92,
+          "evidence": "R",
+          "note": "Ubiquitous CI/CD, GitHub Actions, SonarQube, and enterprise reporting integrations."
+        },
+        "A23": {
+          "score": 88,
+          "evidence": "R",
+          "note": "Classic multi-package HTML line/branch coverage reports."
+        },
+        "A24": {
+          "score": 98,
+          "evidence": "R",
+          "note": "Universal Java test and coverage standard with decades of enterprise adoption."
+        }
+      },
+      "pillar_unweighted_means": {
+        "P1": 15.5,
+        "P2": 67.67,
+        "P3": 32.6,
+        "P4": 37.5,
+        "P5": 92.67
+      },
+      "unweighted_mean_24": 45.42
+    },
+    {
+      "id": "vitest_v8",
+      "name": "Vitest + v8 Coverage",
+      "version_label": "2+/3+",
+      "language": "JavaScript / TypeScript",
+      "category": "coverage_baseline",
+      "architecture": "Vite-native JS/TS test runner + native V8 coverage (non-mutation baseline)",
+      "tagline": "Blazing-fast JS/TS test and native V8 coverage baseline — measures execution, not assertion strength.",
+      "scores": {
+        "A01": {
+          "score": 0,
+          "evidence": "R",
+          "note": "Non-mutation coverage baseline: measures line/branch/function execution only; injects 0 core mutants."
+        },
+        "A02": {
+          "score": 0,
+          "evidence": "R",
+          "note": "Non-mutation coverage baseline: injects 0 advanced mutants."
+        },
+        "A03": {
+          "score": 0,
+          "evidence": "R",
+          "note": "Non-mutation coverage baseline: no mutant corpus compilation."
+        },
+        "A04": {
+          "score": 15,
+          "evidence": "R",
+          "note": "Vite/esbuild/AST source-map awareness for coverage mapping; no semantic mutation gating."
+        },
+        "A05": {
+          "score": 0,
+          "evidence": "R",
+          "note": "Non-mutation baseline: `/* v8 ignore */` coverage pragmas only, no equivalent-mutant suppression."
+        },
+        "A06": {
+          "score": 78,
+          "evidence": "R",
+          "note": "Per-test `testTimeout` and worker termination; no source mutation/auto-restore needed."
+        },
+        "A07": {
+          "score": 0,
+          "evidence": "R",
+          "note": "No Mutant Schemata; collects native V8 engine coverage counters only."
+        },
+        "A08": {
+          "score": 94,
+          "evidence": "R",
+          "note": "Parallel worker threads / child forks + `--shard` CI test sharding."
+        },
+        "A09": {
+          "score": 84,
+          "evidence": "R",
+          "note": "First-class `--changed` git-diff test selection."
+        },
+        "A10": {
+          "score": 82,
+          "evidence": "R",
+          "note": "Vite module transform and test result caching."
+        },
+        "A11": {
+          "score": 92,
+          "evidence": "R",
+          "note": "Fast in-process worker execution with native C++ V8 coverage collection."
+        },
+        "A12": {
+          "score": 88,
+          "evidence": "R",
+          "note": "Native V8 coverage collector and Vite module graph scale rapidly on large JS/TS codebases."
+        },
+        "A13": {
+          "score": 0,
+          "evidence": "R",
+          "note": "No official first-party MCP server."
+        },
+        "A14": {
+          "score": 76,
+          "evidence": "R",
+          "note": "Structured Vitest JSON and Istanbul/v8 JSON reports; no mutation schema or survivor `repro_hint`."
+        },
+        "A15": {
+          "score": 20,
+          "evidence": "R",
+          "note": "Modern VitePress docs; no first-party `SKILL.md` or `.well-known/agent.json`."
+        },
+        "A16": {
+          "score": 82,
+          "evidence": "R",
+          "note": "Deterministic exit codes and coverage thresholds, but cannot catch missing/weak assertions."
+        },
+        "A17": {
+          "score": 0,
+          "evidence": "R",
+          "note": "Non-mutation baseline: produces no mutation survivors to re-verify."
+        },
+        "A18": {
+          "score": 58,
+          "evidence": "R",
+          "note": "Fast Node startup via Vite/esbuild, but still requires Node.js and npm dependencies."
+        },
+        "A19": {
+          "score": 18,
+          "evidence": "R",
+          "note": "Vitest Browser Mode runs tests in real browsers via Node orchestrator; not standalone zero-import WASM."
+        },
+        "A20": {
+          "score": 50,
+          "evidence": "R",
+          "note": "Clean Node programmatic Vitest API; no C-ABI."
+        },
+        "A21": {
+          "score": 66,
+          "evidence": "R",
+          "note": "Worker isolation; broad npm dependency tree."
+        },
+        "A22": {
+          "score": 90,
+          "evidence": "R",
+          "note": "First-class GitHub Actions, JUnit/JSON/blob reporters, and Codecov/Coveralls integration."
+        },
+        "A23": {
+          "score": 86,
+          "evidence": "R",
+          "note": "Interactive Vitest UI plus v8/Istanbul HTML coverage reports."
+        },
+        "A24": {
+          "score": 95,
+          "evidence": "R",
+          "note": "Dominant modern JS/TS test runner with massive community adoption."
+        }
+      },
+      "pillar_unweighted_means": {
+        "P1": 15.5,
+        "P2": 73.33,
+        "P3": 35.6,
+        "P4": 48,
+        "P5": 90.33
+      },
+      "unweighted_mean_24": 48.92
+    }
+  ]
+}
