@@ -1,0 +1,103 @@
+;;; src/pit_cabi.aln -- Native C-ABI leaf library wrapper for alien-pit.
+;;; Isolated !ffi leaf boundary keeping lib/pit_core.aln 100% --caps none --strict-types.
+
+(import pit_core :as pit)
+
+(def- max-src-bytes () -> i64 4194304)
+(def- max-out-bytes () -> i64 8388608)
+
+(def- ptr-valid? ((p int)) -> bool !ffi
+  (and (fixnump p) (not (fx= p 0))))
+
+(def- write-fit ((dst int) (cap i64) (s str)) -> i64 !ffi
+  (let ((n (len s)))
+    (cond
+      ((not (ptr-valid? dst)) -2)
+      ((or (fx< cap 0) (fx> cap (max-out-bytes))) -1)
+      ((fx> n cap) -3)
+      ((fx= n 0) 0)
+      (t (progn (ffi-write-bytes dst n s) n)))))
+
+(def pit-abi-version () -> i64 1)
+
+(def pit-count-mutants ((src-ptr int) (src-len i64)) -> i64 !ffi
+  (cond
+    ((not (ptr-valid? src-ptr)) -2)
+    ((or (fx< src-len 0) (fx> src-len (max-src-bytes))) -1)
+    ((fx= src-len 0) 0)
+    (t
+     (let* ((src (ffi-read-str src-ptr src-len))
+            (sites (pit/pit-discover-mutants src)))
+       (pvec-len sites)))))
+
+(def pit-scan-json ((src-ptr int) (src-len i64) (out-ptr int) (out-cap i64)) -> i64 !ffi
+  (cond
+    ((or (not (ptr-valid? src-ptr)) (not (ptr-valid? out-ptr))) -2)
+    ((or (fx< src-len 0) (fx> src-len (max-src-bytes))) -1)
+    (t
+     (let* ((src (if (fx= src-len 0) "" (ffi-read-str src-ptr src-len)))
+            (sites (pit/pit-discover-mutants src))
+            (js (pit/pit-sites-to-json sites)))
+       (write-fit out-ptr out-cap js)))))
+
+(def pit-apply-mutant-at ((src-ptr int) (src-len i64) (mutant-id i64)
+                          (out-ptr int) (out-cap i64)) -> i64 !ffi
+  (cond
+    ((or (not (ptr-valid? src-ptr)) (not (ptr-valid? out-ptr))) -2)
+    ((or (fx< src-len 0) (fx> src-len (max-src-bytes))) -1)
+    ((fx< mutant-id 1) -4)
+    (t
+     (let* ((src (if (fx= src-len 0) "" (ffi-read-str src-ptr src-len)))
+            (sites (pit/pit-discover-mutants src))
+            (n (pvec-len sites)))
+       (if (fx> mutant-id n)
+         -4
+         (let ((patched (pit/pit-apply-mutant src (pvec-ref sites (fx- mutant-id 1)))))
+           (if (fx= (len patched) 0)
+             -5
+             (write-fit out-ptr out-cap patched))))))))
+
+(def pit-emit-schemata-src ((src-ptr int) (src-len i64)
+                            (id-ptr int) (id-len i64)
+                            (out-ptr int) (out-cap i64)
+                            (out-emitted-ptr int)) -> i64 !ffi
+  (cond
+    ((or (not (ptr-valid? src-ptr)) (not (ptr-valid? id-ptr)) (not (ptr-valid? out-ptr))) -2)
+    ((or (fx< src-len 0) (fx> src-len (max-src-bytes))
+         (fx<= id-len 0) (fx> id-len 256))
+     -1)
+    (t
+     (let* ((src (if (fx= src-len 0) "" (ffi-read-str src-ptr src-len)))
+            (id-expr (ffi-read-str id-ptr id-len))
+            (sites (pit/pit-discover-mutants src))
+            (pr (pit/pit-emit-schemata src sites id-expr))
+            (emitted (cdr pr))
+            (wrc (write-fit out-ptr out-cap (car pr))))
+       (if (and (fx>= wrc 0) (ptr-valid? out-emitted-ptr))
+         (progn (ffi-write-i32 out-emitted-ptr 0 emitted) wrc)
+         wrc)))))
+
+(def pit-score-bps ((killed i64) (timeout i64) (survived i64)) -> i64
+  (if (or (fx< killed 0) (fx< timeout 0) (fx< survived 0))
+    -1
+    (let* ((caught (fx+ killed timeout))
+           (denom (fx+ caught survived)))
+      (if (fx<= denom 0) 10000 (fx/ (fx* caught 10000) denom)))))
+
+(export-c "pit_abi_version" pit-abi-version () -> i32 :on-error -5)
+(export-c "pit_count_mutants" pit-count-mutants
+          ((src-ptr c-ptr) (src-len i32)) -> i32 :on-error -5)
+(export-c "pit_scan_json" pit-scan-json
+          ((src-ptr c-ptr) (src-len i32) (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -5)
+(export-c "pit_apply_mutant_at" pit-apply-mutant-at
+          ((src-ptr c-ptr) (src-len i32) (mutant-id i32)
+           (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -5)
+(export-c "pit_emit_schemata_src" pit-emit-schemata-src
+          ((src-ptr c-ptr) (src-len i32)
+           (id-ptr c-ptr) (id-len i32)
+           (out-ptr c-ptr) (out-cap i32)
+           (out-emitted-ptr c-ptr)) -> i32 :on-error -5)
+(export-c "pit_score_bps" pit-score-bps
+          ((killed i32) (timeout i32) (survived i32)) -> i32 :on-error -5)
+
+(def main () -> i64 0)

@@ -1,0 +1,6 @@
+build/
+*.bak
+*.o
+*.a
+*.dylib
+*.so

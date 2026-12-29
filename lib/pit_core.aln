@@ -1,0 +1,831 @@
+;;; lib/pit_core.aln -- Pure-Alien PITest-style Mutation Testing Leaf Library.
+;;;
+;;; Strictly --caps none --strict-types with ZERO external module imports:
+;;; drop this single file into any Alien project's lib/ or src/ directory and
+;;; typecheck standalone:
+;;;   alien --check-only --caps none --strict-types --file lib/pit_core.aln
+;;;
+;;; Features:
+;;;   - O(N) comment/string/char-aware S-expression lexer & structural depth tracker
+;;;   - Safe skip zones: never mutates comments, strings, (import ...), (export ...),
+;;;     (struct ...), (data ...), (type ...), (extern-c ...), or parameter/type signatures
+;;;   - 6 PITest mutator families across 28 Alien operators:
+;;;       1. boundary   : fx< <-> fx<=, fx> <-> fx>=, f64< <-> f64<=, f64> <-> f64>=
+;;;       2. cond_neg   : fx< <-> fx>=, fx> <-> fx<=, fx<= <-> fx>, fx>= <-> fx<,
+;;;                       f64< <-> f64>=, f64> <-> f64<=, and <-> or
+;;;       3. arith      : fx+ <-> fx-, fx* <-> fx/, f64+ <-> f64-, f64* <-> f64/
+;;;       4. bitwise    : fxand <-> fxor, fxshl <-> fxshr, fxxor -> fxand
+;;;       5. bool_const : t <-> nil (expression positions only, never cond default)
+;;;       6. branch     : (if <cond> <t> <e>) -> (if t <t> <e>) / (if nil <t> <e>)
+;;;   - Exact byte-span single-mutant patcher (pit-apply-mutant)
+;;;   - 1-compile Mutant Schemata emitter (pit-emit-schemata) for 20x-50x faster runs
+;;;   - Incremental line-set filter (pit-filter-lines) for git-diff mutation testing
+;;;   - Deterministic Mutation Score & ratchet report (JSON + Markdown)
+
+(module pit_core
+  (export
+    PIT-KIND-BOUNDARY PIT-KIND-COND-NEG PIT-KIND-ARITH
+    PIT-KIND-BITWISE PIT-KIND-BOOL-CONST PIT-KIND-BRANCH
+    PIT-STATUS-KILLED PIT-STATUS-SURVIVED PIT-STATUS-TIMEOUT
+    PIT-STATUS-UNVIABLE PIT-STATUS-EQUIVALENT
+    MutantSite make-mutantsite
+    mutantsite-id mutantsite-kind mutantsite-line mutantsite-col
+    mutantsite-start mutantsite-end mutantsite-orig mutantsite-repl
+    mutantsite-fn-name mutantsite-schemata-safe
+    MutantOutcome make-mutantoutcome
+    mutantoutcome-site mutantoutcome-status mutantoutcome-elapsed-ms
+    PitSummary make-pitsummary
+    pitsummary-total pitsummary-killed pitsummary-survived
+    pitsummary-timeout pitsummary-unviable pitsummary-equivalent
+    pitsummary-score-bps pitsummary-meets-threshold
+    pit-kind-name pit-status-name
+    pit-discover-mutants
+    pit-filter-lines
+    pit-filter-kinds
+    pit-apply-mutant
+    pit-emit-schemata
+    pit-score-outcomes
+    pit-sites-to-json
+    pit-summary-to-json
+    pit-summary-to-markdown)
+
+  ;; ---- Mutator Family Constants ----
+  (def PIT-KIND-BOUNDARY () -> i64 1)
+  (def PIT-KIND-COND-NEG () -> i64 2)
+  (def PIT-KIND-ARITH () -> i64 3)
+  (def PIT-KIND-BITWISE () -> i64 4)
+  (def PIT-KIND-BOOL-CONST () -> i64 5)
+  (def PIT-KIND-BRANCH () -> i64 6)
+
+  ;; ---- Mutant Outcome Status Constants ----
+  (def PIT-STATUS-KILLED () -> i64 1)
+  (def PIT-STATUS-SURVIVED () -> i64 2)
+  (def PIT-STATUS-TIMEOUT () -> i64 3)
+  (def PIT-STATUS-UNVIABLE () -> i64 4)
+  (def PIT-STATUS-EQUIVALENT () -> i64 5)
+
+  ;; One discovered mutation point in Alien source code.
+  ;; [start, end) is the exact byte slice to replace with `repl`.
+  ;; `schemata-safe` is true when replacing the enclosing S-expression call/atom
+  ;; with `(if (fx= <id-expr> <id>) <mutated> <orig>)` preserves expression position.
+  (struct MutantSite
+    (id i64)
+    (kind i64)
+    (line i64)
+    (col i64)
+    (start i64)
+    (end i64)
+    (orig str)
+    (repl str)
+    (fn-name str)
+    (schemata-safe bool))
+
+  ;; Result of executing the test suite against one mutant.
+  (struct MutantOutcome
+    (site MutantSite)
+    (status i64)
+    (elapsed-ms i64))
+
+  ;; Aggregate mutation score summary (score-bps = basis points in 0..10000, i.e., 8550 = 85.50%).
+  (struct PitSummary
+    (total i64)
+    (killed i64)
+    (survived i64)
+    (timeout i64)
+    (unviable i64)
+    (equivalent i64)
+    (score-bps i64)
+    (meets-threshold bool))
+
+  ;; Internal lexer token with exact byte span and 1-based line/col.
+  ;; ttype: 1=LPAREN, 2=RPAREN, 3=ATOM, 4=STRING
+  (struct LexTok
+    (ttype i64)
+    (start i64)
+    (end i64)
+    (line i64)
+    (col i64)
+    (text str))
+
+  (def pit-kind-name ((k i64)) -> str
+    (cond
+      ((fx= k 1) "boundary")
+      ((fx= k 2) "cond_neg")
+      ((fx= k 3) "arith")
+      ((fx= k 4) "bitwise")
+      ((fx= k 5) "bool_const")
+      ((fx= k 6) "branch")
+      (t "unknown")))
+
+  (def pit-status-name ((st i64)) -> str
+    (cond
+      ((fx= st 1) "KILLED")
+      ((fx= st 2) "SURVIVED")
+      ((fx= st 3) "TIMEOUT")
+      ((fx= st 4) "UNVIABLE")
+      ((fx= st 5) "EQUIVALENT")
+      (t "UNKNOWN")))
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 1: O(N) Comment & String-Aware Alien S-Expression Lexer
+  ;; ------------------------------------------------------------------
+  (def- ws-byte? ((c i64)) -> bool
+    (or (fx= c 32) (fx= c 9) (fx= c 10) (fx= c 13)))
+
+  (def- delim-byte? ((c i64)) -> bool
+    (or (ws-byte? c) (fx= c 40) (fx= c 41) (fx= c 59) (fx= c 34)))
+
+  (def- skip-line-comment ((s str) (i i64) (n i64)) -> i64
+    (cond
+      ((fx>= i n) n)
+      ((fx= (byte s i) 10) i)
+      (t (skip-line-comment s (fx+ i 1) n))))
+
+  (def- scan-string-end ((s str) (i i64) (n i64) (ln i64) (cl i64)) -> (tuple i64 i64 i64)
+    (if (fx>= i n)
+      (vec n ln cl)
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 92) ;; backslash escape
+           (if (fx< (fx+ i 1) n)
+             (let ((c2 (byte s (fx+ i 1))))
+               (if (fx= c2 10)
+                 (scan-string-end s (fx+ i 2) n (fx+ ln 1) 1)
+                 (scan-string-end s (fx+ i 2) n ln (fx+ cl 2))))
+             (vec n ln cl)))
+          ((fx= c 34) (vec (fx+ i 1) ln (fx+ cl 1)))
+          ((fx= c 10) (scan-string-end s (fx+ i 1) n (fx+ ln 1) 1))
+          (t (scan-string-end s (fx+ i 1) n ln (fx+ cl 1)))))))
+
+  (def- scan-atom-end ((s str) (i i64) (n i64)) -> i64
+    (if (or (fx>= i n) (delim-byte? (byte s i)))
+      i
+      (scan-atom-end s (fx+ i 1) n)))
+
+  (def- lex-loop ((s str) (i i64) (n i64) (ln i64) (cl i64) (acc (pvec LexTok)))
+    -> (pvec LexTok)
+    (if (fx>= i n)
+      acc
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 10) (lex-loop s (fx+ i 1) n (fx+ ln 1) 1 acc))
+          ((or (fx= c 32) (fx= c 9) (fx= c 13))
+           (lex-loop s (fx+ i 1) n ln (fx+ cl 1) acc))
+          ((fx= c 59) ;; ';' comment
+           (let ((e (skip-line-comment s (fx+ i 1) n)))
+             (lex-loop s e n ln (fx+ cl (fx- e i)) acc)))
+          ((fx= c 40) ;; '('
+           (lex-loop s (fx+ i 1) n ln (fx+ cl 1)
+                     (pvec-push acc (make-lextok 1 i (fx+ i 1) ln cl "("))))
+          ((fx= c 41) ;; ')'
+           (lex-loop s (fx+ i 1) n ln (fx+ cl 1)
+                     (pvec-push acc (make-lextok 2 i (fx+ i 1) ln cl ")"))))
+          ((fx= c 34) ;; '"'
+           (let* ((res (scan-string-end s (fx+ i 1) n ln (fx+ cl 1)))
+                  (e (at res 0))
+                  (ln2 (at res 1))
+                  (cl2 (at res 2)))
+             (lex-loop s e n ln2 cl2
+                       (pvec-push acc (make-lextok 4 i e ln cl (sub s i e))))))
+          (t
+           (let* ((e (scan-atom-end s i n))
+                  (w (fx- e i)))
+             (lex-loop s e n ln (fx+ cl w)
+                       (pvec-push acc (make-lextok 3 i e ln cl (sub s i e))))))))))
+
+  (def- lex-alien ((src str)) -> (pvec LexTok)
+    (lex-loop src 0 (len src) 1 1 (pvec-empty)))
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 2: S-Expression Structural Navigation Helpers
+  ;; ------------------------------------------------------------------
+  ;; Given token index `idx` pointing at an LPAREN (1), finds the matching RPAREN index,
+  ;; or returns -1 if unbalanced.
+  (def- match-rparen-loop ((toks (pvec LexTok)) (i i64) (n i64) (depth i64)) -> i64
+    (if (fx>= i n)
+      -1
+      (let ((tt (lextok-ttype (pvec-ref toks i))))
+        (cond
+          ((fx= tt 1) (match-rparen-loop toks (fx+ i 1) n (fx+ depth 1)))
+          ((fx= tt 2)
+           (if (fx= depth 1)
+             i
+             (match-rparen-loop toks (fx+ i 1) n (fx- depth 1))))
+          (t (match-rparen-loop toks (fx+ i 1) n depth))))))
+
+  ;; Skips one full S-expression (atom, string, or balanced list) starting at `idx`.
+  ;; Returns the index immediately after that form.
+  (def- skip-form ((toks (pvec LexTok)) (idx i64) (n i64)) -> i64
+    (if (fx>= idx n)
+      n
+      (let ((tt (lextok-ttype (pvec-ref toks idx))))
+        (if (fx= tt 1)
+          (let ((rp (match-rparen-loop toks idx n 0)))
+            (if (fx< rp 0) n (fx+ rp 1)))
+          (fx+ idx 1)))))
+
+  ;; True iff token `idx` is an atom equal to `kw`.
+  (def- tok-is-atom? ((toks (pvec LexTok)) (idx i64) (n i64) (kw str)) -> bool
+    (if (or (fx< idx 0) (fx>= idx n))
+      nil
+      (let ((tk (pvec-ref toks idx)))
+        (and (fx= (lextok-ttype tk) 3) (equal (lextok-text tk) kw)))))
+
+  ;; True iff a form head is a non-executable declaration/metadata/formal-contract form we must skip.
+  (def- skip-decl-head? ((head str)) -> bool
+    (or (equal head "import")
+        (equal head "export")
+        (equal head "export-c")
+        (equal head "extern-c")
+        (equal head "struct")
+        (equal head "data")
+        (equal head "type")
+        (equal head "requires")
+        (equal head "ensures")
+        (equal head "invariant")
+        (equal head "decreases")))
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 3: Mutator Operator Tables (Boundary, CondNeg, Arith, Bitwise)
+  ;; ------------------------------------------------------------------
+  (def- push-site ((sites (pvec MutantSite)) (kind i64) (tk LexTok)
+                   (repl str) (fn-name str) (sc-safe bool)) -> (pvec MutantSite)
+    (let ((next-id (fx+ (pvec-len sites) 1)))
+      (pvec-push sites
+                 (make-mutantsite next-id kind
+                                  (lextok-line tk) (lextok-col tk)
+                                  (lextok-start tk) (lextok-end tk)
+                                  (lextok-text tk) repl fn-name sc-safe))))
+
+  (def- push-span-site ((sites (pvec MutantSite)) (kind i64)
+                        (ln i64) (cl i64) (st i64) (en i64)
+                        (orig str) (repl str) (fn-name str) (sc-safe bool)) -> (pvec MutantSite)
+    (let ((next-id (fx+ (pvec-len sites) 1)))
+      (pvec-push sites
+                 (make-mutantsite next-id kind ln cl st en orig repl fn-name sc-safe))))
+
+  ;; Emits operator mutations for a call head token `head-tk` at `(head-tk args...)`.
+  ;; `call-start`/`call-end` span the whole `(op a b)` form so Schemata can wrap it cleanly,
+  ;; while single-mutant sites store the exact operator token span for minimal clean diffs.
+  (def- mutate-op-head ((head-tk LexTok) (fn-name str) (sites (pvec MutantSite)))
+    -> (pvec MutantSite)
+    (let ((op (lextok-text head-tk)))
+      (cond
+        ;; Boundary + Negation for fixnum comparisons
+        ((equal op "fx<")
+         (push-site (push-site sites (PIT-KIND-BOUNDARY) head-tk "fx<=" fn-name t)
+                    (PIT-KIND-COND-NEG) head-tk "fx>=" fn-name t))
+        ((equal op "fx<=")
+         (push-site (push-site sites (PIT-KIND-BOUNDARY) head-tk "fx<" fn-name t)
+                    (PIT-KIND-COND-NEG) head-tk "fx>" fn-name t))
+        ((equal op "fx>")
+         (push-site (push-site sites (PIT-KIND-BOUNDARY) head-tk "fx>=" fn-name t)
+                    (PIT-KIND-COND-NEG) head-tk "fx<=" fn-name t))
+        ((equal op "fx>=")
+         (push-site (push-site sites (PIT-KIND-BOUNDARY) head-tk "fx>" fn-name t)
+                    (PIT-KIND-COND-NEG) head-tk "fx<" fn-name t))
+        ;; Boundary + Negation for f64 comparisons
+        ((equal op "f64<")
+         (push-site (push-site sites (PIT-KIND-BOUNDARY) head-tk "f64<=" fn-name t)
+                    (PIT-KIND-COND-NEG) head-tk "f64>=" fn-name t))
+        ((equal op "f64<=")
+         (push-site (push-site sites (PIT-KIND-BOUNDARY) head-tk "f64<" fn-name t)
+                    (PIT-KIND-COND-NEG) head-tk "f64>" fn-name t))
+        ((equal op "f64>")
+         (push-site (push-site sites (PIT-KIND-BOUNDARY) head-tk "f64>=" fn-name t)
+                    (PIT-KIND-COND-NEG) head-tk "f64<=" fn-name t))
+        ((equal op "f64>=")
+         (push-site (push-site sites (PIT-KIND-BOUNDARY) head-tk "f64>" fn-name t)
+                    (PIT-KIND-COND-NEG) head-tk "f64<" fn-name t))
+        ;; Boolean combinators
+        ((equal op "and") (push-site sites (PIT-KIND-COND-NEG) head-tk "or" fn-name t))
+        ((equal op "or") (push-site sites (PIT-KIND-COND-NEG) head-tk "and" fn-name t))
+        ;; Fixnum arithmetic
+        ((equal op "fx+") (push-site sites (PIT-KIND-ARITH) head-tk "fx-" fn-name t))
+        ((equal op "fx-") (push-site sites (PIT-KIND-ARITH) head-tk "fx+" fn-name t))
+        ((equal op "fx*") (push-site sites (PIT-KIND-ARITH) head-tk "fx/" fn-name t))
+        ((equal op "fx/") (push-site sites (PIT-KIND-ARITH) head-tk "fx*" fn-name t))
+        ;; Float arithmetic
+        ((equal op "f64+") (push-site sites (PIT-KIND-ARITH) head-tk "f64-" fn-name t))
+        ((equal op "f64-") (push-site sites (PIT-KIND-ARITH) head-tk "f64+" fn-name t))
+        ((equal op "f64*") (push-site sites (PIT-KIND-ARITH) head-tk "f64/" fn-name t))
+        ((equal op "f64/") (push-site sites (PIT-KIND-ARITH) head-tk "f64*" fn-name t))
+        ;; Generic int/polymorphic comparisons & arithmetic (used in Lean-extracted contracts)
+        ((equal op "<")
+         (push-site (push-site sites (PIT-KIND-BOUNDARY) head-tk "<=" fn-name t)
+                    (PIT-KIND-COND-NEG) head-tk ">=" fn-name t))
+        ((equal op "<=")
+         (push-site (push-site sites (PIT-KIND-BOUNDARY) head-tk "<" fn-name t)
+                    (PIT-KIND-COND-NEG) head-tk ">" fn-name t))
+        ((equal op ">")
+         (push-site (push-site sites (PIT-KIND-BOUNDARY) head-tk ">=" fn-name t)
+                    (PIT-KIND-COND-NEG) head-tk "<=" fn-name t))
+        ((equal op ">=")
+         (push-site (push-site sites (PIT-KIND-BOUNDARY) head-tk ">" fn-name t)
+                    (PIT-KIND-COND-NEG) head-tk "<" fn-name t))
+        ((equal op "+") (push-site sites (PIT-KIND-ARITH) head-tk "-" fn-name t))
+        ((equal op "-") (push-site sites (PIT-KIND-ARITH) head-tk "+" fn-name t))
+        ;; Bitwise operators
+        ((equal op "fxand") (push-site sites (PIT-KIND-BITWISE) head-tk "fxor" fn-name t))
+        ((equal op "fxor") (push-site sites (PIT-KIND-BITWISE) head-tk "fxand" fn-name t))
+        ((equal op "fxxor") (push-site sites (PIT-KIND-BITWISE) head-tk "fxand" fn-name t))
+        ((equal op "fxshl") (push-site sites (PIT-KIND-BITWISE) head-tk "fxshr" fn-name t))
+        ((equal op "fxshr") (push-site sites (PIT-KIND-BITWISE) head-tk "fxshl" fn-name t))
+        (t sites))))
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 4: Recursive AST Expression Walker (Context-Aware!)
+  ;; ------------------------------------------------------------------
+  ;; Walks an expression starting at token index `idx`, collecting MutantSites.
+  ;; Returns (pair next-idx updated-sites).
+
+  ;; Finds the body start index of `(def name ((p T)...) -> Ret [!cap] body...)`
+  ;; or `(def- (name a) ((p T)...) -> Ret body...)`.
+  (def- def-body-start ((toks (pvec LexTok)) (i i64) (rp i64)) -> i64
+    (cond
+      ((fx>= i rp) rp)
+      ((tok-is-atom? toks i rp "->")
+       ;; Skip '->' and return type form; also skip optional capability atom or list starting with '!'
+       (let* ((after-ret (skip-form toks (fx+ i 1) rp)))
+         (cond
+           ((and (fx< after-ret rp)
+                 (fx= (lextok-ttype (pvec-ref toks after-ret)) 3)
+                 (fx> (len (lextok-text (pvec-ref toks after-ret))) 0)
+                 (fx= (byte (lextok-text (pvec-ref toks after-ret)) 0) 33))
+            (fx+ after-ret 1))
+           ((and (fx< after-ret rp)
+                 (fx= (lextok-ttype (pvec-ref toks after-ret)) 1)
+                 (fx< (fx+ after-ret 1) rp)
+                 (fx= (lextok-ttype (pvec-ref toks (fx+ after-ret 1))) 3)
+                 (fx> (len (lextok-text (pvec-ref toks (fx+ after-ret 1)))) 0)
+                 (fx= (byte (lextok-text (pvec-ref toks (fx+ after-ret 1))) 0) 33))
+            (skip-form toks after-ret rp))
+           (t after-ret))))
+      (t (def-body-start toks (skip-form toks i rp) rp))))
+
+  ;; Extracts function name from `(def fname ...)` or `(def- (fname ty) ...)`.
+  (def- extract-def-name ((toks (pvec LexTok)) (name-idx i64) (rp i64)) -> str
+    (if (fx>= name-idx rp)
+      "<anon>"
+      (let ((tk (pvec-ref toks name-idx)))
+        (cond
+          ((fx= (lextok-ttype tk) 3) (lextok-text tk))
+          ((and (fx= (lextok-ttype tk) 1) (fx< (fx+ name-idx 1) rp))
+           (lextok-text (pvec-ref toks (fx+ name-idx 1))))
+          (t "<anon>")))))
+
+  ;; Walks a sequence of expressions in `[i, end-idx)`.
+  (def- walk-seq ((src str) (toks (pvec LexTok)) (i i64) (end-idx i64)
+                  (fn-name str) (sites (pvec MutantSite))) -> (pvec MutantSite)
+    (if (fx>= i end-idx)
+      sites
+      (let* ((pr (walk-expr src toks i end-idx fn-name sites))
+             (next-i (car pr))
+             (s2 (cdr pr)))
+        (walk-seq src toks next-i end-idx fn-name s2))))
+
+  ;; Walks let / let* binding pairs: `((var val-expr) ...)` — only mutates `val-expr`!
+  (def- walk-let-bindings ((src str) (toks (pvec LexTok)) (i i64) (rp i64)
+                           (fn-name str) (sites (pvec MutantSite))) -> (pvec MutantSite)
+    (if (fx>= i rp)
+      sites
+      (let ((tk (pvec-ref toks i)))
+        (if (fx= (lextok-ttype tk) 1)
+          (let ((b-rp (match-rparen-loop toks i rp 0)))
+            (if (fx< b-rp 0)
+              sites
+              ;; Inside binding `(lhs rhs...)`: skip lhs (could be `x` or `(x !T)`), walk rhs!
+              (let* ((rhs-start (skip-form toks (fx+ i 1) b-rp))
+                     (s1 (walk-seq src toks rhs-start b-rp fn-name sites)))
+                (walk-let-bindings src toks (fx+ b-rp 1) rp fn-name s1))))
+          (walk-let-bindings src toks (fx+ i 1) rp fn-name sites)))))
+
+  ;; Walks `(cond (test1 body1...) (t default...))` — skips mutating the literal `t` in default clause `(t ...)`!
+  (def- walk-cond-clauses ((src str) (toks (pvec LexTok)) (i i64) (rp i64)
+                           (fn-name str) (sites (pvec MutantSite))) -> (pvec MutantSite)
+    (if (fx>= i rp)
+      sites
+      (let ((tk (pvec-ref toks i)))
+        (if (fx= (lextok-ttype tk) 1)
+          (let ((c-rp (match-rparen-loop toks i rp 0)))
+            (if (fx< c-rp 0)
+              sites
+              (let* ((test-idx (fx+ i 1))
+                     (is-default (tok-is-atom? toks test-idx c-rp "t"))
+                     (body-start (skip-form toks test-idx c-rp)))
+                (->>
+                  (if is-default
+                    sites
+                    (cdr (walk-expr src toks test-idx c-rp fn-name sites)))
+                  (walk-seq src toks body-start c-rp fn-name)
+                  (walk-cond-clauses src toks (fx+ c-rp 1) rp fn-name)))))
+          (walk-cond-clauses src toks (fx+ i 1) rp fn-name sites)))))
+
+  ;; Walks `(match scrutinee (pattern body...)...)` — walks scrutinee and each branch body, NOT pattern!
+  (def- walk-match-arms ((src str) (toks (pvec LexTok)) (i i64) (rp i64)
+                         (fn-name str) (sites (pvec MutantSite))) -> (pvec MutantSite)
+    (if (fx>= i rp)
+      sites
+      (let ((tk (pvec-ref toks i)))
+        (if (fx= (lextok-ttype tk) 1)
+          (let ((a-rp (match-rparen-loop toks i rp 0)))
+            (if (fx< a-rp 0)
+              sites
+              (let* ((body-start (skip-form toks (fx+ i 1) a-rp))
+                     (s1 (walk-seq src toks body-start a-rp fn-name sites)))
+                (walk-match-arms src toks (fx+ a-rp 1) rp fn-name s1))))
+          (walk-match-arms src toks (fx+ i 1) rp fn-name sites)))))
+
+  ;; Walks a single expression starting at `idx`, returning `(next-idx . updated-sites)`.
+  (def- walk-expr ((src str) (toks (pvec LexTok)) (idx i64) (limit i64)
+                   (fn-name str) (sites (pvec MutantSite))) -> (pair i64 (pvec MutantSite))
+    (if (fx>= idx limit)
+      (cons limit sites)
+      (let ((tk (pvec-ref toks idx)))
+        (cond
+          ;; Atom in expression position: mutate boolean literals `t` <-> `nil`
+          ((fx= (lextok-ttype tk) 3)
+           (let ((txt (lextok-text tk)))
+             (cond
+               ((equal txt "t")
+                (cons (fx+ idx 1) (push-site sites (PIT-KIND-BOOL-CONST) tk "nil" fn-name t)))
+               ((equal txt "nil")
+                (cons (fx+ idx 1) (push-site sites (PIT-KIND-BOOL-CONST) tk "t" fn-name t)))
+               (t (cons (fx+ idx 1) sites)))))
+          ;; String literal: never mutate string content blindly
+          ((fx= (lextok-ttype tk) 4)
+           (cons (fx+ idx 1) sites))
+          ;; Balanced list form `(...)`
+          ((fx= (lextok-ttype tk) 1)
+           (let ((rp (match-rparen-loop toks idx limit 0)))
+             (if (fx< rp 0)
+               (cons limit sites)
+               (let ((h-idx (fx+ idx 1)))
+                 (if (or (fx>= h-idx rp) (not (fx= (lextok-ttype (pvec-ref toks h-idx)) 3)))
+                   ;; Non-symbol head: walk children
+                   (cons (fx+ rp 1) (walk-seq src toks h-idx rp fn-name sites))
+                   (let* ((h-tk (pvec-ref toks h-idx))
+                          (head (lextok-text h-tk)))
+                     (cond
+                       ;; Skip non-executable declarations & module header metadata
+                       ((skip-decl-head? head)
+                        (cons (fx+ rp 1) sites))
+                       ;; Module wrapper: walk its forms starting after module name
+                       ((equal head "module")
+                        (let ((after-name (skip-form toks (fx+ h-idx 1) rp)))
+                          (cons (fx+ rp 1) (walk-seq src toks after-name rp fn-name sites))))
+                       ;; Function definition: skip params/types/caps, walk body with updated fn-name!
+                       ((or (equal head "def") (equal head "def-"))
+                        (let* ((nm (extract-def-name toks (fx+ h-idx 1) rp))
+                               (b-start (def-body-start toks (fx+ h-idx 1) rp)))
+                          (cons (fx+ rp 1) (walk-seq src toks b-start rp nm sites))))
+                       ;; Lambda: skip params/return type, walk body
+                       ((equal head "lambda")
+                        (let ((b-start (def-body-start toks (fx+ h-idx 1) rp)))
+                          (cons (fx+ rp 1) (walk-seq src toks b-start rp fn-name sites))))
+                       ;; Let / Let*: walk binding RHS expressions + body
+                       ((or (equal head "let") (equal head "let*"))
+                        (let ((bind-idx (fx+ h-idx 1)))
+                          (if (and (fx< bind-idx rp) (fx= (lextok-ttype (pvec-ref toks bind-idx)) 1))
+                            (let ((bind-rp (match-rparen-loop toks bind-idx rp 0)))
+                              (if (fx< bind-rp 0)
+                                (cons (fx+ rp 1) sites)
+                                (->> sites
+                                  (walk-let-bindings src
+                                    toks
+                                    (fx+ bind-idx 1)
+                                    bind-rp
+                                    fn-name)
+                                  (walk-seq src toks (fx+ bind-rp 1) rp fn-name)
+                                  (cons (fx+ rp 1)))))
+                            (cons (fx+ rp 1) sites))))
+                       ;; Bind (multiple values): `(bind ((a T) (b T)) expr body...)`
+                       ((equal head "bind")
+                        (let ((after-vars (skip-form toks (fx+ h-idx 1) rp)))
+                          (cons (fx+ rp 1) (walk-seq src toks after-vars rp fn-name sites))))
+                       ;; Cond: walk clause tests (except default `t`) & bodies
+                       ((equal head "cond")
+                        (cons (fx+ rp 1) (walk-cond-clauses src toks (fx+ h-idx 1) rp fn-name sites)))
+                       ;; Match: walk scrutinee + arm bodies (never patterns)
+                       ((equal head "match")
+                        (let* ((scrut-idx (fx+ h-idx 1))
+                               (scrut-end (skip-form toks scrut-idx rp)))
+                          (->> (cdr (walk-expr src toks scrut-idx rp fn-name sites))
+                            (walk-match-arms src toks scrut-end rp fn-name)
+                            (cons (fx+ rp 1)))))
+                       ;; If: emit branch-force mutations on non-literal condition + walk cond/then/else!
+                       ((equal head "if")
+                        (let* ((cond-idx (fx+ h-idx 1))
+                               (cond-end (skip-form toks cond-idx rp))
+                               (cond-is-lit (or (tok-is-atom? toks cond-idx rp "t")
+                                                (tok-is-atom? toks cond-idx rp "nil"))))
+                          (->>
+                            (if (and (not cond-is-lit) (fx< cond-idx rp) (fx<= cond-end rp))
+                              (let* ((c0 (pvec-ref toks cond-idx))
+                                     (c-last (pvec-ref toks (fx- cond-end 1)))
+                                     (c-st (lextok-start c0))
+                                     (c-en (lextok-end c-last))
+                                     (c-orig (sub src c-st c-en))
+                                     (s-t (push-span-site sites (PIT-KIND-BRANCH)
+                                                          (lextok-line c0) (lextok-col c0)
+                                                          c-st c-en c-orig "t" fn-name t)))
+                                (push-span-site s-t (PIT-KIND-BRANCH)
+                                                (lextok-line c0) (lextok-col c0)
+                                                c-st c-en c-orig "nil" fn-name t))
+                              sites)
+                            (walk-seq src toks cond-idx rp fn-name)
+                            (cons (fx+ rp 1)))))
+                       ;; Standard call: emit operator mutations on head + walk arguments!
+                       (t
+                        (->> sites
+                          (mutate-op-head h-tk fn-name)
+                          (walk-seq src toks (fx+ h-idx 1) rp fn-name)
+                          (cons (fx+ rp 1)))))))))))
+          (t (cons (fx+ idx 1) sites))))))
+
+  ;; Discovers all valid mutation sites in an Alien source file.
+  (def pit-discover-mutants ((src str)) -> (pvec MutantSite)
+    (let* ((toks (lex-alien src))
+           (n (pvec-len toks)))
+      (walk-seq src toks 0 n "<top>" (pvec-empty))))
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 5: Filtering (Line-set for git-diff, and Mutator Kinds)
+  ;; ------------------------------------------------------------------
+  (def- i64-in-pvec? ((xs (pvec i64)) (v i64) (i i64) (n i64)) -> bool
+    (cond
+      ((fx>= i n) nil)
+      ((fx= (pvec-ref xs i) v) t)
+      (t (i64-in-pvec? xs v (fx+ i 1) n))))
+
+  (def- filter-lines-loop ((sites (pvec MutantSite)) (lines (pvec i64))
+                           (i i64) (n i64) (ln-n i64) (acc (pvec MutantSite))) -> (pvec MutantSite)
+    (if (fx>= i n)
+      acc
+      (let ((ms (pvec-ref sites i)))
+        (if (i64-in-pvec? lines (mutantsite-line ms) 0 ln-n)
+          (let ((nid (fx+ (pvec-len acc) 1)))
+            (filter-lines-loop sites lines (fx+ i 1) n ln-n
+              (pvec-push acc
+                (make-mutantsite nid (mutantsite-kind ms) (mutantsite-line ms) (mutantsite-col ms)
+                                 (mutantsite-start ms) (mutantsite-end ms)
+                                 (mutantsite-orig ms) (mutantsite-repl ms)
+                                 (mutantsite-fn-name ms) (mutantsite-schemata-safe ms)))))
+          (filter-lines-loop sites lines (fx+ i 1) n ln-n acc)))))
+
+  ;; Retains only mutants whose 1-based line number appears in `lines` (renumbered 1..K).
+  (def pit-filter-lines ((sites (pvec MutantSite)) (lines (pvec i64))) -> (pvec MutantSite)
+    (let ((ln-n (pvec-len lines)))
+      (if (fx<= ln-n 0)
+        sites
+        (filter-lines-loop sites lines 0 (pvec-len sites) ln-n (pvec-empty)))))
+
+  (def- filter-kinds-loop ((sites (pvec MutantSite)) (kinds (pvec i64))
+                           (i i64) (n i64) (kn i64) (acc (pvec MutantSite))) -> (pvec MutantSite)
+    (if (fx>= i n)
+      acc
+      (let ((ms (pvec-ref sites i)))
+        (if (i64-in-pvec? kinds (mutantsite-kind ms) 0 kn)
+          (let ((nid (fx+ (pvec-len acc) 1)))
+            (filter-kinds-loop sites kinds (fx+ i 1) n kn
+              (pvec-push acc
+                (make-mutantsite nid (mutantsite-kind ms) (mutantsite-line ms) (mutantsite-col ms)
+                                 (mutantsite-start ms) (mutantsite-end ms)
+                                 (mutantsite-orig ms) (mutantsite-repl ms)
+                                 (mutantsite-fn-name ms) (mutantsite-schemata-safe ms)))))
+          (filter-kinds-loop sites kinds (fx+ i 1) n kn acc)))))
+
+  ;; Retains only mutants whose family kind appears in `kinds` (renumbered 1..K).
+  (def pit-filter-kinds ((sites (pvec MutantSite)) (kinds (pvec i64))) -> (pvec MutantSite)
+    (let ((kn (pvec-len kinds)))
+      (if (fx<= kn 0)
+        sites
+        (filter-kinds-loop sites kinds 0 (pvec-len sites) kn (pvec-empty)))))
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 6: Single-Mutant Patcher & 1-Compile Mutant Schemata Emitter
+  ;; ------------------------------------------------------------------
+  ;; Applies one MutantSite to `src` by splicing `[start, end)` -> `repl`.
+  ;; Returns "" if span is out of bounds or orig does not match source verbatim.
+  (def pit-apply-mutant ((src str) (site MutantSite)) -> str
+    (let* ((n (len src))
+           (st (mutantsite-start site))
+           (en (mutantsite-end site)))
+      (cond
+        ((or (fx< st 0) (fx< en st) (fx> en n)) "")
+        ((not (equal (sub src st en) (mutantsite-orig site))) "")
+        (t (cat (sub src 0 st) (mutantsite-repl site) (sub src en n))))))
+
+  ;; Schemata emission: replaces non-overlapping expression sites (BOOL_CONST & BRANCH,
+  ;; which are direct expression spans) with `(if (fx= <id-expr> <id>) <repl> <orig>)`
+  ;; in a single O(N) forward pass so ALL expression mutants compile in 1 shot!
+  ;; Sites whose spans overlap a previously emitted site are skipped cleanly (for single-patch fallback).
+  (def- push-str-bytes ((sb !strbuf) (s str) (i i64) (n i64)) -> !strbuf
+    (if (fx>= i n)
+      sb
+      (push-str-bytes (strbuf-push-byte! sb (byte s i)) s (fx+ i 1) n)))
+
+  (def- push-slice ((sb !strbuf) (s str) (st i64) (en i64)) -> !strbuf
+    (push-str-bytes sb s st en))
+
+  (def- schemata-expr-site? ((ms MutantSite)) -> bool
+    (and (mutantsite-schemata-safe ms)
+         (or (fx= (mutantsite-kind ms) (PIT-KIND-BOOL-CONST))
+             (fx= (mutantsite-kind ms) (PIT-KIND-BRANCH)))))
+
+  (def- collect-same-span-clauses ((sites (pvec MutantSite)) (id-expr str)
+                                   (j i64) (n i64) (st i64) (en i64)
+                                   (cnt i64) (acc str)) -> (tuple i64 i64 str)
+    (if (fx>= j n)
+      (vec j cnt acc)
+      (let ((ms (pvec-ref sites j)))
+        (if (and (schemata-expr-site? ms)
+                 (fx= (mutantsite-start ms) st)
+                 (fx= (mutantsite-end ms) en))
+          (let ((cl (cat "((fx= " id-expr " " (number-to-string (mutantsite-id ms)) ") "
+                         (mutantsite-repl ms) ") ")))
+            (collect-same-span-clauses sites id-expr (fx+ j 1) n st en (fx+ cnt 1) (cat acc cl)))
+          (vec j cnt acc)))))
+
+  (def- emit-schemata-loop ((src str) (slen i64) (sites (pvec MutantSite)) (id-expr str)
+                            (i i64) (n i64) (cursor i64) (emitted i64) (sb !strbuf))
+    -> (pair str i64)
+    (if (fx>= i n)
+      (let (((sb-end !strbuf) (push-slice sb src cursor slen)))
+        (cons (strbuf-to-str sb-end) emitted))
+      (let* ((ms (pvec-ref sites i))
+             (st (mutantsite-start ms))
+             (en (mutantsite-end ms)))
+        (if (and (schemata-expr-site? ms)
+                 (fx>= st cursor) (fx<= en slen)
+                 (equal (sub src st en) (mutantsite-orig ms)))
+          (let* ((grp (collect-same-span-clauses sites id-expr i n st en 0 ""))
+                 (next-i (at grp 0))
+                 (cnt (at grp 1))
+                 (clauses (at grp 2))
+                 (wrap (if (fx= cnt 1)
+                         (cat "(if (fx= " id-expr " " (number-to-string (mutantsite-id ms))
+                              ") " (mutantsite-repl ms) " " (mutantsite-orig ms) ")")
+                         (cat "(cond " clauses "(t " (mutantsite-orig ms) "))")))
+                 ((sb1 !strbuf) (push-slice sb src cursor st))
+                 ((sb2 !strbuf) (push-str-bytes sb1 wrap 0 (len wrap))))
+            (emit-schemata-loop src slen sites id-expr next-i n en (fx+ emitted cnt) sb2))
+          (emit-schemata-loop src slen sites id-expr (fx+ i 1) n cursor emitted sb)))))
+
+  ;; Emits a 1-compile Mutant Schemata source string for non-overlapping expression mutants.
+  ;; `id-expr` is the Alien expression evaluating to the active mutant ID (e.g., `(pit-active-id)`).
+  ;; Returns `(schemata-src . emitted-count)`.
+  (def pit-emit-schemata ((src str) (sites (pvec MutantSite)) (id-expr str)) -> (pair str i64)
+    (let* ((slen (len src))
+           ((sb !strbuf) (strbuf-new (fx+ slen 256))))
+      (emit-schemata-loop src slen sites id-expr 0 (pvec-len sites) 0 0 sb)))
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 7: Scoring, Ratchet & Deterministic JSON / Markdown Reports
+  ;; ------------------------------------------------------------------
+  (def- score-loop ((outs (pvec MutantOutcome)) (i i64) (n i64)
+                    (k i64) (s i64) (tm i64) (uv i64) (eq i64)) -> (tuple i64 i64 i64 i64 i64)
+    (if (fx>= i n)
+      (vec k s tm uv eq)
+      (let ((st (mutantoutcome-status (pvec-ref outs i))))
+        (cond
+          ((fx= st (PIT-STATUS-KILLED)) (score-loop outs (fx+ i 1) n (fx+ k 1) s tm uv eq))
+          ((fx= st (PIT-STATUS-SURVIVED)) (score-loop outs (fx+ i 1) n k (fx+ s 1) tm uv eq))
+          ((fx= st (PIT-STATUS-TIMEOUT)) (score-loop outs (fx+ i 1) n k s (fx+ tm 1) uv eq))
+          ((fx= st (PIT-STATUS-UNVIABLE)) (score-loop outs (fx+ i 1) n k s tm (fx+ uv 1) eq))
+          ((fx= st (PIT-STATUS-EQUIVALENT)) (score-loop outs (fx+ i 1) n k s tm uv (fx+ eq 1)))
+          (t (score-loop outs (fx+ i 1) n k s tm (fx+ uv 1) eq))))))
+
+  ;; Computes PITest Mutation Score in basis points (0..10000; 10000 = 100.00%).
+  ;; TIMEOUT counts as KILLED (standard PITest semantics: infinite-loop mutant caught!).
+  ;; Denominator = killed + timeout + survived (excludes unviable & equivalent).
+  ;; `min-score-bps`: required minimum mutation score in basis points (e.g., 8000 = 80.00%).
+  (def pit-score-outcomes ((outs (pvec MutantOutcome)) (min-score-bps i64)) -> PitSummary
+    (let* ((n (pvec-len outs))
+           (cnt (score-loop outs 0 n 0 0 0 0 0))
+           (k (at cnt 0))
+           (s (at cnt 1))
+           (tm (at cnt 2))
+           (uv (at cnt 3))
+           (eq (at cnt 4))
+           (caught (fx+ k tm))
+           (denom (fx+ caught s))
+           (bps (if (fx<= denom 0) 10000 (fx/ (fx* caught 10000) denom)))
+           (ok (fx>= bps min-score-bps)))
+      (make-pitsummary n k s tm uv eq bps ok)))
+
+  ;; Escapes a string safely for RFC 8259 JSON output.
+  (def- push-json-esc-loop ((sb !strbuf) (s str) (i i64) (n i64)) -> !strbuf
+    (if (fx>= i n)
+      sb
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 34) (push-json-esc-loop (push-str-bytes sb "\\\"" 0 2) s (fx+ i 1) n))
+          ((fx= c 92) (push-json-esc-loop (push-str-bytes sb "\\\\" 0 2) s (fx+ i 1) n))
+          ((fx= c 10) (push-json-esc-loop (push-str-bytes sb "\\n" 0 2) s (fx+ i 1) n))
+          ((fx= c 13) (push-json-esc-loop (push-str-bytes sb "\\r" 0 2) s (fx+ i 1) n))
+          ((fx= c 9) (push-json-esc-loop (push-str-bytes sb "\\t" 0 2) s (fx+ i 1) n))
+          ((fx< c 32) (push-json-esc-loop (push-str-bytes sb " " 0 1) s (fx+ i 1) n))
+          (t (push-json-esc-loop (strbuf-push-byte! sb c) s (fx+ i 1) n))))))
+
+  (def- json-quote ((s str)) -> str
+    (let* (((sb0 !strbuf) (strbuf-new (fx+ (len s) 8)))
+           ((sb1 !strbuf) (strbuf-push-byte! sb0 34))
+           ((sb2 !strbuf) (push-json-esc-loop sb1 s 0 (len s)))
+           ((sb3 !strbuf) (strbuf-push-byte! sb2 34)))
+      (strbuf-to-str sb3)))
+
+  (def- fmt-bps ((bps i64)) -> str
+    (let* ((whole (fx/ bps 100))
+           (frac (fxmod bps 100))
+           (fstr (if (fx< frac 10) (cat "0" (number-to-string frac)) (number-to-string frac))))
+      (cat (number-to-string whole) "." fstr)))
+
+  (def- site-to-json ((ms MutantSite)) -> str
+    (cat "{\"id\":" (number-to-string (mutantsite-id ms))
+         ",\"kind\":" (json-quote (pit-kind-name (mutantsite-kind ms)))
+         ",\"line\":" (number-to-string (mutantsite-line ms))
+         ",\"col\":" (number-to-string (mutantsite-col ms))
+         ",\"start\":" (number-to-string (mutantsite-start ms))
+         ",\"end\":" (number-to-string (mutantsite-end ms))
+         ",\"fn\":" (json-quote (mutantsite-fn-name ms))
+         ",\"orig\":" (json-quote (mutantsite-orig ms))
+         ",\"repl\":" (json-quote (mutantsite-repl ms)) "}"))
+
+  (def- sites-json-loop ((sites (pvec MutantSite)) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str (strbuf-push-byte! sb 93))
+      (let* ((entry (site-to-json (pvec-ref sites i)))
+             ((sb1 !strbuf) (if (fx> i 0) (strbuf-push-byte! sb 44) sb))
+             ((sb2 !strbuf) (push-str-bytes sb1 entry 0 (len entry))))
+        (sites-json-loop sites (fx+ i 1) n sb2))))
+
+  ;; Serializes discovered MutantSites to deterministic JSON.
+  (def pit-sites-to-json ((sites (pvec MutantSite))) -> str
+    (let* ((n (pvec-len sites))
+           ((sb0 !strbuf) (strbuf-new (fx+ (fx* n 96) 64)))
+           (hdr (cat "{\"total\":" (number-to-string n) ",\"mutants\":["))
+           ((sb1 !strbuf) (push-str-bytes sb0 hdr 0 (len hdr))))
+      (cat (sites-json-loop sites 0 n sb1) "}")))
+
+  (def- survived-json-loop ((outs (pvec MutantOutcome)) (i i64) (n i64)
+                            (emitted i64) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str (strbuf-push-byte! sb 93))
+      (let ((mo (pvec-ref outs i)))
+        (if (fx= (mutantoutcome-status mo) (PIT-STATUS-SURVIVED))
+          (let* ((entry (site-to-json (mutantoutcome-site mo)))
+                 ((sb1 !strbuf) (if (fx> emitted 0) (strbuf-push-byte! sb 44) sb))
+                 ((sb2 !strbuf) (push-str-bytes sb1 entry 0 (len entry))))
+            (survived-json-loop outs (fx+ i 1) n (fx+ emitted 1) sb2))
+          (survived-json-loop outs (fx+ i 1) n emitted sb)))))
+
+  ;; Serializes PitSummary + survived mutants list to deterministic JSON.
+  (def pit-summary-to-json ((target str) (sum PitSummary) (outs (pvec MutantOutcome))) -> str
+    (let* (((sb0 !strbuf) (strbuf-new 256))
+           ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
+           (surv-arr (survived-json-loop outs 0 (pvec-len outs) 0 sb1)))
+      (cat "{\"target\":" (json-quote target)
+           ",\"total\":" (number-to-string (pitsummary-total sum))
+           ",\"killed\":" (number-to-string (pitsummary-killed sum))
+           ",\"timeout\":" (number-to-string (pitsummary-timeout sum))
+           ",\"survived\":" (number-to-string (pitsummary-survived sum))
+           ",\"unviable\":" (number-to-string (pitsummary-unviable sum))
+           ",\"equivalent\":" (number-to-string (pitsummary-equivalent sum))
+           ",\"mutation_score_pct\":" (fmt-bps (pitsummary-score-bps sum))
+           ",\"meets_threshold\":" (if (pitsummary-meets-threshold sum) "true" "false")
+           ",\"survived_mutants\":" surv-arr "}")))
+
+  (def- survived-md-loop ((outs (pvec MutantOutcome)) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str sb)
+      (let ((mo (pvec-ref outs i)))
+        (if (fx= (mutantoutcome-status mo) (PIT-STATUS-SURVIVED))
+          (let* ((ms (mutantoutcome-site mo))
+                 (row (cat "| #" (number-to-string (mutantsite-id ms))
+                           " | `" (mutantsite-fn-name ms) "`"
+                           " | L" (number-to-string (mutantsite-line ms)) ":" (number-to-string (mutantsite-col ms))
+                           " | `" (pit-kind-name (mutantsite-kind ms)) "`"
+                           " | `" (mutantsite-orig ms) "` -> `" (mutantsite-repl ms) "` |\n"))
+                 ((sb1 !strbuf) (push-str-bytes sb row 0 (len row))))
+            (survived-md-loop outs (fx+ i 1) n sb1))
+          (survived-md-loop outs (fx+ i 1) n sb)))))
+
+  ;; Serializes PitSummary + survived mutants table to Markdown.
+  (def pit-summary-to-markdown ((target str) (sum PitSummary) (outs (pvec MutantOutcome))) -> str
+    (let* ((hdr (cat "## Alien-PIT Mutation Report: `" target "`\n\n"
+                     "- **Mutation Score**: **" (fmt-bps (pitsummary-score-bps sum)) "%** ("
+                     (if (pitsummary-meets-threshold sum) "PASS" "FAIL") ")\n"
+                     "- **Total**: " (number-to-string (pitsummary-total sum))
+                     " | **Killed**: " (number-to-string (pitsummary-killed sum))
+                     " | **Timeout**: " (number-to-string (pitsummary-timeout sum))
+                     " | **Survived**: " (number-to-string (pitsummary-survived sum))
+                     " | **Unviable**: " (number-to-string (pitsummary-unviable sum)) "\n"))
+           (s-cnt (pitsummary-survived sum)))
+      (if (fx<= s-cnt 0)
+        (cat hdr "\nAll viable mutants killed (0 survivors).\n")
+        (let* (((sb0 !strbuf) (strbuf-new 256))
+               (tbl-hdr "\n### Survived Mutants\n\n| ID | Function | Location | Family | Mutation |\n|---|---|---|---|---|\n")
+               ((sb1 !strbuf) (push-str-bytes sb0 tbl-hdr 0 (len tbl-hdr)))
+               (rows (survived-md-loop outs 0 (pvec-len outs) sb1)))
+          (cat hdr rows))))))

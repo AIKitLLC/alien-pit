@@ -1,0 +1,79 @@
+;;; src/pit_wasm.aln -- Zero-import wasm32-web leaf runtime for alien-pit.
+;;; Compiles directly against lib/pit_core.aln with 0 host imports.
+
+(import pit_core :as pit)
+
+(def- span-ok? ((ptr int) (n i64) (max-n i64)) -> bool !ffi
+  (cond
+    ((or (not (fixnump ptr)) (fx<= ptr 0) (fx< n 0) (fx> n max-n)) nil)
+    ((or (fx> ptr 4294967295) (fx> n (fx- 4294967295 ptr))) nil)
+    (t (progn (ffi-ptr-add ptr n) t))))
+
+(def- write-str-fit ((dst int) (cap i64) (payload str)) -> i64 !ffi
+  (let ((n (len payload)))
+    (cond
+      ((fx< cap n) -3)
+      ((fx= n 0) 0)
+      ((not (span-ok? dst cap 4194304)) -2)
+      (t (progn (ffi-write-bytes dst n payload) n)))))
+
+(def pit-wasm-abi-version () -> i64 1)
+
+(def pit-wasm-count-mutants ((src-ptr int) (src-len i64)) -> i64 !ffi
+  (cond
+    ((fx= src-len 0) 0)
+    ((not (span-ok? src-ptr src-len 1048576)) -2)
+    (t (pvec-len (pit/pit-discover-mutants (ffi-read-str src-ptr src-len))))))
+
+(def pit-wasm-scan-json ((src-ptr int) (src-len i64) (out-ptr int) (out-cap i64)) -> i64 !ffi
+  (cond
+    ((and (fx> src-len 0) (not (span-ok? src-ptr src-len 1048576))) -2)
+    ((not (span-ok? out-ptr out-cap 4194304)) -2)
+    (t
+     (let* ((src (if (fx= src-len 0) "" (ffi-read-str src-ptr src-len)))
+            (sites (pit/pit-discover-mutants src)))
+       (write-str-fit out-ptr out-cap (pit/pit-sites-to-json sites))))))
+
+(def pit-wasm-apply-mutant ((src-ptr int) (src-len i64) (mutant-id i64)
+                            (out-ptr int) (out-cap i64)) -> i64 !ffi
+  (cond
+    ((fx< mutant-id 1) -4)
+    ((not (span-ok? src-ptr src-len 1048576)) -2)
+    ((not (span-ok? out-ptr out-cap 4194304)) -2)
+    (t
+     (let* ((src (ffi-read-str src-ptr src-len))
+            (sites (pit/pit-discover-mutants src))
+            (n (pvec-len sites)))
+       (if (fx> mutant-id n)
+         -4
+         (let ((patched (pit/pit-apply-mutant src (pvec-ref sites (fx- mutant-id 1)))))
+           (if (fx= (len patched) 0) -5 (write-str-fit out-ptr out-cap patched))))))))
+
+(def pit-wasm-emit-schemata ((src-ptr int) (src-len i64)
+                             (id-ptr int) (id-len i64)
+                             (out-ptr int) (out-cap i64)) -> i64 !ffi
+  (cond
+    ((or (fx<= id-len 0) (fx> id-len 256)) -1)
+    ((not (span-ok? src-ptr src-len 1048576)) -2)
+    ((not (span-ok? id-ptr id-len 256)) -2)
+    ((not (span-ok? out-ptr out-cap 4194304)) -2)
+    (t
+     (let* ((src (ffi-read-str src-ptr src-len))
+            (id-expr (ffi-read-str id-ptr id-len))
+            (sites (pit/pit-discover-mutants src))
+            (pr (pit/pit-emit-schemata src sites id-expr)))
+       (write-str-fit out-ptr out-cap (car pr))))))
+
+(export-c "pit_wasm_abi_version" pit-wasm-abi-version () -> i32 :on-error -5)
+(export-c "pit_wasm_count_mutants" pit-wasm-count-mutants
+          ((src-ptr c-ptr) (src-len i32)) -> i32 :on-error -5)
+(export-c "pit_wasm_scan_json" pit-wasm-scan-json
+          ((src-ptr c-ptr) (src-len i32) (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -5)
+(export-c "pit_wasm_apply_mutant" pit-wasm-apply-mutant
+          ((src-ptr c-ptr) (src-len i32) (mutant-id i32)
+           (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -5)
+(export-c "pit_wasm_emit_schemata" pit-wasm-emit-schemata
+          ((src-ptr c-ptr) (src-len i32) (id-ptr c-ptr) (id-len i32)
+           (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -5)
+
+(def main () -> i64 0)

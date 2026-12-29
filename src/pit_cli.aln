@@ -1,0 +1,428 @@
+;;; src/pit_cli.aln -- Standalone Pure-Alien PITest Mutation Testing CLI & Self-Test Suite.
+;;; Subcommands:
+;;;   scan <file.aln> [--lines L1,L2] [--kinds k1,k2] [--json]
+;;;   schemata <file.aln> [--id-expr "(pit-active-id)"] [--out <file>]
+;;;   run --target <file.aln> --build-cmd <cmd> --test-cmd <cmd>
+;;;       [--timeout <sec>] [--max <N>] [--lines L1,L2] [--kinds k1,k2]
+;;;       [--min-score <bps>] [--json <out.json>] [--md <out.md>]
+;;;   test [--aggressive]
+;;;   version | --help
+
+(import pit_core :as pit)
+
+;; ------------------------------------------------------------------
+;; CLI Argument & Parsing Helpers
+;; ------------------------------------------------------------------
+(def- nth-arg ((xs (list str)) (idx i64)) -> str
+  (cond
+    ((null xs) "")
+    ((fx<= idx 0) (car xs))
+    (t (nth-arg (cdr xs) (fx- idx 1)))))
+
+(def- arg-val ((args (list str)) (flag str) (dflt str)) -> str
+  (cond
+    ((null args) dflt)
+    ((equal (car args) flag)
+     (if (null (cdr args)) dflt (car (cdr args))))
+    (t (arg-val (cdr args) flag dflt))))
+
+(def- has-flag ((args (list str)) (flag str)) -> bool
+  (cond
+    ((null args) nil)
+    ((equal (car args) flag) t)
+    (t (has-flag (cdr args) flag))))
+
+(def- parse-uint-loop ((s str) (i i64) (n i64) (acc i64)) -> i64
+  (if (fx>= i n)
+    acc
+    (let ((c (byte s i)))
+      (if (and (fx>= c 48) (fx<= c 57))
+        (parse-uint-loop s (fx+ i 1) n (fx+ (fx* acc 10) (fx- c 48)))
+        -1))))
+
+(def- parse-i64-or ((s str) (dflt i64)) -> i64
+  (if (fx<= (len s) 0)
+    dflt
+    (let ((v (parse-uint-loop s 0 (len s) 0)))
+      (if (fx< v 0) dflt v))))
+
+(def- parse-csv-i64-loop ((s str) (i i64) (start i64) (n i64) (acc (pvec i64))) -> (pvec i64)
+  (cond
+    ((fx>= i n)
+     (if (fx> i start)
+       (let ((v (parse-uint-loop (sub s start i) 0 (fx- i start) 0)))
+         (if (fx> v 0) (pvec-push acc v) acc))
+       acc))
+    ((fx= (byte s i) 44)
+     (let* ((part (sub s start i))
+            (v (if (fx> (len part) 0) (parse-uint-loop part 0 (len part) 0) -1))
+            (acc2 (if (fx> v 0) (pvec-push acc v) acc)))
+       (parse-csv-i64-loop s (fx+ i 1) (fx+ i 1) n acc2)))
+    (t (parse-csv-i64-loop s (fx+ i 1) start n acc))))
+
+(def- kind-from-name ((s str)) -> i64
+  (cond
+    ((equal s "boundary") (pit/PIT-KIND-BOUNDARY))
+    ((equal s "cond_neg") (pit/PIT-KIND-COND-NEG))
+    ((equal s "arith") (pit/PIT-KIND-ARITH))
+    ((equal s "bitwise") (pit/PIT-KIND-BITWISE))
+    ((equal s "bool_const") (pit/PIT-KIND-BOOL-CONST))
+    ((equal s "branch") (pit/PIT-KIND-BRANCH))
+    (t 0)))
+
+(def- parse-csv-kinds-loop ((s str) (i i64) (start i64) (n i64) (acc (pvec i64))) -> (pvec i64)
+  (cond
+    ((fx>= i n)
+     (if (fx> i start)
+       (let ((k (kind-from-name (sub s start i))))
+         (if (fx> k 0) (pvec-push acc k) acc))
+       acc))
+    ((fx= (byte s i) 44)
+     (let* ((k (kind-from-name (sub s start i)))
+            (acc2 (if (fx> k 0) (pvec-push acc k) acc)))
+       (parse-csv-kinds-loop s (fx+ i 1) (fx+ i 1) n acc2)))
+    (t (parse-csv-kinds-loop s (fx+ i 1) start n acc))))
+
+(def- apply-filters ((sites (pvec pit/MutantSite)) (lines-csv str) (kinds-csv str))
+  -> (pvec pit/MutantSite)
+  (let* ((s1 (if (fx> (len lines-csv) 0)
+               (pit/pit-filter-lines sites (parse-csv-i64-loop lines-csv 0 0 (len lines-csv) (pvec-empty)))
+               sites))
+         (s2 (if (fx> (len kinds-csv) 0)
+               (pit/pit-filter-kinds s1 (parse-csv-kinds-loop kinds-csv 0 0 (len kinds-csv) (pvec-empty)))
+               s1)))
+    s2))
+
+;; ------------------------------------------------------------------
+;; Safe POSIX Subprocess Execution with Per-Mutant Timeout
+;; ------------------------------------------------------------------
+;; Runs `cmd` under `/bin/sh -c` with a hard POSIX process-group timeout via perl alarm (macOS/Linux standard).
+;; Returns exit code (0 = pass, 124 = timeout, other = fail).
+(def- run-cmd-timeout ((cmd str) (timeout-s i64)) -> i64 (!exec !try)
+  (let* ((ts (if (fx<= timeout-s 0) 5 timeout-s))
+         (script "my $t=shift; my $c=shift; my $p=fork(); if($p==0){setpgrp(0,0); exec('/bin/sh','-c',$c); exit 127;} $SIG{ALRM}=sub{kill -9, $p; exit 124;}; alarm($t); waitpid($p,0); my $s=$?; alarm(0); exit(($s & 127) ? (128+($s & 127)) : ($s >> 8));")
+         (ex (sys-exec (list "perl" "-e" script (number-to-string ts) cmd) "")))
+    (if (and (not (null ex)) (fixnump (car ex)))
+      (let ((rc (car ex)))
+        (if (fx< rc 0) (fx+ 128 (fx- 0 rc)) rc))
+      1)))
+
+;; ------------------------------------------------------------------
+;; Subcommand: scan
+;; ------------------------------------------------------------------
+(def- print-sites-loop ((sites (pvec pit/MutantSite)) (i i64) (n i64)) -> i64 !io
+  (if (fx>= i n)
+    0
+    (let ((ms (pvec-ref sites i)))
+      (print (cat "#" (number-to-string (pit/mutantsite-id ms))
+                  " [" (pit/pit-kind-name (pit/mutantsite-kind ms)) "] "
+                  (pit/mutantsite-fn-name ms)
+                  " L" (number-to-string (pit/mutantsite-line ms))
+                  ":" (number-to-string (pit/mutantsite-col ms))
+                  "  " (pit/mutantsite-orig ms) " -> " (pit/mutantsite-repl ms)))
+      (print-sites-loop sites (fx+ i 1) n))))
+
+(def- cmd-scan ((args (list str))) -> i64 (!io !fs-ro !try)
+  (let ((path (nth-arg args 1)))
+    (if (fx<= (len path) 0)
+      (progn (print "Usage: alien-pit scan <file.aln> [--lines L1,L2] [--kinds k1,k2] [--json]") 1)
+      (let ((rd (xa-try (lambda () -> str (read-file path)))))
+        (if (not (at rd 0))
+          (progn (print (cat "ERROR: cannot read " path)) 1)
+          (let* ((src (at rd 1))
+                 (raw-sites (pit/pit-discover-mutants src))
+                 (sites (apply-filters raw-sites
+                                       (arg-val args "--lines" "")
+                                       (arg-val args "--kinds" ""))))
+            (if (has-flag args "--json")
+              (progn (print (pit/pit-sites-to-json sites)) 0)
+              (progn
+                (print (cat "alien-pit scan: " path " (" (number-to-string (pvec-len sites)) " mutants)"))
+                (print-sites-loop sites 0 (pvec-len sites))))))))))
+
+;; ------------------------------------------------------------------
+;; Subcommand: schemata
+;; ------------------------------------------------------------------
+(def- cmd-schemata ((args (list str))) -> i64 (!io !fs !try)
+  (let ((path (nth-arg args 1)))
+    (if (fx<= (len path) 0)
+      (progn (print "Usage: alien-pit schemata <file.aln> [--id-expr EXPR] [--out <out.aln>]") 1)
+      (let ((rd (xa-try (lambda () -> str (read-file path)))))
+        (if (not (at rd 0))
+          (progn (print (cat "ERROR: cannot read " path)) 1)
+          (let* ((src (at rd 1))
+                 (id-expr (arg-val args "--id-expr" "(pit-active-id)"))
+                 (out-path (arg-val args "--out" ""))
+                 (sites (pit/pit-discover-mutants src))
+                 (pr (pit/pit-emit-schemata src sites id-expr)))
+            (if (fx> (len out-path) 0)
+              (let ((wr (xa-try (lambda () -> bool (progn (write-file out-path (car pr)) t)))))
+                (if (at wr 0)
+                  (progn
+                    (print (cat "alien-pit schemata: wrote " out-path
+                                " (" (number-to-string (cdr pr)) " wrapped / "
+                                (number-to-string (pvec-len sites)) " total sites)"))
+                    0)
+                  (progn (print (cat "ERROR: cannot write " out-path)) 1)))
+              (progn
+                (print (car pr))
+                0))))))))
+
+;; ------------------------------------------------------------------
+;; Subcommand: run (fail-closed mutation test runner with auto-restore)
+;; ------------------------------------------------------------------
+(def- eval-mutants-loop ((target str) (orig-src str) (sites (pvec pit/MutantSite))
+                         (build-cmd str) (test-cmd str) (timeout-s i64)
+                         (i i64) (limit i64) (acc (pvec pit/MutantOutcome)))
+  -> (pvec pit/MutantOutcome) (!io !fs !exec !try)
+  (if (fx>= i limit)
+    acc
+    (let* ((ms (pvec-ref sites i))
+           (patched (pit/pit-apply-mutant orig-src ms)))
+      (if (fx= (len patched) 0)
+        (eval-mutants-loop target orig-src sites build-cmd test-cmd timeout-s (fx+ i 1) limit
+                           (pvec-push acc (pit/make-mutantoutcome ms (pit/PIT-STATUS-UNVIABLE) 0)))
+        (let* ((_wr (write-file target patched))
+               (brc (if (fx> (len build-cmd) 0)
+                      (run-cmd-timeout build-cmd (fx* timeout-s 4))
+                      0))
+               (status
+                 (if (not (fx= brc 0))
+                   (pit/PIT-STATUS-UNVIABLE)
+                   (let ((trc (run-cmd-timeout test-cmd timeout-s)))
+                     (cond
+                       ((fx= trc 0) (pit/PIT-STATUS-SURVIVED))
+                       ((fx= trc 124) (pit/PIT-STATUS-TIMEOUT))
+                       (t (pit/PIT-STATUS-KILLED))))))
+               (_ (print (cat "  [" (pit/pit-status-name status) "] #"
+                              (number-to-string (pit/mutantsite-id ms))
+                              " (" (pit/pit-kind-name (pit/mutantsite-kind ms)) ") "
+                              (pit/mutantsite-fn-name ms) " L" (number-to-string (pit/mutantsite-line ms))
+                              ": " (pit/mutantsite-orig ms) " -> " (pit/mutantsite-repl ms)))))
+          (eval-mutants-loop target orig-src sites build-cmd test-cmd timeout-s (fx+ i 1) limit
+                             (pvec-push acc (pit/make-mutantoutcome ms status 0))))))))
+
+(def- cmd-run ((args (list str))) -> i64 (!io !fs !exec !try)
+  (let* ((target (arg-val args "--target" ""))
+         (build-cmd (arg-val args "--build-cmd" ""))
+         (test-cmd (arg-val args "--test-cmd" ""))
+         (timeout-s (parse-i64-or (arg-val args "--timeout" "5") 5))
+         (max-n (parse-i64-or (arg-val args "--max" "0") 0))
+         (min-bps (parse-i64-or (arg-val args "--min-score" "0") 0))
+         (json-out (arg-val args "--json" ""))
+         (md-out (arg-val args "--md" ""))
+         (lines-csv (arg-val args "--lines" ""))
+         (kinds-csv (arg-val args "--kinds" "")))
+    (if (or (fx<= (len target) 0) (fx<= (len test-cmd) 0))
+      (progn
+        (print "Usage: alien-pit run --target <file.aln> --test-cmd <cmd> [--build-cmd <cmd>] [--timeout 5] [--max N] [--lines L1,L2] [--kinds k1,k2] [--min-score BPS] [--json out.json] [--md out.md]")
+        1)
+      (let ((rd (xa-try (lambda () -> str (read-file target)))))
+        (if (not (at rd 0))
+          (progn (print (cat "ERROR: cannot read target " target)) 1)
+          (let* ((orig-src (at rd 1))
+                 (raw-sites (pit/pit-discover-mutants orig-src))
+                 (sites (apply-filters raw-sites lines-csv kinds-csv))
+                 (total (pvec-len sites))
+                 (limit (if (and (fx> max-n 0) (fx< max-n total)) max-n total)))
+            (print (cat "alien-pit run: baseline check on " target
+                        " (" (number-to-string limit) "/" (number-to-string total) " mutants selected)"))
+            (let ((b0 (if (fx> (len build-cmd) 0) (run-cmd-timeout build-cmd (fx* timeout-s 6)) 0)))
+              (if (not (fx= b0 0))
+                (progn (print "FAIL: baseline build failed (fail-closed)") 1)
+                (let ((t0 (run-cmd-timeout test-cmd (fx* timeout-s 3))))
+                  (if (not (fx= t0 0))
+                    (progn (print "FAIL: baseline tests failed (fail-closed)") 1)
+                    (let* ((run-res (xa-try
+                                      (lambda () -> (pvec pit/MutantOutcome)
+                                        (eval-mutants-loop target orig-src sites build-cmd test-cmd
+                                                           timeout-s 0 limit (pvec-empty)))))
+                           ;; ALWAYS restore original target source & rebuild baseline cleanly!
+                           (_restore (write-file target orig-src))
+                           (_rebuild (if (fx> (len build-cmd) 0)
+                                       (run-cmd-timeout build-cmd (fx* timeout-s 6))
+                                       0)))
+                      (if (not (at run-res 0))
+                        (progn (print "ERROR: exception during mutation run (target restored)") 1)
+                        (let* ((outs (at run-res 1))
+                               (sum (pit/pit-score-outcomes outs min-bps))
+                               (md (pit/pit-summary-to-markdown target sum outs))
+                               (js (pit/pit-summary-to-json target sum outs)))
+                          (if (fx> (len json-out) 0) (write-file json-out js) nil)
+                          (if (fx> (len md-out) 0) (write-file md-out md) nil)
+                          (print md)
+                          (if (pit/pitsummary-meets-threshold sum) 0 2))))))))))))))
+
+;; ------------------------------------------------------------------
+;; Self-Test & Aggressive Red-Team Suite
+;; ------------------------------------------------------------------
+(def- check ((label str) (ok bool) (pf (pair i64 i64))) -> (pair i64 i64) !io
+  (if ok
+    (cons (fx+ (car pf) 1) (cdr pf))
+    (progn
+      (print (cat "FAIL: " label))
+      (cons (car pf) (fx+ (cdr pf) 1)))))
+
+(def- has-mutation? ((sites (pvec pit/MutantSite)) (orig str) (repl str) (i i64) (n i64)) -> bool
+  (if (fx>= i n)
+    nil
+    (let ((ms (pvec-ref sites i)))
+      (if (and (equal (pit/mutantsite-orig ms) orig) (equal (pit/mutantsite-repl ms) repl))
+        t
+        (has-mutation? sites orig repl (fx+ i 1) n)))))
+
+(def- str-contains-from ((s str) (pat str) (i i64) (sn i64) (pn i64)) -> bool
+  (cond
+    ((fx= pn 0) t)
+    ((fx> (fx+ i pn) sn) nil)
+    ((equal (sub s i (fx+ i pn)) pat) t)
+    (t (str-contains-from s pat (fx+ i 1) sn pn))))
+
+(def- str-contains? ((s str) (pat str)) -> bool
+  (str-contains-from s pat 0 (len s) (len pat)))
+
+(def- test-unit ((pf0 (pair i64 i64))) -> (pair i64 i64) !io
+  (let* ((sample (cat ";; comment with (fx< a b) and t nil\n"
+                      "(module demo\n"
+                      "  (export clamp)\n"
+                      "  (import result :as res)\n"
+                      "  (struct Box (x i64))\n"
+                      "  (def clamp ((x i64) (lo i64) (hi i64)) -> i64\n"
+                      "    (let ((msg \"string with (fx+ 1 2) and nil\"))\n"
+                      "      (cond\n"
+                      "        ((fx< x lo) lo)\n"
+                      "        ((fx> x hi) hi)\n"
+                      "        (t (if (and (fx>= x 0) t) (fx+ x 0) (fxand x 255)))))))\n"))
+         (sites (pit/pit-discover-mutants sample))
+         (n (pvec-len sites))
+         (p1 (check "discovers mutants > 0" (fx> n 8) pf0))
+         (p2 (check "skips comment & string operators (all sites inside clamp)"
+                    (equal (pit/mutantsite-fn-name (pvec-ref sites 0)) "clamp") p1))
+         (p3 (check "boundary fx< -> fx<=" (has-mutation? sites "fx<" "fx<=" 0 n) p2))
+         (p4 (check "cond_neg fx< -> fx>=" (has-mutation? sites "fx<" "fx>=" 0 n) p3))
+         (p5 (check "boundary fx> -> fx>=" (has-mutation? sites "fx>" "fx>=" 0 n) p4))
+         (p6 (check "cond_neg and -> or" (has-mutation? sites "and" "or" 0 n) p5))
+         (p7 (check "arith fx+ -> fx-" (has-mutation? sites "fx+" "fx-" 0 n) p6))
+         (p8 (check "bitwise fxand -> fxor" (has-mutation? sites "fxand" "fxor" 0 n) p7))
+         (p9 (check "bool_const t -> nil (expression t, not cond default)"
+                    (has-mutation? sites "t" "nil" 0 n) p8))
+         ;; Apply mutant #1 and verify byte-exact splice
+         (m0 (pvec-ref sites 0))
+         (patched (pit/pit-apply-mutant sample m0))
+         (p10 (check "pit-apply-mutant produces non-empty distinct source"
+                     (and (fx> (len patched) 0) (not (equal patched sample))) p9))
+         ;; Schemata 1-compile emitter wraps expression mutants cleanly
+         (sc (pit/pit-emit-schemata sample sites "(pit-id)"))
+         (p11 (check "pit-emit-schemata wraps >= 2 expression sites"
+                     (and (fx>= (cdr sc) 2) (str-contains? (car sc) "(fx= (pit-id)")) p10))
+         ;; Line & kind filtering
+         (lns (pvec-push (pvec-empty) (pit/mutantsite-line m0)))
+         (fl (pit/pit-filter-lines sites lns))
+         (p12 (check "pit-filter-lines keeps exact line"
+                     (and (fx> (pvec-len fl) 0)
+                          (fx= (pit/mutantsite-line (pvec-ref fl 0)) (pit/mutantsite-line m0))) p11))
+         (kns (pvec-push (pvec-empty) (pit/PIT-KIND-ARITH)))
+         (fk (pit/pit-filter-kinds sites kns))
+         (p13 (check "pit-filter-kinds keeps only arith"
+                     (and (fx= (pvec-len fk) 1)
+                          (fx= (pit/mutantsite-kind (pvec-ref fk 0)) (pit/PIT-KIND-ARITH))) p12))
+         ;; Scoring: 2 killed, 1 timeout, 1 survived, 1 unviable -> (2+1)/(2+1+1) = 7500 bps (75.00%)
+         (o0 (pvec-push (pvec-empty) (pit/make-mutantoutcome m0 (pit/PIT-STATUS-KILLED) 5)))
+         (o1 (pvec-push o0 (pit/make-mutantoutcome m0 (pit/PIT-STATUS-KILLED) 5)))
+         (o2 (pvec-push o1 (pit/make-mutantoutcome m0 (pit/PIT-STATUS-TIMEOUT) 5000)))
+         (o3 (pvec-push o2 (pit/make-mutantoutcome m0 (pit/PIT-STATUS-SURVIVED) 5)))
+         (o4 (pvec-push o3 (pit/make-mutantoutcome m0 (pit/PIT-STATUS-UNVIABLE) 2)))
+         (sum (pit/pit-score-outcomes o4 7500))
+         (sum-fail (pit/pit-score-outcomes o4 8000))
+         (p14 (check "pit-score-outcomes exact 7500 bps (TIMEOUT counts as killed, UNVIABLE excluded)"
+                     (and (fx= (pit/pitsummary-score-bps sum) 7500)
+                          (pit/pitsummary-meets-threshold sum)
+                          (not (pit/pitsummary-meets-threshold sum-fail))) p13))
+         (js (pit/pit-summary-to-json "demo.aln" sum o4))
+         (md (pit/pit-summary-to-markdown "demo.aln" sum o4))
+         (p15 (check "JSON & Markdown reports include score and survivor"
+                     (and (str-contains? js "\"mutation_score_pct\":75.00")
+                          (str-contains? js "\"survived_mutants\":[{")
+                          (str-contains? md "75.00%")
+                          (str-contains? md "Survived Mutants")) p14)))
+    p15))
+
+(def- test-aggressive ((pf0 (pair i64 i64))) -> (pair i64 i64) !io
+  (let* (;; 1. Unterminated string, unbalanced parens, empty input, comments-only -> 0 crashes!
+         (p1 (check "aggr empty input -> 0 mutants"
+                    (fx= (pvec-len (pit/pit-discover-mutants "")) 0) pf0))
+         (p2 (check "aggr unterminated string -> safe"
+                    (fx= (pvec-len (pit/pit-discover-mutants "(def f () -> i64 \"unterminated (fx+ 1 2)")) 0) p1))
+         (p3 (check "aggr unbalanced open parens -> safe"
+                    (fx= (pvec-len (pit/pit-discover-mutants "(((((((((((((((((((")) 0) p2))
+         (p4 (check "aggr escaped quotes in string do NOT leak into code"
+                    (fx= (pvec-len (pit/pit-discover-mutants "(def f () -> str \"a \\\"(fx+ 1 2)\\\" b\")")) 0) p3))
+         (p5 (check "aggr struct/data/import/export/type/extern-c skipped completely"
+                    (fx= (pvec-len (pit/pit-discover-mutants
+                                     "(module m (import a :as b) (export t nil) (struct S (t i64)) (data D (C (x i64))) (type T i64) (extern-c f \"f\" () -> i32))"))
+                         0) p4))
+         ;; 2. Out-of-bounds / mismatched MutantSite fails closed returning ""
+         (bad1 (pit/make-mutantsite 1 1 1 1 -5 3 "fx+" "fx-" "f" t))
+         (bad2 (pit/make-mutantsite 2 1 1 1 0 999 "fx+" "fx-" "f" t))
+         (bad3 (pit/make-mutantsite 3 1 1 1 0 3 "fx-" "fx+" "f" t))
+         (p6 (check "aggr pit-apply-mutant rejects OOB & mismatched orig"
+                    (and (equal (pit/pit-apply-mutant "(fx+ 1 2)" bad1) "")
+                         (equal (pit/pit-apply-mutant "(fx+ 1 2)" bad2) "")
+                         (equal (pit/pit-apply-mutant "(fx+ 1 2)" bad3) "")) p5))
+         ;; 3. Match pattern atoms (e.g. `(t ...)` in cond default) MUST NOT be mutated
+         (cond-src "(def f ((x i64)) -> i64 (cond ((fx= x 0) 1) (t 2)))")
+         (csites (pit/pit-discover-mutants cond-src))
+         (p7 (check "aggr cond default `t` is NEVER mutated to `nil`"
+                    (not (has-mutation? csites "t" "nil" 0 (pvec-len csites))) p6))
+         ;; 4. Nested if + match + let* + lambda + f64 + bitwise all discovered cleanly
+         (rich "(def g ((a f64) (b f64) (m i64)) -> f64 (let* ((z (f64* a b)) (k (fxshl m 2))) (if (f64<= z 1.0) (f64- z 0.5) (f64/ z (f64 (fxor k 1))))))")
+         (rsites (pit/pit-discover-mutants rich))
+         (rn (pvec-len rsites))
+         (p8 (check "aggr rich nested expr discovers f64/bitwise/branch mutants"
+                    (and (has-mutation? rsites "f64*" "f64/" 0 rn)
+                         (has-mutation? rsites "f64<=" "f64<" 0 rn)
+                         (has-mutation? rsites "f64-" "f64+" 0 rn)
+                         (has-mutation? rsites "f64/" "f64*" 0 rn)
+                         (has-mutation? rsites "fxshl" "fxshr" 0 rn)
+                         (has-mutation? rsites "fxor" "fxand" 0 rn)) p7))
+         ;; 5. Zero-outcome score is 10000 bps (vacuously clean)
+         (zsum (pit/pit-score-outcomes (pvec-empty) 10000))
+         (p9 (check "aggr empty outcomes -> 10000 bps"
+                    (and (fx= (pit/pitsummary-score-bps zsum) 10000)
+                         (pit/pitsummary-meets-threshold zsum)) p8)))
+    p9))
+
+(def- print-help () -> i64 !io
+  (progn
+    (print "alien-pit v0.1.0 -- Pure-Alien PITest Mutation Testing Leaf Library & CLI")
+    (print "Subcommands:")
+    (print "  scan <file.aln> [--lines L1,L2] [--kinds k1,k2] [--json]")
+    (print "  schemata <file.aln> [--id-expr EXPR] [--out <file>]")
+    (print "  run --target <file.aln> --test-cmd <cmd> [--build-cmd <cmd>] [--timeout 5] [--max N] [--min-score BPS] [--json out.json] [--md out.md]")
+    (print "  test [--aggressive]")
+    (print "  version | --help")
+    0))
+
+(def main () -> i64 (!io !fs !exec !try)
+  (let* ((raw (sys-argv))
+         (args (if (null raw) nil (cdr raw)))
+         (cmd (if (null args) "--help" (car args)))
+         (arg2 (nth-arg args 1)))
+    (cond
+      ((equal cmd "scan") (cmd-scan args))
+      ((equal cmd "schemata") (cmd-schemata args))
+      ((equal cmd "run") (cmd-run args))
+      ((and (equal cmd "test") (equal arg2 "--aggressive"))
+       (let* ((pf1 (test-unit (cons 0 0)))
+              (pf2 (test-aggressive pf1)))
+         (print (cat "alien-pit aggressive: " (number-to-string (car pf2))
+                     " passed, " (number-to-string (cdr pf2)) " failed"))
+         (if (fx= (cdr pf2) 0) 0 1)))
+      ((equal cmd "test")
+       (let ((pf (test-unit (cons 0 0))))
+         (print (cat "alien-pit test: " (number-to-string (car pf))
+                     " passed, " (number-to-string (cdr pf)) " failed"))
+         (if (fx= (cdr pf) 0) 0 1)))
+      ((equal cmd "version") (progn (print "alien-pit 0.1.0") 0))
+      ((or (equal cmd "--help") (equal cmd "-h") (equal cmd "help")) (print-help))
+      (t (progn (print (cat "Unknown subcommand: " cmd)) (print-help) 1)))))
