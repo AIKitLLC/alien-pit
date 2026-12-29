@@ -1,0 +1,547 @@
+name: "alien-pit Mutation Testing"
+description: "Run pure-Alien PITest mutation testing (scan, diff, run) with SHA-256 verified artifacts, baseline ratchets, SARIF, HTML, JUnit XML, and SVG badge outputs."
+author: "AIKitLLC"
+branding:
+  icon: "shield"
+  color: "green"
+
+inputs:
+  mode:
+    description: "Execution mode: scan, diff, or run."
+    required: false
+    default: "diff"
+  target:
+    description: "Target .aln source file or directory."
+    required: true
+  build-cmd:
+    description: "Optional build command executed before tests (mode=run)."
+    required: false
+    default: ""
+  test-cmd:
+    description: "Test command executed per mutant (required when mode=run)."
+    required: false
+    default: ""
+  kinds:
+    description: "Mutator families CSV or preset (fast, standard, strong, all)."
+    required: false
+    default: ""
+  diff-base:
+    description: "Git ref for incremental PR diff scoping (e.g. origin/main)."
+    required: false
+    default: ""
+  min-score-bps:
+    description: "Minimum mutation score gate in basis points (0..10000)."
+    required: false
+    default: ""
+  baseline:
+    description: "Path to baseline JSON report for score ratchet checks."
+    required: false
+    default: ""
+  max-drop-bps:
+    description: "Maximum allowed score drop vs baseline in basis points."
+    required: false
+    default: "0"
+  jobs:
+    description: "Parallel worker count for --jobs (mode=run)."
+    required: false
+    default: ""
+  stage-dir:
+    description: "Copy-on-write staging root for parallel --jobs execution."
+    required: false
+    default: ""
+  sarif-file:
+    description: "Optional output path for SARIF 2.1.0 report."
+    required: false
+    default: ""
+  html-file:
+    description: "Optional output path for annotated HTML report (mode=run)."
+    required: false
+    default: ""
+  junit-file:
+    description: "Optional output path for JUnit XML report."
+    required: false
+    default: ""
+  badge-file:
+    description: "Optional output path for Shields-style SVG score badge."
+    required: false
+    default: ""
+  upload-sarif:
+    description: "Upload sarif-file to GitHub Code Scanning via codeql-action/upload-sarif@v3 (true|false)."
+    required: false
+    default: "false"
+  alien-pit-version:
+    description: "Release tag to fetch and SHA-256 verify (e.g. v1.1.0)."
+    required: false
+    default: "v1.1.0"
+  use-wasm-only:
+    description: "Force zero-import WASM execution for scan/diff modes (true|false)."
+    required: false
+    default: "false"
+
+outputs:
+  score-bps:
+    description: "Mutation score in basis points (0..10000; 10000 for scan/diff when not executed)."
+    value: ${{ steps.run.outputs.score-bps }}
+  survived:
+    description: "Number of surviving mutants (0 for scan/diff when not executed)."
+    value: ${{ steps.run.outputs.survived }}
+  exit-code:
+    description: "Fail-closed alien-pit exit code (0=pass, 1=error, 2=quality gate failed)."
+    value: ${{ steps.run.outputs.exit-code }}
+  report-json:
+    description: "Compact JSON report payload (or report file path if >512 KiB)."
+    value: ${{ steps.run.outputs.report-json }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node.js 22
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+
+    - name: Resolve and verify alien-pit runtime
+      id: setup
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.alien-pit-version }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_USE_WASM_ONLY: ${{ inputs.use-wasm-only }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+
+        case "$INPUT_MODE" in
+          scan|diff|run) ;;
+          *)
+            echo "::error::Invalid mode '$INPUT_MODE' (expected scan, diff, or run)" >&2
+            exit 1
+            ;;
+        esac
+
+        case "$INPUT_VERSION" in
+          v[0-9]*.[0-9]*.[0-9]*|[0-9]*.[0-9]*.[0-9]*) ;;
+          *)
+            echo "::error::Invalid alien-pit-version '$INPUT_VERSION'" >&2
+            exit 1
+            ;;
+        esac
+
+        CACHE_DIR="${RUNNER_TEMP}/alien-pit-${INPUT_VERSION}"
+        mkdir -p "$CACHE_DIR"
+
+        verify_sha256() {
+          local file="$1"
+          local sums="$2"
+          local line
+          local escaped_file
+          escaped_file="$(printf '%s' "$file" | sed 's/[.[\*^$()+?{|]/\\&/g')"
+          line="$(grep -E "^[0-9a-fA-F]{64}[[:space:]]+(\./|\*)?${escaped_file}$" "$sums" || true)"
+          if [ -z "$line" ]; then
+            echo "::error::Missing SHA-256 entry for ${file} in ${sums}" >&2
+            exit 1
+          fi
+          local expected
+          expected="$(printf '%s\n' "$line" | awk '{print $1}')"
+          local actual
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual="$(sha256sum "${CACHE_DIR}/${file}" | awk '{print $1}')"
+          else
+            actual="$(shasum -a 256 "${CACHE_DIR}/${file}" | awk '{print $1}')"
+          fi
+          if [ "$expected" != "$actual" ]; then
+            echo "::error::SHA-256 mismatch for ${file}: expected ${expected}, got ${actual}" >&2
+            exit 1
+          fi
+        }
+
+        NATIVE_BIN=""
+        WASM_PATH=""
+
+        if [ "$INPUT_USE_WASM_ONLY" != "true" ]; then
+          if command -v alien-pit >/dev/null 2>&1; then
+            NATIVE_BIN="$(command -v alien-pit)"
+          elif [ -x "./build/alien-pit" ]; then
+            NATIVE_BIN="./build/alien-pit"
+          elif [ -x "./third_party/alien-pit/build/alien-pit" ]; then
+            NATIVE_BIN="./third_party/alien-pit/build/alien-pit"
+          fi
+        fi
+
+        if [ -z "$NATIVE_BIN" ] && [ -f "${ACTION_PATH}/site/alien-pit.wasm" ] && [ "$INPUT_USE_WASM_ONLY" = "true" ]; then
+          WASM_PATH="${ACTION_PATH}/site/alien-pit.wasm"
+        elif [ -z "$NATIVE_BIN" ] && [ -f "./third_party/alien-pit/site/alien-pit.wasm" ] && [ "$INPUT_USE_WASM_ONLY" = "true" ]; then
+          WASM_PATH="./third_party/alien-pit/site/alien-pit.wasm"
+        fi
+
+        # Download SHA-256 verified release bundle when no local binary/WASM is selected.
+        if [ -z "$NATIVE_BIN" ] && [ -z "$WASM_PATH" ]; then
+          BASE_URL="https://github.com/AIKitLLC/alien-pit/releases/download/${INPUT_VERSION}"
+          if [ -f "./third_party/alien-pit/src/pit_cli.aln" ] && [ -f "./third_party/alien-pit/lib/pit_core.aln" ] && [ "$INPUT_USE_WASM_ONLY" != "true" ] && command -v alien >/dev/null 2>&1; then
+            alien -O2 --lib-dir "./third_party/alien-pit/lib" --file "./third_party/alien-pit/src/pit_cli.aln" --link-exe "${CACHE_DIR}/alien-pit"
+            NATIVE_BIN="${CACHE_DIR}/alien-pit"
+          else
+            curl -fsSL "${BASE_URL}/SHA256SUMS.txt" -o "${CACHE_DIR}/SHA256SUMS.txt"
+            curl -fsSL "${BASE_URL}/alien-pit.wasm" -o "${CACHE_DIR}/alien-pit.wasm"
+            verify_sha256 "alien-pit.wasm" "${CACHE_DIR}/SHA256SUMS.txt"
+            WASM_PATH="${CACHE_DIR}/alien-pit.wasm"
+
+            if [ "$INPUT_USE_WASM_ONLY" != "true" ] && command -v alien >/dev/null 2>&1; then
+              curl -fsSL "${BASE_URL}/pit_core.aln" -o "${CACHE_DIR}/pit_core.aln"
+              curl -fsSL "${BASE_URL}/pit_cli.aln" -o "${CACHE_DIR}/pit_cli.aln"
+              verify_sha256 "pit_core.aln" "${CACHE_DIR}/SHA256SUMS.txt"
+              verify_sha256 "pit_cli.aln" "${CACHE_DIR}/SHA256SUMS.txt"
+              alien -O2 --lib-dir "${CACHE_DIR}" --file "${CACHE_DIR}/pit_cli.aln" --link-exe "${CACHE_DIR}/alien-pit"
+              NATIVE_BIN="${CACHE_DIR}/alien-pit"
+            fi
+          fi
+        fi
+
+        if [ "$INPUT_MODE" = "run" ] && [ -z "$NATIVE_BIN" ]; then
+          echo "::error::mode=run requires a native alien-pit binary (on PATH, third_party/alien-pit, or alien compiler to build verified release sources). Use mode=scan|diff for WASM-only runs." >&2
+          exit 1
+        fi
+
+        echo "native-bin=${NATIVE_BIN}" >> "$GITHUB_OUTPUT"
+        echo "wasm-path=${WASM_PATH}" >> "$GITHUB_OUTPUT"
+
+    - name: Execute alien-pit and emit artifacts
+      id: run
+      shell: bash
+      env:
+        NATIVE_BIN: ${{ steps.setup.outputs.native-bin }}
+        WASM_PATH: ${{ steps.setup.outputs.wasm-path }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_BUILD_CMD: ${{ inputs.build-cmd }}
+        INPUT_TEST_CMD: ${{ inputs.test-cmd }}
+        INPUT_KINDS: ${{ inputs.kinds }}
+        INPUT_DIFF_BASE: ${{ inputs.diff-base }}
+        INPUT_MIN_SCORE_BPS: ${{ inputs.min-score-bps }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_MAX_DROP_BPS: ${{ inputs.max-drop-bps }}
+        INPUT_JOBS: ${{ inputs.jobs }}
+        INPUT_STAGE_DIR: ${{ inputs.stage-dir }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_HTML_FILE: ${{ inputs.html-file }}
+        INPUT_JUNIT_FILE: ${{ inputs.junit-file }}
+        INPUT_BADGE_FILE: ${{ inputs.badge-file }}
+        INPUT_VERSION: ${{ inputs.alien-pit-version }}
+      run: |
+        set -euo pipefail
+
+        if [ -z "$INPUT_TARGET" ] || [ ! -e "$INPUT_TARGET" ]; then
+          echo "::error::Target path does not exist: ${INPUT_TARGET}" >&2
+          exit 1
+        fi
+
+        REPORT_FILE="${RUNNER_TEMP}/alien-pit-report.json"
+        rm -f "$REPORT_FILE"
+        EXIT_CODE=0
+
+        if [ "$INPUT_MODE" = "run" ]; then
+          if [ -z "$INPUT_TEST_CMD" ]; then
+            echo "::error::Input 'test-cmd' is required when mode=run" >&2
+            exit 1
+          fi
+          if [ -f "$INPUT_TARGET" ]; then
+            :
+          else
+            echo "::error::mode=run requires 'target' to be a file: ${INPUT_TARGET}" >&2
+            exit 1
+          fi
+
+          args=(run --target "$INPUT_TARGET" --test-cmd "$INPUT_TEST_CMD" --json "$REPORT_FILE")
+          [ -n "$INPUT_BUILD_CMD" ] && args+=(--build-cmd "$INPUT_BUILD_CMD")
+          [ -n "$INPUT_KINDS" ] && args+=(--kinds "$INPUT_KINDS")
+          [ -n "$INPUT_DIFF_BASE" ] && args+=(--diff-base "$INPUT_DIFF_BASE")
+          [ -n "$INPUT_MIN_SCORE_BPS" ] && args+=(--min-score "$INPUT_MIN_SCORE_BPS")
+          [ -n "$INPUT_BASELINE" ] && args+=(--baseline "$INPUT_BASELINE" --max-drop-bps "${INPUT_MAX_DROP_BPS:-0}")
+          [ -n "$INPUT_JOBS" ] && args+=(--jobs "$INPUT_JOBS")
+          [ -n "$INPUT_STAGE_DIR" ] && args+=(--stage-dir "$INPUT_STAGE_DIR")
+          [ -n "$INPUT_SARIF_FILE" ] && args+=(--sarif "$INPUT_SARIF_FILE")
+          [ -n "$INPUT_HTML_FILE" ] && args+=(--html "$INPUT_HTML_FILE")
+
+          set +e
+          "$NATIVE_BIN" "${args[@]}"
+          EXIT_CODE=$?
+          set -e
+
+        elif [ -n "$NATIVE_BIN" ]; then
+          args=(scan "$INPUT_TARGET" --json)
+          [ -n "$INPUT_KINDS" ] && args+=(--kinds "$INPUT_KINDS")
+          if [ "$INPUT_MODE" = "diff" ] && [ -n "$INPUT_DIFF_BASE" ]; then
+            args+=(--diff-base "$INPUT_DIFF_BASE")
+          fi
+
+          set +e
+          "$NATIVE_BIN" "${args[@]}" > "$REPORT_FILE"
+          EXIT_CODE=$?
+          set -e
+
+        else
+          # Zero-import WASM scan/diff via Node built-ins (zero external deps).
+          set +e
+          WASM_FILE="$WASM_PATH" REPORT_OUT="$REPORT_FILE" node --input-type=module <<'EOF'
+        import fs from "node:fs";
+        import path from "node:path";
+        import { execFileSync } from "node:child_process";
+
+        const wasmBytes = fs.readFileSync(process.env.WASM_FILE);
+        const mod = new WebAssembly.Module(wasmBytes);
+        if (WebAssembly.Module.imports(mod).length !== 0) {
+          throw new Error("Expected 0 WASM host imports");
+        }
+        const ex = new WebAssembly.Instance(mod).exports;
+        const enc = new TextEncoder();
+        const dec = new TextDecoder("utf-8", { fatal: true });
+
+        const IN_CAP = 2 * 1024 * 1024;
+        const DIFF_CAP = 1024 * 1024;
+        const SFX_CAP = 1024;
+        const OUT_CAP = 4 * 1024 * 1024;
+        const inPtr = ex.alien_wasm_alloc(IN_CAP);
+        const diffPtr = ex.alien_wasm_alloc(DIFF_CAP);
+        const sfxPtr = ex.alien_wasm_alloc(SFX_CAP);
+        const outPtr = ex.alien_wasm_alloc(OUT_CAP);
+
+        function writeBuf(ptr, cap, str, label) {
+          const raw = enc.encode(str);
+          if (raw.length > cap) throw new Error(`${label} exceeds ${cap} bytes`);
+          new Uint8Array(ex.memory.buffer, ptr, raw.length).set(raw);
+          return raw.length;
+        }
+
+        const STANDARD = ["boundary", "cond_neg", "arith", "bitwise", "bool_const", "branch"];
+        const ALL = [...STANDARD, "eq_neg", "const_num", "return_val"];
+        function expandKinds(spec) {
+          if (!spec) return null;
+          const set = new Set();
+          for (const part of spec.split(",").map((s) => s.trim()).filter(Boolean)) {
+            if (part === "fast") { set.add("boundary"); set.add("cond_neg"); }
+            else if (part === "standard") { for (const k of STANDARD) set.add(k); }
+            else if (part === "strong" || part === "all") { for (const k of ALL) set.add(k); }
+            else { set.add(part); }
+          }
+          return set.size ? set : null;
+        }
+
+        function collectFiles(target) {
+          const st = fs.statSync(target);
+          if (st.isFile()) return [target];
+          const out = [];
+          const skip = new Set([".git", "build", "dist", "node_modules", "target"]);
+          function walk(dir) {
+            for (const ent of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+              if (ent.isDirectory()) {
+                if (!skip.has(ent.name)) walk(path.join(dir, ent.name));
+              } else if (ent.isFile() && ent.name.endsWith(".aln")) {
+                out.push(path.join(dir, ent.name));
+              }
+            }
+          }
+          walk(target);
+          return out;
+        }
+
+        const mode = process.env.INPUT_MODE;
+        const target = process.env.INPUT_TARGET;
+        const diffBase = process.env.INPUT_DIFF_BASE || "";
+        const kindSet = expandKinds(process.env.INPUT_KINDS || "");
+        const files = collectFiles(target);
+
+        let diffText = "";
+        if (mode === "diff" && diffBase) {
+          diffText = execFileSync("git", ["diff", "--unified=0", diffBase, "--", target], {
+            encoding: "utf8",
+            maxBuffer: 16 * 1024 * 1024,
+          });
+        }
+        const diffLen = mode === "diff" && diffBase ? writeBuf(diffPtr, DIFF_CAP, diffText, "diff") : 0;
+
+        let total = 0;
+        const fileResults = [];
+        for (const file of files) {
+          const src = fs.readFileSync(file, "utf8");
+          const srcLen = writeBuf(inPtr, IN_CAP, src, file);
+          let rc;
+          if (mode === "diff" && diffBase) {
+            const rel = path.relative(process.cwd(), path.resolve(file));
+            const sfx = (rel && !rel.startsWith("..") ? rel : file).replaceAll("\\", "/").replace(/^\.\//, "");
+            const sfxLen = writeBuf(sfxPtr, SFX_CAP, sfx, "target_suffix");
+            rc = ex.pit_wasm_scan_diff_json(inPtr, srcLen, diffPtr, diffLen, sfxPtr, sfxLen, outPtr, OUT_CAP);
+          } else {
+            rc = ex.pit_wasm_scan_json(inPtr, srcLen, outPtr, OUT_CAP);
+          }
+          if (rc < 0) throw new Error(`WASM scan failed for ${file} with code ${rc}`);
+          const parsed = JSON.parse(dec.decode(new Uint8Array(ex.memory.buffer, outPtr, rc)));
+          const mutants = kindSet ? parsed.mutants.filter((m) => kindSet.has(m.kind)) : parsed.mutants;
+          total += mutants.length;
+          fileResults.push({ file, total: mutants.length, mutants });
+        }
+
+        const report = files.length === 1
+          ? { target: files[0], mode, total, score_bps: 10000, survived: 0, mutants: fileResults[0].mutants }
+          : { target, mode, total, score_bps: 10000, survived: 0, files: fileResults };
+        fs.writeFileSync(process.env.REPORT_OUT, JSON.stringify(report) + "\n", "utf8");
+        EOF
+          EXIT_CODE=$?
+          set -e
+        fi
+
+        # Extract outputs and emit optional JUnit XML, SVG badge, and fallback SARIF.
+        REPORT_FILE="$REPORT_FILE" EXIT_CODE="$EXIT_CODE" node --input-type=module <<'EOF'
+        import fs from "node:fs";
+        import path from "node:path";
+        import crypto from "node:crypto";
+
+        const reportFile = process.env.REPORT_FILE;
+        const exitCode = Number(process.env.EXIT_CODE || "1");
+        const junitFile = process.env.INPUT_JUNIT_FILE || "";
+        const badgeFile = process.env.INPUT_BADGE_FILE || "";
+        const sarifFile = process.env.INPUT_SARIF_FILE || "";
+        const mode = process.env.INPUT_MODE || "diff";
+        const version = (process.env.INPUT_VERSION || "1.1.0").replace(/^v/, "");
+        const ghOut = process.env.GITHUB_OUTPUT;
+
+        const xmlEsc = (s) => String(s)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&apos;");
+
+        let reportObj = null;
+        let reportText = "{}";
+        if (fs.existsSync(reportFile)) {
+          const raw = fs.readFileSync(reportFile, "utf8").trim();
+          if (raw) {
+            try {
+              reportObj = JSON.parse(raw);
+              reportText = JSON.stringify(reportObj);
+            } catch {
+              reportText = JSON.stringify({ raw_error: "non-json report", exit_code: exitCode });
+            }
+          }
+        }
+
+        const scoreBps = reportObj && typeof reportObj.score_bps === "number" ? reportObj.score_bps : 0;
+        const survived = reportObj && typeof reportObj.survived === "number" ? reportObj.survived : 0;
+        const total = reportObj && typeof reportObj.total === "number" ? reportObj.total : 0;
+        const killed = reportObj && typeof reportObj.killed === "number" ? reportObj.killed : 0;
+        const timeout = reportObj && typeof reportObj.timeout === "number" ? reportObj.timeout : 0;
+        const target = (reportObj && reportObj.target) || process.env.INPUT_TARGET || "target";
+
+        if (junitFile && reportObj) {
+          fs.mkdirSync(path.dirname(path.resolve(junitFile)), { recursive: true });
+          const cases = [];
+          if (Array.isArray(reportObj.survived_mutants)) {
+            for (const m of reportObj.survived_mutants) {
+              cases.push(
+                `    <testcase classname="${xmlEsc(target)}" name="${xmlEsc(`${m.kind}:${m.fn}:L${m.line} (${m.orig} -> ${m.repl})`)}">` +
+                `<failure message="${xmlEsc(`Survived mutant #${m.id} at line ${m.line}`)}">${xmlEsc(m.repro_hint || "")}</failure></testcase>`
+              );
+            }
+          }
+          const passedCount = Math.max(0, killed + timeout);
+          if (cases.length === 0 || passedCount > 0) {
+            cases.unshift(
+              `    <testcase classname="${xmlEsc(target)}" name="${xmlEsc(`mutation_score_${scoreBps}_bps`)}" />`
+            );
+          }
+          const xml =
+            `<?xml version="1.0" encoding="UTF-8"?>\n` +
+            `<testsuites name="alien-pit" tests="${cases.length}" failures="${survived}">\n` +
+            `  <testsuite name="${xmlEsc(target)}" tests="${cases.length}" failures="${survived}" errors="${exitCode === 1 ? 1 : 0}">\n` +
+            `${cases.join("\n")}\n` +
+            `  </testsuite>\n</testsuites>\n`;
+          fs.writeFileSync(junitFile, xml, "utf8");
+        }
+
+        if (badgeFile && reportObj) {
+          fs.mkdirSync(path.dirname(path.resolve(badgeFile)), { recursive: true });
+          const pct = (scoreBps / 100).toFixed(2) + "%";
+          const label = mode === "run" ? "mutation score" : "alien-pit scan";
+          const value = mode === "run" ? pct : `${total} sites`;
+          const color = mode !== "run" ? "#0969da" : scoreBps >= 8000 ? "#2da44e" : scoreBps >= 6000 ? "#bf8700" : "#cf222e";
+          const lw = Math.max(82, label.length * 6.8 + 16);
+          const rw = Math.max(58, value.length * 6.8 + 16);
+          const tw = Math.round(lw + rw);
+          const svg =
+            `<svg xmlns="http://www.w3.org/2000/svg" width="${tw}" height="20" role="img" aria-label="${xmlEsc(label)}: ${xmlEsc(value)}">` +
+            `<rect width="${Math.round(lw)}" height="20" fill="#555"/>` +
+            `<rect x="${Math.round(lw)}" width="${Math.round(rw)}" height="20" fill="${color}"/>` +
+            `<g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11">` +
+            `<text x="${(lw / 2).toFixed(1)}" y="14">${xmlEsc(label)}</text>` +
+            `<text x="${(lw + rw / 2).toFixed(1)}" y="14">${xmlEsc(value)}</text>` +
+            `</g></svg>\n`;
+          fs.writeFileSync(badgeFile, svg, "utf8");
+        }
+
+        // Emit SARIF 2.1.0 fallback when WASM scan/diff mode did not invoke native --sarif.
+        if (sarifFile && !fs.existsSync(sarifFile) && reportObj && mode !== "run") {
+          fs.mkdirSync(path.dirname(path.resolve(sarifFile)), { recursive: true });
+          const entries = Array.isArray(reportObj.files)
+            ? reportObj.files.flatMap((f) => (f.mutants || []).map((m) => ({ file: f.file, m })))
+            : (reportObj.mutants || []).map((m) => ({ file: target, m }));
+          const sarif = {
+            version: "2.1.0",
+            $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+            runs: [
+              {
+                tool: { driver: { name: "alien-pit", version, rules: [] } },
+                results: entries.map(({ file, m }) => ({
+                  ruleId: `alien-pit/${m.kind}`,
+                  level: "note",
+                  message: { text: `Mutation site: ${m.orig} -> ${m.repl}` },
+                  locations: [
+                    {
+                      physicalLocation: {
+                        artifactLocation: { uri: String(file).replaceAll("\\", "/") },
+                        region: { startLine: Math.max(1, Number(m.line) || 1), startColumn: Math.max(1, Number(m.col) || 1) },
+                      },
+                    },
+                  ],
+                })),
+              },
+            ],
+          };
+          fs.writeFileSync(sarifFile, JSON.stringify(sarif, null, 2) + "\n", "utf8");
+        }
+
+        const sarifExists = Boolean(sarifFile && fs.existsSync(sarifFile));
+        const outputJson = Buffer.byteLength(reportText, "utf8") <= 512 * 1024 ? reportText : reportFile;
+        const delim = "EOF_" + crypto.randomBytes(8).toString("hex");
+        if (ghOut) {
+          fs.appendFileSync(
+            ghOut,
+            `score-bps=${scoreBps}\n` +
+            `survived=${survived}\n` +
+            `exit-code=${exitCode}\n` +
+            `sarif-exists=${sarifExists}\n` +
+            `report-json<<${delim}\n${outputJson}\n${delim}\n`,
+            "utf8"
+          );
+        }
+        console.log(`alien-pit (${mode}): score_bps=${scoreBps}, survived=${survived}, total=${total}, exit_code=${exitCode}`);
+        EOF
+
+    - name: Upload SARIF report
+      if: ${{ always() && inputs.upload-sarif == 'true' && steps.run.outputs.sarif-exists == 'true' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+
+    - name: Enforce fail-closed exit code
+      if: ${{ always() && steps.run.outputs.exit-code != '0' }}
+      shell: bash
+      env:
+        EXIT_CODE: ${{ steps.run.outputs.exit-code }}
+      run: |
+        set -euo pipefail
+        if [ "$EXIT_CODE" = "2" ]; then
+          echo "::error::alien-pit quality gate failed (exit 2)" >&2
+          exit 2
+        fi
+        echo "::error::alien-pit failed closed (exit ${EXIT_CODE:-1})" >&2
+        exit "${EXIT_CODE:-1}"

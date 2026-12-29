@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Repo hygiene (0 .py, 0 host-path leaks, 0 CDNs, sh -n)
+      - name: Repo hygiene (0 .py, 0 host-path leaks, 0 CDNs, 0 innerHTML sinks, sh -n)
         run: |
           set -eu
           sh -n tools/repro.sh
@@ -49,6 +49,27 @@ jobs:
             exit 1
           fi
 
+          node - <<'EOF'
+            const fs = require("node:fs");
+            const html = fs.readFileSync("site/index.html", "utf8");
+            const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
+            const sinkRe = /\.\s*(?:innerHTML|outerHTML)\b|\[\s*["'`](?:innerHTML|outerHTML)["'`]\s*\]|\binsertAdjacentHTML\s*\(|\bdocument\.write(?:ln)?\s*\(/;
+            for (const [idx, s] of scripts.entries()) {
+              const hit = sinkRe.exec(s);
+              if (hit) {
+                console.error(`Found forbidden DOM HTML sink in site/index.html <script #${idx}>: ${hit[0]}`);
+                process.exit(1);
+              }
+            }
+            const attrRe = /\bon[a-z]+\s*=\s*["'][^"']*(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)/i;
+            const attrHit = attrRe.exec(html);
+            if (attrHit) {
+              console.error(`Found forbidden DOM HTML sink in site/index.html event attribute: ${attrHit[0]}`);
+              process.exit(1);
+            }
+            console.log(`DOM SINK CHECK PASS: ${scripts.length} script blocks, 0 innerHTML/outerHTML/write sinks`);
+          EOF
+
           for bot in GPTBot ClaudeBot PerplexityBot; do
             grep -q "User-agent: $bot" site/robots.txt
           done
@@ -61,31 +82,49 @@ jobs:
           cmp -s AGENTS.md site/AGENTS.md
           cmp -s skills/alien-pit/SKILL.md site/SKILL.md
           cmp -s docs/schema/report-v2.schema.json site/schema/report-v2.schema.json
+          cmp -s docs/schema/report-v3.schema.json site/schema/report-v3.schema.json
           cmp -s benchmarks/redteam_hardening_vitals.json site/benchmarks/redteam_hardening_vitals.json
           cmp -s benchmarks/mutation_matrix_24axes.json site/benchmarks/mutation_matrix_24axes.json
+
+      - name: Validate action.yml YAML (zero Python)
+        run: |
+          set -eu
+          ruby -ryaml -e '
+            doc = YAML.safe_load(File.read("action.yml"))
+            abort("action.yml root must be a mapping") unless doc.is_a?(Hash)
+            abort("action.yml missing string name") unless doc["name"].is_a?(String) && !doc["name"].empty?
+            abort("action.yml missing runs mapping") unless doc["runs"].is_a?(Hash)
+            puts "ACTION YAML VALIDATION PASS: keys=#{doc.keys.join(",")}"
+          '
 
       - name: Verify 24-axis benchmark matrix determinism & provenance
         run: node tools/compare_mutation_frameworks.mjs --check
 
       - name: Validate JSON & SARIF artifacts
         run: |
-          node -e '
+          node - <<'EOF'
             const fs = require("node:fs");
-            const files = [
+            const required = [
               "package.json",
+              "server.json",
               "docs/mcp-configs.json",
               "docs/schema/report-v2.schema.json",
+              "docs/schema/report-v3.schema.json",
               "site/.well-known/agent.json",
-              ...fs.readdirSync("benchmarks")
-                .filter((f) => f.endsWith(".json") || f.endsWith(".sarif"))
-                .sort()
-                .map((f) => "benchmarks/" + f),
+              "site/.well-known/mcp.json",
+              "benchmarks/rounds_10_log.json",
+              "benchmarks/self_mutation_pit_core_v2.json",
             ];
+            const benchFiles = fs.readdirSync("benchmarks")
+              .filter((f) => f.endsWith(".json") || f.endsWith(".sarif"))
+              .sort()
+              .map((f) => "benchmarks/" + f);
+            const files = [...new Set([...required, ...benchFiles])];
             for (const f of files) {
               JSON.parse(fs.readFileSync(f, "utf8"));
             }
             console.log(`JSON/SARIF VALIDATION PASS: ${files.length} files`);
-          '
+          EOF
 
       - name: Zero-import WASM suite
         run: |

@@ -1,106 +1,105 @@
 ---
 name: alien-pit
-description: Pure-Alien PITest mutation testing (`v1.1.0`) via Pure-Alien Native Binary MCP (`alien-pit mcp` — 0 Node.js, 0 WASM), Zero-Import WASM MCP (`alien-pit-mcp` / `mcp/server.mjs`), or native CLI (`alien-pit`). Use when auditing test strength on `.aln` modules, killing surviving mutants, gating PR diffs, caching CI runs, emitting HTML/SARIF reports, or ratcheting mutation score baselines.
+description: Pure-Alien PITest mutation testing (`v2.0.0`) with 15 mutator families, equivalent pruning, coverage selection (`NO_COVERAGE`), CI sharding, Merkle incremental history, interactive HTML/JUnit/LCOV/SVG badge/PR comment outputs, 12-tool MCP (Pure-Alien Native Binary `alien-pit mcp` or Zero-Import WASM v3 `alien-pit-mcp`), C-ABI v3 (13 symbols), and native CLI.
 ---
 
-# alien-pit Agent Skill (`v1.1.0`)
+# alien-pit Agent Skill (`v2.0.0`)
 
-Pure-Alien PITest-style mutation testing with **9 mutator families**, content-hash incremental history caching (`--history-file`), self-contained zero-CDN line-by-line HTML reports (`--html`), in-process `{IDS}` Mutant Schemata (`--in-process`), pure-Alien native MCP (`alien-pit mcp`), zero-import WASM inspection (`< 128 KiB`), fail-closed execution, and machine-readable JSON v2 / SARIF 2.1.0 outputs.
+Pure-Alien PITest-style mutation testing with **15 mutator families**, **static equivalent-mutant pruning**, **coverage-based test selection (`NO_COVERAGE`)**, **deterministic CI sharding (`--shard K/N`)**, **dependency-aware Merkle incremental history (`--history-file`)**, **Balanced $O(\log K)$ Mutant Schemata**, **JSON v2/v3 reports** with SHA-256 attestation, **interactive zero-CDN HTML**, **JUnit XML**, **LCOV**, **SVG badge**, **PR comment Markdown**, **SARIF 2.1.0**, **12 MCP tools** (native `alien-pit mcp` and zero-import WASM v3 `116,709 B` / `12` exports), and **C99 C-ABI v3** (`13` symbols).
 
-## 9 Mutator Families & `--kinds` Presets
+## 15 Mutator Families & `--kinds` Presets
 
-| Preset | Included Families |
-|---|---|
-| `fast` | `boundary`, `cond_neg` |
-| `standard` | `boundary`, `cond_neg`, `arith`, `bitwise`, `bool_const`, `branch` (6 core families) |
-| `strong` / `all` | All 9 families: `standard` + `eq_neg`, `const_num`, `return_val` |
+| Preset | Count | Included Families |
+|---|---:|---|
+| `fast` | 2 | `boundary`, `cond_neg` |
+| `standard` | 6 | `boundary`, `cond_neg`, `arith`, `bitwise`, `bool_const`, `branch` |
+| `strong` | 9 | `standard` + `eq_neg`, `const_num`, `return_val` |
+| `all` | 15 | `strong` + `incr_decr`, `negate_arith`, `arg_swap`, `str_const`, `float_const`, `cond_drop` |
 
-New in `v1.1.0`:
-- **`eq_neg`**: `(fx=/=/equal a b)` -> `(not (...))`, and `(not x)` -> `x` (preserving type-narrowing and strict types).
-- **`const_num`**: `0` -> `1`, `1` -> `0`, `-1` -> `0` (automatically skips fixed tuple/vector index positions like `(at tup 0)`).
-- **`return_val`**: `(def/def- fn (...) -> i64/f64/str/bool body)` -> `0` / `0.0` / `""` / `nil` (automatically skips functions with linear `!` params such as `!strbuf`).
+Added in `v2.0.0` (families 10..15, linear-`!` & `t`-shadow safe):
+- **`incr_decr`**: `1 -> 2`, `-1 -> -2`, `2..255 -> n+1`, `-255..-2 -> n-1`.
+- **`negate_arith`**: unary `(fx- x)` / `(- x)` / `(f64- x) -> x`, `(fx- 0 x)` / `(f64- 0.0 x) -> x`.
+- **`arg_swap`**: non-commutative pure binary `(op a b) -> (op b a)` when `a != b` and no `!` ops.
+- **`str_const`**: `"foo" -> ""`, `"" -> "__pit__"` (skips I/O, error, FFI, path, decl, and docstrings).
+- **`float_const`**: `0.0 -> 1.0`, finite non-zero float -> `0.0`.
+- **`cond_drop`**: `(cond (t1 e1) (t2 e2) ...) -> (cond (nil e1) ...)` (skips narrowing & active linear bindings).
 
-## When to Activate
+## 12 MCP Tools (5 Resources, 3 Prompts)
 
-- Measuring or improving test suite strength on Alien (`.aln`) libraries or services.
-- Killing surviving mutants reported in JSON v2, SARIF 2.1.0, or annotated HTML output.
-- Running PR-incremental mutation gates (`--diff-base origin/main`) before merge.
-- Speeding up repeated CI or agentic iterations via `--history-file` incremental cache or `--schemata --in-process` (`{IDS}`).
-- Ranking mutation hotspots across a directory of `.aln` files.
-- Ratcheting mutation scores with `--baseline` and `--max-drop-bps 0`.
+Choose **Pure-Alien Native Binary MCP** (`alien-pit mcp` — 0 Node.js, 0 WASM) or **Zero-Import WASM v3 MCP** (`npx -y @aikitllc/alien-pit` / `node mcp/server.mjs` — Node >= 20, `0` npm deps, `116,709 B` / `46,500 B` gz9 WASM v3, `12` exports, `0` host imports, `0 KiB` reuse delta). Copy-paste configs for Claude Code, Antigravity, Cursor, Codex, and Windsurf live in `docs/mcp-configs.json`.
 
-## MCP Server Choice: Native Binary vs Zero-Import WASM
-
-Choose whichever MCP transport fits the host environment (copy-paste configs for Claude Code, Antigravity, Cursor, Codex, and Windsurf live in `docs/mcp-configs.json`):
-
-| Transport | Launch Command | Runtime Requirements | Best For |
+| MCP Tool | Backend | CLI Fallback | Purpose |
 |---|---|---|---|
-| **Pure-Alien Native Binary MCP** | `alien-pit mcp` (or `./build/alien-pit mcp`) | **0 Node.js, 0 WASM** (compiled native Alien binary) | Local dev / CI containers with `alien-pit` installed; lowest cold start and direct in-process `pit_run` / `pit_scan_dir`. |
-| **Zero-Import WASM MCP** | `npx -y @aikitllc/alien-pit` or `node mcp/server.mjs` | Node.js >= 20 (`< 128 KiB` 0-import WASM, `0 KiB` reuse delta; optional native CLI for `pit_run`/`pit_scan_dir`) | Instant zero-build agent onboarding via `npx`, WASM-only inspection sandboxes, or hosts without a pre-built native binary. |
+| `pit_scan` | WASM v3 / native | `alien-pit scan <file.aln> --json` | Scan source across 15 families (`kinds`, `limit`, `fields`). |
+| `pit_scan_diff` | WASM v3 / native | `alien-pit scan <file.aln> --diff <patch> --json` | Filter mutants to unified diff hunks with `/` suffix boundary guard. |
+| `pit_apply_mutant` | WASM v3 / native | *(use MCP or `schemata`)* | Apply 1-based `mutant_id`, returning exact patched source. |
+| `pit_emit_schemata` | WASM v3 / native | `alien-pit schemata <file.aln>` | Emit 1-compile Balanced $O(\log K)$ Full-Call Mutant Schemata. |
+| `pit_score` | WASM v3 / native | *(reported in JSON v2/v3)* | Compute PITest bps score (0..10000; timeout counts as killed). |
+| `pit_equivalents` | WASM v3 / native | `alien-pit equivalents <file.aln> --json` | Detect provably equivalent mutants with static proof reasons. |
+| `pit_coverage` | WASM v3 / native | `alien-pit instrument <file.aln> --probe-fn <fn>` | Instrument `def`/`def-` bodies with coverage probes (preserves lines). |
+| `pit_triage` | WASM v3 / native | `alien-pit triage <report.json> --limit N` | Rank actionable survivors (`P0=no_coverage`, `P1=core`, `P2=rest`). |
+| `pit_diff_report` | WASM v3 / native | `alien-pit diff-report <prev.json> <curr.json>` | Diff two JSON v2/v3 reports (`score_delta_bps`, `regressed`). |
+| `pit_shard_plan` | WASM v3 / native | `alien-pit run --shard K/N ...` | Compute round-robin CI shard counts and `K/N` plan. |
+| `pit_scan_dir` | CLI / native | `alien-pit scan <dir> --json --top 10` | Rank mutation hotspots recursively across `.aln` files. |
+| `pit_run` | CLI / native | `alien-pit run --json-stdout ...` | Full mutation run with all v2.0.0 gates, cache, and reporters. |
 
-### Tool Map (MCP First, CLI Fallback)
+**MCP Resources (5)**: `alien-pit://llms.txt`, `alien-pit://agents.md`, `alien-pit://skill.md`, `alien-pit://schema/report-v2.json`, `alien-pit://schema/report-v3.json`.
+**MCP Prompts (3)**: `kill-survivors`, `pr-diff-gate`, `coverage-audit`.
 
-| Task | MCP Tool | CLI Fallback |
+## Key `v2.0.0` Workflows
+
+### 1. Equivalent-Mutant Pruning
+Static proof rules automatically prune provably equivalent mutants (e.g. `identity-add-sub-zero`, `self-arg-swap`, `identity-negate-zero`, `dead-branch-const`, `noop-return-val`) before compile/test execution:
+- Inspect directly with `pit_equivalents` (or `alien-pit equivalents <file.aln> --json`).
+- Control during runs with `--prune-equivalents` / `--no-prune-equivalents` (report exposes `equivalent_pruned` and `mutation_score_effective_bps`).
+
+### 2. Inline Suppression Directives (`; pit:ignore*`)
+Always prefer adding a killing test. Suppress **only** provably equivalent sites with anchored comments (prose comments mentioning `pit:ignore` are ignored):
+- `; pit:ignore[boundary] equivalent: caller clamps x >= 0` — single line, scoped family.
+- `; pit:ignore-next-line[const_num] equivalent: sentinel overwritten` — next code line.
+- `; pit:ignore-file[str_const]` — entire file (optionally scoped to `[family,...]`).
+- `; pit:ignore-start[arith]` ... `; pit:ignore-end` — block range suppression.
+- `; pit:ignore-fn helper-name` (or `; pit:ignore-fn[eq_neg] helper-name`) — single function suppression.
+
+### 3. Coverage Selection & `NO_COVERAGE`
+- Instrument every executable `def`/`def-` body with line-preserving probe calls via `pit_coverage` (or `alien-pit instrument <file.aln> --probe-fn pit-cov-hit --out <out.aln> --fns-out <fns.json>`).
+- Pass `--coverage-map cov.json` to `alien-pit run` (or `coverage_map` to `pit_run`). Uncovered mutants are marked `NO_COVERAGE` (`P0` in `pit_triage`) without wasting compile/test time.
+- Gate with `--min-test-strength <bps>` (kill rate over covered viable mutants only) and `--fail-on-no-coverage`.
+
+### 4. Deterministic CI Sharding (`--shard K/N`)
+- Call `pit_shard_plan({ source, shard_total: 4 })` to inspect round-robin counts across shards `0..N-1` (original mutant IDs preserved).
+- Execute matrix jobs with `--shard 0/4`, `--shard 1/4`, `--shard 2/4`, `--shard 3/4` (or `shard: "0/4"` in `pit_run`).
+
+### 5. Merkle Incremental History Cache
+- Content-hash caching (`--history-file <cache.json> --test-file <test.aln>`) combined with dependency-aware Merkle hashing across imported sibling `.aln` files and verbatim function spans.
+- Maintain cache hygiene with `--history-prune` and inspect hit/miss/stale metrics with `--history-stats` (`history_stats` in report v3).
+
+### 6. Reports, Reporters & Schema v3
+Pass `--report-v3` (or `--schema v3`) for the backward-compatible `docs/schema/report-v3.schema.json` envelope (adds `equivalent_pruned`, `no_coverage`, `test_strength_bps`, `mutation_score_effective_bps`, `per_function`, `shard`, `history_stats`, `coverage`, `attestation` SHA-256, `baseline.per_family`, `repro_cmd`, `suggested_assert`, and `pr_comment_md`).
+
+| Flag | `pit_run` Param | Output |
 |---|---|---|
-| Scan single file / snippet | `pit_scan` | `alien-pit scan <file.aln> --json` |
-| Scan unified diff hunks | `pit_scan_diff` | `alien-pit scan <file.aln> --diff <patch> --json` |
-| Preview exact mutant patch | `pit_apply_mutant` | *(use MCP or `schemata`)* |
-| Emit 1-compile schemata | `pit_emit_schemata` | `alien-pit schemata <file.aln>` |
-| Compute bps score / gate | `pit_score` | *(reported in JSON v2)* |
-| Rank directory hotspots | `pit_scan_dir` | `alien-pit scan <dir> --json --top 10` |
-| Execute full mutation run | `pit_run` | `alien-pit run --json-stdout ...` |
+| `--html <out.html>` | `html_out` | Interactive zero-CDN XSS-safe dark HTML report |
+| `--junit <out.xml>` | `junit_out` | JUnit XML report for CI test dashboards |
+| `--lcov <out.info>` | `lcov_out` | LCOV mutation-coverage info file (`DA`/`LF`/`LH`) |
+| `--badge <out.svg>` | `badge_out` | Self-contained SVG mutation score badge |
+| `--pr-comment <out.md>` | `pr_comment_out` | GitHub PR Markdown summary with top-10 survivors |
+| `--sarif <out.sarif>` | `sarif_out` | SARIF 2.1.0 security/quality annotations (15 rules) |
+| `--json <out.json>` / `--json-stdout` | *(automatic)* | Machine-readable JSON v2 or v3 report |
 
-Ensure the Alien compiler is on `PATH` when `--build-cmd` invokes `alien`:
+## Token-Budget & Re-Verify Loop
 
-```sh
-export PATH="$HOME/.cache/alien-src/build:$PATH"
-```
-
-## 7-Step Survivor-Killing Loop
-
-1. **Discover hotspots**: Call `pit_scan_dir({ dir: "lib", top: 10 })` (or `alien-pit scan lib --json --top 10`). Default excludes skip `.git,build,build-cmake,dist,target,node_modules,models,site,web,.cache`.
-2. **Narrow scope first**: Filter to PR delta (`diff_base: "origin/main"` or `pit_scan_diff`), target functions (`fn`), or `kinds: "fast"` (`boundary,cond_neg`) before scaling up to `standard` (6 families) or `strong`/`all` (9 families).
-3. **Run mutation test with cache & reports**: Call `pit_run` with `mode: "parallel-stage"`, `jobs: 8`, `stage_dir: "."`, `kinds: "fast"`, optional `history_file: ".pit-history.json"`, `test_file: "tests/test_target.aln"`, `html_out: "build/pit-report.html"`, `sarif_out`, `min_score_bps`, `baseline`, `max_drop_bps: 0`. Always use `--json-stdout` in CLI mode.
-4. **Read actionable survivors**: Inspect `survived_mutants[]` — specifically `fn`, `line`, `kind`, `orig`, `repl`, `source_line`, and `repro_hint` (`--lines L --kinds K`). Check `by_kind` (all 9 families), `cache_hits`, and `unviable_rate_bps` / `all_unviable`.
-5. **Kill each survivor** (prefer tests over ignores):
-   - Add a focused unit test exercising the exact boundary, negated predicate, equality/constant, return value, or branch.
-   - Only if the mutant is provably equivalent, add a narrowly scoped inline ignore with a reason (see below).
-6. **Re-verify in seconds via `repro_hint` (and `--history-file`)**: Re-run `pit_run` passing only `lines` and `kinds` from `survived_mutants[].repro_hint` (filter-stable even when mutant IDs shift). Unchanged mutants hit `--history-file` with `0 ms` re-execution.
-7. **Ratchet the baseline**: Once green, write the full-scope report via `--json .pit-baseline.json` and enforce `--baseline .pit-baseline.json --max-drop-bps 0`.
-
-## Incremental Cache, HTML Report & In-Process Schemata (`v1.1.0`)
-
-- **Content-hash incremental cache (`--history-file <path>`, `--test-file <path>`)**: Hashes each mutant's site + replacement + `build_cmd` + `test_cmd` (+ test file contents when `--test-file` is passed) with dual 32-bit FNV-1a (`16`-hex-char key). Warm runs skip unchanged mutants (`cache_hits` reported) and automatically invalidate on any source or test edit.
-- **Annotated HTML report (`--html <out.html>`)**: Zero-CDN dark-mode HTML with strict XSS escaping, KPI cards (incl. Cache Hits & Baseline Delta), 9-family `by_kind` table, and line-by-line killed/survived/untouched source highlighting with inline survivor badges and `repro_hint`.
-- **In-process Schemata (`--schemata --in-process`)**: When `--test-cmd` contains `{IDS}`, `alien-pit` compiles once per wave and launches **one** process with comma-separated wave IDs (`1,2,3,...`), parsing `__PIT_RES__:<id>:<rc>:<ms>` lines from stdout (validating baseline `0` first).
-
-## Token-Budget Discipline
-
-- **Project fields on scans**: Pass `fields: ["id", "line", "kind", "fn", "orig", "repl"]` and `limit: 25` to `pit_scan` / `pit_scan_diff` instead of pulling full byte-offset arrays.
-- **Tiered family escalation**: Start with `kinds: "fast"` (`boundary,cond_neg`), expand to `standard` (6 core families), then `strong`/`all` (all 9 families including `eq_neg`, `const_num`, `return_val`).
-- **Scope to PR diffs & reuse history cache**: Combine `diff_base: "origin/main"` with `history_file` so unchanged code consumes zero compile/test budget.
-- **Re-verify with `repro_hint`**: Never re-run a 100-mutant suite to verify 1 new test; target `--lines L --kinds K` first, then run the full gate once at the end.
-- **Use `--json-stdout`**: Suppresses progress chatter and emits pure RFC 8259 JSON v2 conforming to `docs/schema/report-v2.schema.json`.
-
-## Inline Suppression Discipline (`; pit:ignore`)
-
-Always prefer adding a test. Suppress **only** provably equivalent mutants using the narrowest family tag and an explicit justification:
-
-- `; pit:ignore[boundary] equivalent: caller clamps x >= 0` — suppresses only `boundary` on the same line.
-- `; pit:ignore-next-line[const_num] equivalent: sentinel init overwritten before read` — suppresses only `const_num` on the next code line.
-- `; pit:ignore[eq_neg,return_val] equivalent: dead defensive guard` — multi-family scoped ignore across any of the 9 family names.
-- Avoid unscoped `; pit:ignore` / `; @pit-ignore` unless every family on that line is demonstrably equivalent.
+1. Rank hotspots with `pit_scan_dir({ dir: "lib", top: 10 })`.
+2. Scope to PR diff (`pit_scan_diff`, `diff_base: "origin/main"`, optional `diff_expand_callers: 1|2`), and pass `fields: ["id","line","kind","fn","orig","repl"]` + `limit: 25` to avoid dumping full offsets.
+3. Check `pit_equivalents` and `pit_coverage` first; eliminate `NO_COVERAGE` blind spots before heavy runs.
+4. Run `pit_run` with `mode: "parallel-stage"`, `jobs: 8`, `stage_dir: "."`, `kinds: "fast"` -> `standard` -> `strong` -> `all`, plus `history_file`, `report_v3: true`.
+5. Call `pit_triage` to prioritize `P0` (`no_coverage`), then `P1` (`cond_neg`/`boundary`/`eq_neg`/`return_val`/`branch`), then `P2`.
+6. Fix survivors with targeted tests, re-verify in seconds using `repro_hint` (`--lines L --kinds K`), diff against prior report via `pit_diff_report`, and ratchet with `--baseline <prev.json> --max-drop-bps 0`.
 
 ## Exit Code Contract (`0` / `1` / `2`)
 
-| Exit Code | Meaning | Action |
-|---:|---|---|
-| **`0`** | Pass (`meets_threshold && baseline_ok && !all_unviable`) | Safe to proceed / ratchet baseline. |
-| **`1`** | Fail-closed error (bad args, missing path, invalid `--baseline`, `--test-file`, or `--diff-base`, baseline build/test failed) | Fix command, target, or baseline test before mutating. |
-| **`2`** | Quality gate failed (`score_bps < threshold_bps`, baseline drop `> max_drop_bps`, or `all_unviable: true`) | Parse JSON v2 `survived_mutants[]` (or fix `--build-cmd` if `all_unviable: true`). |
-
-## Execution Mode Quick Pick
-
-- **`parallel-stage`** (`--jobs N --stage-dir .`): Default for pure `--caps none` modules; zero source edits, never modifies live `--target`.
-- **`schemata`** (`--schemata --id-expr "(pit-active-id)" --jobs N`): `1–3` compiles total when the test harness reads `ALIEN_PIT_ID` / `{ID}`; add `--in-process` with `{IDS}` for 1 process launch per wave. Auto-verifies `ID=0` per wave and falls back cleanly on error.
-- **`patch`** (`--jobs 1`): Best for `1–3` mutant `repro_hint` spot checks; auto-restores `--target` byte-for-byte.
+| Exit Code | Meaning |
+|---:|---|
+| **`0`** | Pass (`meets_threshold && baseline_ok && !all_unviable`) |
+| **`1`** | Fail-closed error (invalid args, missing file/dir, bad baseline/diff-base/test-file/coverage-map/shard, baseline build/test failure) |
+| **`2`** | Quality gate failure (`score_bps < min_score`, `min_family_score`, `min_test_strength`, `max_survivors`, `fail_on_no_coverage`, baseline drop `> max_drop_bps`, or `all_unviable: true`) |

@@ -1,13 +1,24 @@
 {
-  "$comment": "Copy-paste MCP client configurations for @aikitllc/alien-pit v1.1.0 (stdio JSON-RPC 2.0). Includes BOTH Pure-Alien Native Binary MCP (`alien-pit mcp` — 0 Node.js, 0 WASM) AND Zero-Import WASM MCP (`npx -y @aikitllc/alien-pit` / `node mcp/server.mjs`, zero runtime deps).",
+  "$comment": "Copy-paste MCP client configurations for @aikitllc/alien-pit v2.0.0 (stdio JSON-RPC 2.0). Includes BOTH Pure-Alien Native Binary MCP (`alien-pit mcp` — 0 Node.js, 0 WASM) AND Zero-Import WASM MCP (`npx -y @aikitllc/alien-pit` / `node mcp/server.mjs`, 12 tools, 5 resources, 3 prompts, 15 families, WASM v3 116,709 B / 12 exports, C-ABI v3 13 symbols, zero runtime deps).",
+  "version": "2.0.0",
+  "counts": {
+    "tools": 12,
+    "resources": 5,
+    "prompts": 3,
+    "mutator_families": 15,
+    "wasm_exports": 12,
+    "wasm_raw_bytes": 116709,
+    "wasm_gzip9_bytes": 46500,
+    "cabi_symbols": 13
+  },
   "transports": {
     "native_binary": {
-      "description": "Pure-Alien native binary MCP (`alien-pit mcp`) — 0 Node.js, 0 WASM, direct in-process scan & run.",
+      "description": "Pure-Alien native binary MCP (`alien-pit mcp`) — 0 Node.js, 0 WASM, direct in-process scan, equivalents, coverage, triage, diff, shard & run (12 tools).",
       "command": "alien-pit",
       "args": ["mcp"]
     },
     "wasm_mcp": {
-      "description": "Zero-Import WASM MCP (`npx -y @aikitllc/alien-pit` / `node mcp/server.mjs`) — <128 KiB 0-import WASM + optional native CLI.",
+      "description": "Zero-Import WASM MCP (`npx -y @aikitllc/alien-pit` / `node mcp/server.mjs`) — 116,709 B 0-import WASM v3 (12 exports, 0 KiB reuse delta) + optional native CLI (12 tools, 5 resources, 3 prompts).",
       "command": "npx",
       "args": ["-y", "@aikitllc/alien-pit"]
     }

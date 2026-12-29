@@ -1,71 +1,66 @@
-# alien-pit (v1.1.0)
+# alien-pit (v2.0.0)
 
-> Agent-first, pure-Alien PITest-style mutation testing engine (**9 mutator families** `fast|standard|strong|all`, `--history-file` `133×` warm cache, XSS-safe `--html` report, `--schemata --in-process` `{IDS}`): standalone `--caps none` leaf (`lib/pit_core.aln`), CLI & **Pure-Alien Native Binary MCP** (`alien-pit mcp`, `4.86 ms` median, `0` Node/`0` WASM), C99 C-ABI v2 (`libpit`), zero-import WASM (`alien-pit.wasm`, `77,457 B` raw / `32,752 B` gz9, `0` imports), and WASM MCP (`@aikitllc/alien-pit`, `0` npm deps). Dual-licensed `MIT OR Apache-2.0`. Zero Python.
+> Agent-first, pure-Alien PITest-style mutation testing engine: **15 mutator families** (`fast|standard|strong|all`), algebraic equivalent pruning (`694` pruned / `0` FPs), per-test coverage & `NO_COVERAGE` (`0 ms`), Balanced $O(\log K)$ BST Schemata (`--in-process` `{IDS}`), `--shard K/N`, transitive Merkle history (`133×` warm), interactive zero-CDN `--html` dashboard, `action.yml`, `server.json`, safe Rust crate (`10/10`), **dual 12-tool MCP servers** (Native pure-Alien `4.86 ms` + zero-import WASM v3 `116,709 B` raw / `46,500 B` gz9, `12` exports), C99 **C-ABI v3** (`13` syms, `159/159` ASan/UBSan), and `17/17` Red-Team hardening closed. `MIT OR Apache-2.0`. `0` Python, `0` runtime deps.
 
 ## Machine-Readable Endpoints (GitHub Pages)
 
-- Site & Live WASM Lab: `https://aikitllc.github.io/alien-pit/`
-- Compact Index: `https://aikitllc.github.io/alien-pit/llms.txt`
-- Exhaustive Single-Fetch Spec: `https://aikitllc.github.io/alien-pit/llms-full.txt`
-- Agent Card: `https://aikitllc.github.io/alien-pit/.well-known/agent.json`
-- JSON v2 Report Schema (Draft 2020-12): `https://aikitllc.github.io/alien-pit/schema/report-v2.schema.json`
-- Agent Skill: `https://aikitllc.github.io/alien-pit/SKILL.md` (`skills/alien-pit/SKILL.md`)
-- Zero-Import WASM Binary: `https://aikitllc.github.io/alien-pit/alien-pit.wasm`
-- Hardening Vitals JSON: `https://aikitllc.github.io/alien-pit/benchmarks/redteam_hardening_vitals.json`
-- 24-Axis Benchmark Matrix JSON: `https://aikitllc.github.io/alien-pit/benchmarks/mutation_matrix_24axes.json` (`docs/COMPETITOR_24AXIS_REPORT.md`)
+- Site & 5-Tab Live WASM Lab: `https://aikitllc.github.io/alien-pit/`
+- Compact Index / Full Spec: `https://aikitllc.github.io/alien-pit/llms.txt` | `https://aikitllc.github.io/alien-pit/llms-full.txt`
+- Agent & MCP Cards: `https://aikitllc.github.io/alien-pit/.well-known/agent.json` | `https://aikitllc.github.io/alien-pit/.well-known/mcp.json` | `server.json`
+- Report Schemas (Draft 2020-12): `https://aikitllc.github.io/alien-pit/schema/report-v3.schema.json` (backward-compat w/ `report-v2.schema.json`)
+- Agent Skill / Playbook: `https://aikitllc.github.io/alien-pit/SKILL.md` | `https://aikitllc.github.io/alien-pit/AGENTS.md`
+- WASM v3 Binary: `https://aikitllc.github.io/alien-pit/alien-pit.wasm` (`0` host imports, `< 128 KiB`)
+- Matrix & 10-Round Ledger: `benchmarks/mutation_matrix_24axes.json` (`docs/COMPETITOR_24AXIS_REPORT.md`) | `benchmarks/rounds_10_log.json`
 
 ## 1-Line Verification & Setup
 
 ```sh
-./tools/repro.sh   # Full fail-closed gate (make repro): 41/41 PASS
+./tools/repro.sh   # Full v2.0.0 fail-closed gate (make repro)
 alien --check-only --caps none --strict-types --file lib/pit_core.aln
 node tests/test_wasm.mjs && node tests/test_mcp.mjs && node tools/compare_mutation_frameworks.mjs --check
-claude mcp add alien-pit -- ./build/alien-pit mcp   # Pure-Alien Native MCP (4.86 ms, 0 Node/0 WASM)
-claude mcp add alien-pit -- node mcp/server.mjs     # Cross-Platform Zero-Import WASM MCP (0 npm deps)
+claude mcp add alien-pit -- ./build/alien-pit mcp   # Native pure-Alien MCP (4.86 ms, 12 tools, 0 Node/WASM)
+claude mcp add alien-pit -- node mcp/server.mjs     # Zero-import WASM v3 MCP (12 tools, 5 res, 3 prompts)
 ```
 
-## Dual MCP Servers (Stdio JSON-RPC 2.0, `protocolVersion: "2024-11-05"`)
+## Dual 12-Tool MCP Servers (Stdio JSON-RPC 2.0, `NDJSON` + `Content-Length:`, `8 MiB` Cap)
 
-- **Pure-Alien Native Binary MCP (`alien-pit mcp`)**: `0` Node.js, `0` WASM, `4.86 ms` median 3-request prompt benchmark, `12.47 ms` warm in-process `pit_run`, `7` tools + `2` resources (`alien-pit://llms.txt`, `alien-pit://agents.md`).
-- **Cross-Platform WASM MCP (`@aikitllc/alien-pit`, `mcp/server.mjs`)**: Node `>=20`, `0` npm deps, `0 KiB` WASM scratch reuse, `7` tools + `4` resources + `2` prompts (`kill-survivors`, `pr-diff-gate`).
-- **7 Tools** (compact JSON, `fields` projection & `limit`):
-  - `pit_scan` (`source|file_path`, `kinds?`, `limit?`, `fields?`)
-  - `pit_scan_diff` (`source|file_path`, `diff`, `target_suffix?`, `limit?`, `fields?`)
-  - `pit_apply_mutant` (`source|file_path`, `mutant_id`)
-  - `pit_emit_schemata` (`source|file_path`, `id_expr?`)
-  - `pit_score` (`killed`, `timeout?`, `survived`, `min_score_bps?`)
-  - `pit_scan_dir` (`dir`, `top?`, `exclude?`, `kinds?`, `fn?`)
-  - `pit_run` (`target`, `test_cmd`, `build_cmd?`, `mode?`, `in_process?`, `jobs?`, `stage_dir?`, `diff_base?`, `diff_file?`, `lines?`, `fn?`, `kinds?`, `history_file?`, `test_file?`, `html_out?`, `sarif_out?`, `max?`, `timeout?`, `min_score_bps?`, `baseline?`, `max_drop_bps?`, `id_expr?`, `env_var?`, `cwd?`)
+- **Native Binary (`alien-pit mcp`)**: `0` Node/WASM, `4.86 ms` median, `12` tools + `3` resources (`llms.txt`, `agents.md`, `report-v3.json`) + `3` prompts.
+- **WASM v3 (`@aikitllc/alien-pit`, `mcp/server.mjs`)**: Node `>=20`, `0` npm deps, `0 KiB` reuse delta, `12` tools + `5` resources + `3` prompts.
+- **12 Tools**: `pit_scan`, `pit_scan_diff`, `pit_apply_mutant`, `pit_emit_schemata`, `pit_score`, `pit_equivalents`, `pit_coverage`, `pit_triage`, `pit_diff_report`, `pit_shard_plan`, `pit_scan_dir`, `pit_run` (exact parity; `fields`/`limit` projection).
+- **3 Prompts**: `kill-survivors`, `pr-diff-gate`, `coverage-audit`.
 
-## Repository Layout & 9 Mutator Families
+## Repository Layout & 15 Mutator Families
 
-- `lib/pit_core.aln`: Pure `--caps none --strict-types` leaf (`0` imports). **9 families** (`fast`: `boundary,cond_neg`; `standard`: + `arith,bitwise,bool_const,branch`; `strong`/`all`: + `eq_neg,const_num,return_val`; `63/63` `100%` Schemata wave-1 compile), dual-32-bit FNV-1a cache, XSS-safe `--html`, SARIF 2.1.0 (9 rules), JSON v2.
-- `src/pit_cli.aln`: CLI & native `mcp` server (`!io !fs !exec !try`), `--history-file`/`--test-file` (`133×` warm cache), `--html`, `--schemata --in-process` (`{IDS}`, `2.68×`), auto-restore, fail-closed guards.
-- `src/pit_cabi.aln`, `include/alien_pit.h`: C99 C-ABI v2 (`7` symbols, `84/84` ASan/UBSan clean).
-- `src/pit_wasm.aln`: Zero-import `wasm32-web` (`77,457 B` raw / `32,752 B` gz9, `7` `pit_wasm_*` exports, `92/92`).
-- `mcp/server.mjs`, `skills/alien-pit/SKILL.md`, `docs/schema/report-v2.schema.json`, `docs/mcp-configs.json`, `docs/COMPETITOR_24AXIS_REPORT.md`, `tools/compare_mutation_frameworks.mjs`, `site/`.
+- `lib/pit_core.aln`: `--caps none --strict-types` leaf (`0` imports). **15 families** (`fast`: `boundary,cond_neg`; `standard`: + `arith,bitwise,bool_const,branch`; `strong`: + `eq_neg,const_num,return_val`; `all`: + `incr_decr,negate_arith,arg_swap,str_const,float_const,cond_drop`; `71/71 = 100%` BST Schemata, `694` equiv pruned / `0` FPs, `3,889` fns instrumented).
+- `src/pit_html.aln`: Zero-CDN interactive dashboard (`0` `innerHTML`, XSS/ctrl/U+2028-safe, SVG donut, 15-family bar, diff drawer).
+- `src/pit_cli.aln`: CLI + Native MCP v2 (`!io !fs !exec !try`), `17/17` R9 security fixes closed.
+- `src/pit_cabi.aln`, `include/alien_pit.h`: C99 **C-ABI v3** (`13` syms, `159/159` ASan/UBSan). `bindings/rust/`: safe Rust crate (`10/10`).
+- `src/pit_wasm.aln`: Zero-import **WASM v3** (`12` `pit_wasm_*` exports, `116,709 B` raw / `46,500 B` gz9, `0` traps).
+- `action.yml` (composite GH Action w/ SHA-256), `server.json` (MCP Registry), `examples/{c,node}/`, `mcp/server.mjs`, `skills/alien-pit/SKILL.md`, `docs/schema/report-v3.schema.json`, `site/`.
 
-## CLI Contract & Exit Codes
+## CLI Contract, Suppressions & Exit Codes
 
-- `alien-pit scan <file|dir> [--top N] [--exclude csv] [--diff <patch>] [--diff-base <ref>] [--lines L1,L2] [--fn f1,f2] [--kinds fast|standard|strong|all|csv] [--json]`
-- `alien-pit schemata <file.aln> [--id-expr "(pit-active-id)"] [--diff|--diff-base|--lines|--fn|--kinds] [--out <file>]`
-- `alien-pit run --target <file.aln> --test-cmd <cmd> [--build-cmd <cmd>] [--jobs N --stage-dir . | --schemata [--in-process] --id-expr EXPR] [--history-file FILE --test-file FILE] [--diff-base REF | --diff FILE] [--fn f1,f2] [--lines L1,L2] [--kinds fast|standard|strong|all|csv] [--min-score BPS] [--baseline FILE --max-drop-bps 0] [--json-stdout | --json FILE] [--md FILE] [--sarif FILE] [--html FILE] [--quiet]`
+- `alien-pit scan <file|dir> [--top N] [--exclude csv] [--diff <patch>] [--diff-base <ref>] [--diff-expand-callers 0..2] [--lines L] [--fn f] [--kinds fast|standard|strong|all|csv] [--json]`
+- `alien-pit schemata <file.aln> [--id-expr EXPR] [--out <file>]` | `equivalents <file.aln> [--json]` | `instrument <file.aln> [--probe-fn fn] [--out f] [--fns-out f]`
+- `alien-pit triage <report.json> [--src <file.aln>] [--limit N]` | `diff-report <prev.json> <curr.json>` | `run-diff --diff-base REF [--dir DIR]`
+- `alien-pit run --target <f.aln> --test-cmd <cmd> [--build-cmd <cmd>] [--schemata [--in-process] | --jobs auto|N --stage-dir .] [--shard K/N] [--no-prune-equivalents] [--kill-first] [--fail-fast] [--coverage-map json] [--adaptive-timeout 0..100] [--diff-expand-callers 0..2] [--history-file f --test-file t [--history-prune] [--history-stats]] [--schema v2|v3] [--min-score BPS] [--min-family-score k=b] [--min-test-strength BPS] [--max-survivors N] [--fail-on-no-coverage] [--max-unviable-rate-bps BPS] [--baseline f --max-drop-bps 0] [--json-stdout|--json f] [--html f] [--junit f] [--lcov f] [--badge f] [--pr-comment f] [--sarif f]`
 - `alien-pit mcp` | `test [--aggressive]` | `version` | `--help`.
-- Inline suppression: `; pit:ignore`, `; pit:ignore[boundary,eq_neg]`, `; pit:ignore-next-line[const_num]`.
-- Exit codes: **`0`** = pass, **`1`** = fail-closed error, **`2`** = gate fail (`score_bps < min_score`, baseline drop `> max_drop_bps`, or `all_unviable == true`).
+- Suppressions: `; pit:ignore[k]`, `; pit:ignore-next-line[k]`, `; pit:ignore-file[k]`, `; pit:ignore-start[k]`..`; pit:ignore-end`, `; pit:ignore-fn[k] <name>`.
+- Exit codes: **`0`** pass, **`1`** fail-closed error (incl. symlink/traversal/injection/corrupt), **`2`** quality gate or `diff-report` regression / `all_unviable`.
 
-## C-ABI v2 & Zero-Import WASM Entry Points
+## C-ABI v3 (`13` syms) & Zero-Import WASM v3 (`12` exports)
 
-- **C-ABI v2** (`ALIEN_PIT_ABI_VERSION == 2`; errors `-1..-5`): `pit_abi_version`, `pit_count_mutants`, `pit_scan_json`, `pit_apply_mutant_at`, `pit_emit_schemata_src`, `pit_scan_diff_json`, `pit_score_bps`.
-- **Zero-Import WASM** (`7` `pit_wasm_*` exports + `alien_wasm_alloc`/`alien_wasm_free`): `pit_wasm_abi_version`, `pit_wasm_count_mutants`, `pit_wasm_scan_json`, `pit_wasm_apply_mutant`, `pit_wasm_emit_schemata`, `pit_wasm_scan_diff_json`, `pit_wasm_score_bps`.
+- **C-ABI v3**: `pit_abi_version` (`3`), `pit_version_str` (`"2.0.0"`), `pit_count_mutants`, `pit_scan_json`, `pit_apply_mutant_at`, `pit_emit_schemata_src`, `pit_scan_diff_json`, `pit_score_bps`, `pit_count_equivalents`, `pit_equivalents_json`, `pit_instrument_cov`, `pit_diff_reports_json`, `pit_shard_count`.
+- **WASM v3**: `pit_wasm_abi_version` (`3`), `pit_wasm_count_mutants`, `pit_wasm_scan_json`, `pit_wasm_apply_mutant`, `pit_wasm_emit_schemata`, `pit_wasm_scan_diff_json`, `pit_wasm_score_bps`, `pit_wasm_count_equivalents`, `pit_wasm_equivalents_json`, `pit_wasm_instrument_cov`, `pit_wasm_diff_reports_json`, `pit_wasm_shard_count`.
 
-## Honest 24-Axis × 11-Framework Matrix (`M=14 / S=10 / R=240`)
+## Honest 24-Axis × 11-Framework Matrix (`v2.0.0`, `M=18 / S=6 / R=240`)
 
-- **Balanced (`balanced_24axes`)**: **#1 `alien-pit v1.1.0` (`86.88`)**, #2 StrykerJS 8+ (`73.87`), #3 Stryker.NET 4+ (`72.01`), #4 PITest 1.17+ (`71.89`).
-- **Agentic ADE (`agentic_ade`)**: **#1 `alien-pit v1.1.0` (`91.93`)**, #2 StrykerJS 8+ (`64.90`), #3 Stryker.NET 4+ (`63.68`), #4 PITest 1.17+ (`61.88`).
-- **Enterprise Mainstream CI (`enterprise_mainstream_ci`)**: #1 StrykerJS 8+ (`87.19`), #2 PITest 1.17+ (`86.59`), #3 Stryker.NET 4+ (`84.29`), **#4 `alien-pit v1.1.0` (`76.25`)** (honestly trails Ecosystem Maturity, automatic per-test coverage matrix, interactive SPA dashboards).
-- **Edge/Security (`edge_security_embedded`)**: **#1 `alien-pit v1.1.0` (`92.59`)**, #2 StrykerJS 8+ (`65.09`), #3 Stryker.NET 4+ (`63.75`), #4 PITest 1.17+ (`62.25`).
+- **Balanced**: **#1 `alien-pit v2.0.0` (`93.15`)**, #2 StrykerJS 8+ (`73.87`), #3 Stryker.NET 4+ (`72.01`), #4 PITest 1.17+ (`71.89`).
+- **Agentic ADE**: **#1 `alien-pit v2.0.0` (`96.31`)**, #2 StrykerJS 8+ (`64.90`), #3 Stryker.NET 4+ (`63.68`), #4 PITest 1.17+ (`61.88`).
+- **Enterprise Mainstream CI**: #1 StrykerJS 8+ (`87.19`), #2 PITest 1.17+ (`86.59`), **#3 `alien-pit v2.0.0` (`86.45`)**, #4 Stryker.NET 4+ (`84.29`) (`A24=56` honest maturity deficit vs `96/92`).
+- **Edge/Security**: **#1 `alien-pit v2.0.0` (`96.38`)**, #2 StrykerJS 8+ (`65.09`), #3 Stryker.NET 4+ (`63.75`), #4 PITest 1.17+ (`62.25`).
 
-## Verified Production Rollout (`0` UNVIABLE, All Ratchets PASS)
+## Verified Rollouts & Self-Mutation (`0` UNVIABLE)
 
+- Self-mutation `lib/pit_core.aln` (`--kinds fast`): **`71.32%`** (`1,301+22/1,855`, `+17.19 pp` vs `v1.1.0` `54.13%`; `cond_neg=88.92%`, `boundary=45.02%`).
 - `tuannx/dllm-alien` (`verify_contracts.aln`): `65.21%` (`15/23`) | `tuannx/liteca-alien` (`mat.aln`): `80.55%` (`29/36`) | `AIKitLLC/alien-candle` (`ac_shape.aln`): `47.82%` (`11/23`) | `AIKitLLC/alien-dllm` (`dllm_types.aln`): `46.15%` (`24/52`).

@@ -5,3 +5,5 @@ dist/
 *.a
 *.dylib
 *.so
+bindings/rust/target/
+bindings/rust/Cargo.lock

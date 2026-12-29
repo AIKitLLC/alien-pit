@@ -1,10 +1,13 @@
 {
   "name": "@aikitllc/alien-pit",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "type": "module",
   "license": "MIT OR Apache-2.0",
-  "description": "Agent-first pure-Alien PITest mutation testing engine, zero-import WASM runtime, and MCP server",
-  "repository": "https://github.com/AIKitLLC/alien-pit",
+  "description": "Agent-first pure-Alien PITest mutation testing engine (15 families), C-ABI v3, zero-import WASM v3 runtime, and 12-tool MCP server",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AIKitLLC/alien-pit"
+  },
   "homepage": "https://aikitllc.github.io/alien-pit/",
   "keywords": [
     "mutation-testing",

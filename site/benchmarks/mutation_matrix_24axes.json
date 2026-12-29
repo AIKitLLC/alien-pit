@@ -1,10 +1,10 @@
 {
-  "schema_version": "1.1.0",
-  "matrix_id": "alien-pit-24axis-competitor-matrix-v1.1.0",
+  "schema_version": "2.0.0",
+  "matrix_id": "alien-pit-24axis-competitor-matrix-v2.0.0",
   "subject": {
     "id": "alien_pit",
-    "name": "alien-pit v1.1.0",
-    "version": "1.1.0",
+    "name": "alien-pit v2.0.0",
+    "version": "2.0.0",
     "language": "Alien",
     "category": "mutation_testing"
   },
@@ -21,14 +21,14 @@
     "R": "Publicly documented competitor capability (external official docs/manuals/release notes — NOT a local competitor benchmark run)."
   },
   "provenance_counts": {
-    "M": 14,
-    "S": 10,
+    "M": 18,
+    "S": 6,
     "R": 240,
     "total_cells": 264,
     "by_tool": {
       "alien_pit": {
-        "M": 14,
-        "S": 10,
+        "M": 18,
+        "S": 6,
         "R": 0,
         "total": 24
       },
@@ -98,9 +98,11 @@
     "source_files": [
       "benchmarks/redteam_hardening_vitals.json",
       "benchmarks/self_mutation_pit_core.json",
-      "benchmarks/dllm_hotspot_scan.json"
+      "benchmarks/self_mutation_pit_core_v2.json",
+      "benchmarks/dllm_hotspot_scan.json",
+      "benchmarks/rounds_10_log.json"
     ],
-    "v1_1_mutator_families": [
+    "v2_0_mutator_families": [
       "boundary",
       "cond_neg",
       "arith",
@@ -109,35 +111,64 @@
       "branch",
       "eq_neg",
       "const_num",
-      "return_val"
+      "return_val",
+      "incr_decr",
+      "negate_arith",
+      "arg_swap",
+      "str_const",
+      "float_const",
+      "cond_drop"
     ],
-    "corpus_63_files_schemata_v1_1": {
-      "passed": 63,
+    "corpus_71_files_schemata_v2_0": {
+      "passed": 71,
       "failed": 0,
-      "total": 63,
+      "total": 71,
       "pass_rate_pct": 100,
       "breakdown": {
         "alien_pit": "4/4",
         "dllm_alien": "23/23",
-        "alien_candle_lib": "33/33",
-        "alien_candle_src": "3/3"
+        "alien_candle": "44/44"
       },
-      "v1_1_9family_total_mutants": 43346,
-      "v1_1_isolated_new_family_compiles_passed": 252,
-      "v1_1_isolated_new_family_compiles_total": 252,
-      "v1_1_by_kind_counts": {
-        "boundary": 4849,
-        "cond_neg": 6460,
-        "arith": 7306,
-        "bitwise": 986,
-        "bool_const": 1081,
-        "branch": 6572,
-        "eq_neg": 3701,
-        "const_num": 10693,
-        "return_val": 1698
+      "matrix_compiles_passed": 497,
+      "matrix_compiles_total": 497,
+      "r1_total_sites": 71366,
+      "r3_bst_total_sites": 73971,
+      "r3_bst_dispatch_nodes": 2548,
+      "r1_by_kind_counts": {
+        "boundary": 4567,
+        "cond_neg": 6378,
+        "arith": 6570,
+        "bitwise": 872,
+        "bool_const": 1007,
+        "branch": 6058,
+        "eq_neg": 4012,
+        "const_num": 10360,
+        "return_val": 1864,
+        "incr_decr": 11889,
+        "negate_arith": 61,
+        "arg_swap": 6485,
+        "str_const": 5658,
+        "float_const": 3455,
+        "cond_drop": 2130
       }
     },
-    "self_mutation_pit_core": {
+    "equivalent_pruning_2195_files": {
+      "files_scanned": 2195,
+      "sites_scanned": 2774099,
+      "pruned_total": 694,
+      "false_positives": 0,
+      "breakdown": {
+        "identity_add_sub_zero": 693,
+        "identity_mul_div_one": 1
+      }
+    },
+    "coverage_instrumentation_71_files": {
+      "passed": 71,
+      "total": 71,
+      "failed": 0,
+      "functions_instrumented": 3889
+    },
+    "self_mutation_pit_core_v1_baseline": {
       "target": "lib/pit_core.aln",
       "total": 702,
       "killed": 370,
@@ -147,6 +178,23 @@
       "score_bps": 5413,
       "mutation_score_pct": 54.13,
       "elapsed_ms": 137795
+    },
+    "self_mutation_pit_core_v2": {
+      "target": "lib/pit_core.aln",
+      "total": 1855,
+      "killed": 1301,
+      "timeout": 22,
+      "survived": 532,
+      "unviable": 0,
+      "equivalent_pruned": 0,
+      "no_coverage": 0,
+      "score_bps": 7132,
+      "test_strength_bps": 7132,
+      "mutation_score_pct": 71.32,
+      "elapsed_ms": 422440,
+      "boundary_pct": 45.02,
+      "cond_neg_pct": 88.92,
+      "attestation_sha256": "7a91422a8a6349166bc45617760c46e8832fb113bed7c0a29945c585e2713b09"
     },
     "dllm_hotspot_scan": {
       "root": "src/dllm",
@@ -186,59 +234,48 @@
       "speedup_vs_sequential_x": 2.88,
       "speedup_vs_unexcluded_staging_x": 1.9
     },
-    "alien_candle_ac_shape_full": {
-      "total": 73,
-      "unviable": 0,
-      "score_bps": 5479,
-      "elapsed_ms": 25853
+    "scale_benchmarks_r4_r9": {
+      "parens_d50000_ms": 12.67,
+      "synthetic_10k_lines_20k_sites_ms": 21.89,
+      "real_2x_pit_core_613kb_ms": 37.99,
+      "diff_16k_lines_ms": 0.87,
+      "filter_10k_x_16k_ms": 2.34,
+      "html_2000_mutants_ms": 31,
+      "mcp_9mib_reject_min_ms": 13.6,
+      "mcp_9mib_reject_med_ms": 27.9,
+      "mcp_9mib_reject_before_r9_ms": 1096.5
     },
-    "complexity_and_stack_safety": {
-      "nested_if_D8000": {
-        "before_ms": 3544.3,
-        "after_ms": 8,
-        "speedup_x": 443
-      },
-      "pure_parens_D40000": {
-        "before_ms": ">15000 (TIMEOUT)",
-        "after_ms": 12,
-        "speedup_x": ">1250"
-      },
-      "wasm_pure_parens": {
-        "before": "RuntimeError: unreachable trap at D=500",
-        "after_D500_ms": 2.66,
-        "after_D5000_ms": 12.34,
-        "after_D20000_ms": 30.63,
-        "traps": 0
-      },
-      "unified_diff_L8000": {
-        "before_ms": 318.6,
-        "after_ms": 4,
-        "speedup_x": 79.65
-      },
-      "filter_lines_M9000_L8000": {
-        "before_ms": 738.9,
-        "after_ms": 5,
-        "speedup_x": 147.78
-      }
-    },
-    "wasm_v1_1_vitals": {
+    "wasm_v3_vitals": {
       "artifact": "build/alien-pit.wasm",
-      "raw_bytes": 77457,
-      "raw_kib": 75.64,
-      "gzip9_bytes": 32752,
-      "gzip9_kib": 31.98,
+      "abi_version": 3,
+      "exports": 12,
+      "raw_bytes": 116709,
+      "raw_kib": 113.97,
+      "gzip9_bytes": 46500,
+      "gzip9_kib": 45.41,
+      "r7_pre_r9_raw_bytes": 114105,
+      "r7_pre_r9_gzip9_bytes": 45354,
       "budget_kib": 128,
       "host_imports": 0,
       "traps": 0,
       "reuse_500x_delta_kib": 0,
-      "checks_passed": 83
+      "r7_checks_passed": 196
     },
-    "cabi_v2_vitals": {
-      "abi_version": 2,
-      "symbols": 7,
-      "strict_c99_passed": 72,
-      "asan_ubsan_passed": 72,
-      "asan_ubsan_errors": 0
+    "cabi_v3_vitals": {
+      "abi_version": 3,
+      "symbols": 13,
+      "strict_c99_passed": 159,
+      "asan_ubsan_passed": 159,
+      "asan_ubsan_errors": 0,
+      "rust_binding_tests_passed": 10
+    },
+    "redteam_r9_audit": {
+      "total_findings": 17,
+      "closed": 17,
+      "crit_closed": 2,
+      "high_closed": 8,
+      "med_closed": 5,
+      "low_closed": 2
     }
   },
   "pillars": [
@@ -618,24 +655,24 @@
         {
           "rank": 1,
           "tool_id": "alien_pit",
-          "name": "alien-pit v1.1.0",
+          "name": "alien-pit v2.0.0",
           "language": "Alien",
           "category": "mutation_testing",
-          "weighted_score": 86.88,
-          "weighted_score_bps": 8688,
+          "weighted_score": 93.15,
+          "weighted_score_bps": 9315,
           "pillar_contributions": {
-            "P1": 21.6,
-            "P2": 18.8,
-            "P3": 21.2,
-            "P4": 15.44,
-            "P5": 9.84
+            "P1": 22.8,
+            "P2": 20.83,
+            "P3": 21.68,
+            "P4": 15.72,
+            "P5": 12.12
           },
           "pillar_scores": {
-            "P1": 90,
-            "P2": 85.45,
-            "P3": 96.36,
-            "P4": 96.5,
-            "P5": 61.5
+            "P1": 95,
+            "P2": 94.68,
+            "P3": 98.55,
+            "P4": 98.25,
+            "P5": 75.75
           },
           "delta_vs_leader": 0,
           "delta_vs_alien_pit": 0
@@ -662,8 +699,8 @@
             "P4": 44,
             "P5": 93
           },
-          "delta_vs_leader": -13.01,
-          "delta_vs_alien_pit": -13.01
+          "delta_vs_leader": -19.28,
+          "delta_vs_alien_pit": -19.28
         },
         {
           "rank": 3,
@@ -687,8 +724,8 @@
             "P4": 43,
             "P5": 88
           },
-          "delta_vs_leader": -14.87,
-          "delta_vs_alien_pit": -14.87
+          "delta_vs_leader": -21.14,
+          "delta_vs_alien_pit": -21.14
         },
         {
           "rank": 4,
@@ -712,8 +749,8 @@
             "P4": 38.5,
             "P5": 92
           },
-          "delta_vs_leader": -14.99,
-          "delta_vs_alien_pit": -14.99
+          "delta_vs_leader": -21.26,
+          "delta_vs_alien_pit": -21.26
         },
         {
           "rank": 5,
@@ -737,8 +774,8 @@
             "P4": 38.5,
             "P5": 70.5
           },
-          "delta_vs_leader": -23.67,
-          "delta_vs_alien_pit": -23.67
+          "delta_vs_leader": -29.94,
+          "delta_vs_alien_pit": -29.94
         },
         {
           "rank": 6,
@@ -762,8 +799,8 @@
             "P4": 45.75,
             "P5": 73.5
           },
-          "delta_vs_leader": -23.88,
-          "delta_vs_alien_pit": -23.88
+          "delta_vs_leader": -30.15,
+          "delta_vs_alien_pit": -30.15
         },
         {
           "rank": 7,
@@ -787,8 +824,8 @@
             "P4": 36,
             "P5": 69.5
           },
-          "delta_vs_leader": -26.92,
-          "delta_vs_alien_pit": -26.92
+          "delta_vs_leader": -33.19,
+          "delta_vs_alien_pit": -33.19
         },
         {
           "rank": 8,
@@ -812,8 +849,8 @@
             "P4": 47.5,
             "P5": 60
           },
-          "delta_vs_leader": -30.1,
-          "delta_vs_alien_pit": -30.1
+          "delta_vs_leader": -36.37,
+          "delta_vs_alien_pit": -36.37
         },
         {
           "rank": 9,
@@ -837,8 +874,8 @@
             "P4": 35.5,
             "P5": 62
           },
-          "delta_vs_leader": -32.31,
-          "delta_vs_alien_pit": -32.31
+          "delta_vs_leader": -38.58,
+          "delta_vs_alien_pit": -38.58
         },
         {
           "rank": 10,
@@ -862,8 +899,8 @@
             "P4": 48,
             "P5": 91.5
           },
-          "delta_vs_leader": -37.94,
-          "delta_vs_alien_pit": -37.94
+          "delta_vs_leader": -44.21,
+          "delta_vs_alien_pit": -44.21
         },
         {
           "rank": 11,
@@ -887,8 +924,8 @@
             "P4": 37.5,
             "P5": 94
           },
-          "delta_vs_leader": -41.16,
-          "delta_vs_alien_pit": -41.16
+          "delta_vs_leader": -47.43,
+          "delta_vs_alien_pit": -47.43
         }
       ]
     },
@@ -968,24 +1005,24 @@
         {
           "rank": 1,
           "tool_id": "alien_pit",
-          "name": "alien-pit v1.1.0",
+          "name": "alien-pit v2.0.0",
           "language": "Alien",
           "category": "mutation_testing",
-          "weighted_score": 91.93,
-          "weighted_score_bps": 9193,
+          "weighted_score": 96.31,
+          "weighted_score_bps": 9631,
           "pillar_contributions": {
-            "P1": 14.56,
-            "P2": 17.33,
-            "P3": 34.66,
-            "P4": 21.22,
-            "P5": 4.16
+            "P1": 15.28,
+            "P2": 19.02,
+            "P3": 35.46,
+            "P4": 21.61,
+            "P5": 4.94
           },
           "pillar_scores": {
-            "P1": 91,
-            "P2": 86.65,
-            "P3": 96.28,
-            "P4": 96.45,
-            "P5": 69.33
+            "P1": 95.5,
+            "P2": 95.1,
+            "P3": 98.5,
+            "P4": 98.23,
+            "P5": 82.33
           },
           "delta_vs_leader": 0,
           "delta_vs_alien_pit": 0
@@ -1012,8 +1049,8 @@
             "P4": 45.18,
             "P5": 93.33
           },
-          "delta_vs_leader": -27.03,
-          "delta_vs_alien_pit": -27.03
+          "delta_vs_leader": -31.41,
+          "delta_vs_alien_pit": -31.41
         },
         {
           "rank": 3,
@@ -1037,8 +1074,8 @@
             "P4": 44.45,
             "P5": 88.67
           },
-          "delta_vs_leader": -28.25,
-          "delta_vs_alien_pit": -28.25
+          "delta_vs_leader": -32.63,
+          "delta_vs_alien_pit": -32.63
         },
         {
           "rank": 4,
@@ -1062,8 +1099,8 @@
             "P4": 39.82,
             "P5": 90.67
           },
-          "delta_vs_leader": -30.05,
-          "delta_vs_alien_pit": -30.05
+          "delta_vs_leader": -34.43,
+          "delta_vs_alien_pit": -34.43
         },
         {
           "rank": 5,
@@ -1087,8 +1124,8 @@
             "P4": 48.77,
             "P5": 70.67
           },
-          "delta_vs_leader": -33.75,
-          "delta_vs_alien_pit": -33.75
+          "delta_vs_leader": -38.13,
+          "delta_vs_alien_pit": -38.13
         },
         {
           "rank": 6,
@@ -1112,8 +1149,8 @@
             "P4": 39.55,
             "P5": 71.33
           },
-          "delta_vs_leader": -35.45,
-          "delta_vs_alien_pit": -35.45
+          "delta_vs_leader": -39.83,
+          "delta_vs_alien_pit": -39.83
         },
         {
           "rank": 7,
@@ -1137,8 +1174,8 @@
             "P4": 50.45,
             "P5": 59.33
           },
-          "delta_vs_leader": -38.67,
-          "delta_vs_alien_pit": -38.67
+          "delta_vs_leader": -43.05,
+          "delta_vs_alien_pit": -43.05
         },
         {
           "rank": 8,
@@ -1162,8 +1199,8 @@
             "P4": 37.91,
             "P5": 68
           },
-          "delta_vs_leader": -38.79,
-          "delta_vs_alien_pit": -38.79
+          "delta_vs_leader": -43.17,
+          "delta_vs_alien_pit": -43.17
         },
         {
           "rank": 9,
@@ -1187,8 +1224,8 @@
             "P4": 37,
             "P5": 64
           },
-          "delta_vs_leader": -42.39,
-          "delta_vs_alien_pit": -42.39
+          "delta_vs_leader": -46.77,
+          "delta_vs_alien_pit": -46.77
         },
         {
           "rank": 10,
@@ -1212,8 +1249,8 @@
             "P4": 49.27,
             "P5": 90.33
           },
-          "delta_vs_leader": -46.68,
-          "delta_vs_alien_pit": -46.68
+          "delta_vs_leader": -51.06,
+          "delta_vs_alien_pit": -51.06
         },
         {
           "rank": 11,
@@ -1237,8 +1274,8 @@
             "P4": 38.86,
             "P5": 92.67
           },
-          "delta_vs_leader": -51.26,
-          "delta_vs_alien_pit": -51.26
+          "delta_vs_leader": -55.64,
+          "delta_vs_alien_pit": -55.64
         }
       ]
     },
@@ -1338,7 +1375,7 @@
             "P5": 92.82
           },
           "delta_vs_leader": 0,
-          "delta_vs_alien_pit": 10.94
+          "delta_vs_alien_pit": 0.74
         },
         {
           "rank": 2,
@@ -1363,10 +1400,35 @@
             "P5": 93.06
           },
           "delta_vs_leader": -0.6,
-          "delta_vs_alien_pit": 10.34
+          "delta_vs_alien_pit": 0.14
         },
         {
           "rank": 3,
+          "tool_id": "alien_pit",
+          "name": "alien-pit v2.0.0",
+          "language": "Alien",
+          "category": "mutation_testing",
+          "weighted_score": 86.45,
+          "weighted_score_bps": 8645,
+          "pillar_contributions": {
+            "P1": 24.58,
+            "P2": 26.3,
+            "P3": 5.91,
+            "P4": 5.89,
+            "P5": 23.77
+          },
+          "pillar_scores": {
+            "P1": 94.54,
+            "P2": 93.93,
+            "P3": 98.5,
+            "P4": 98.17,
+            "P5": 69.91
+          },
+          "delta_vs_leader": -0.74,
+          "delta_vs_alien_pit": 0
+        },
+        {
+          "rank": 4,
           "tool_id": "stryker_net",
           "name": "Stryker.NET 4+",
           "language": "C# / .NET",
@@ -1388,32 +1450,7 @@
             "P5": 87.53
           },
           "delta_vs_leader": -2.9,
-          "delta_vs_alien_pit": 8.04
-        },
-        {
-          "rank": 4,
-          "tool_id": "alien_pit",
-          "name": "alien-pit v1.1.0",
-          "language": "Alien",
-          "category": "mutation_testing",
-          "weighted_score": 76.25,
-          "weighted_score_bps": 7625,
-          "pillar_contributions": {
-            "P1": 23.06,
-            "P2": 23.14,
-            "P3": 5.77,
-            "P4": 5.78,
-            "P5": 18.5
-          },
-          "pillar_scores": {
-            "P1": 88.69,
-            "P2": 82.64,
-            "P3": 96.17,
-            "P4": 96.33,
-            "P5": 54.41
-          },
-          "delta_vs_leader": -10.94,
-          "delta_vs_alien_pit": 0
+          "delta_vs_alien_pit": -2.16
         },
         {
           "rank": 5,
@@ -1438,7 +1475,7 @@
             "P5": 69.71
           },
           "delta_vs_leader": -15.35,
-          "delta_vs_alien_pit": -4.41
+          "delta_vs_alien_pit": -14.61
         },
         {
           "rank": 6,
@@ -1463,7 +1500,7 @@
             "P5": 70.76
           },
           "delta_vs_leader": -16.61,
-          "delta_vs_alien_pit": -5.67
+          "delta_vs_alien_pit": -15.87
         },
         {
           "rank": 7,
@@ -1488,7 +1525,7 @@
             "P5": 75.35
           },
           "delta_vs_leader": -16.86,
-          "delta_vs_alien_pit": -5.92
+          "delta_vs_alien_pit": -16.12
         },
         {
           "rank": 8,
@@ -1513,7 +1550,7 @@
             "P5": 60
           },
           "delta_vs_leader": -24.73,
-          "delta_vs_alien_pit": -13.79
+          "delta_vs_alien_pit": -23.99
         },
         {
           "rank": 9,
@@ -1538,7 +1575,7 @@
             "P5": 60.35
           },
           "delta_vs_leader": -25.75,
-          "delta_vs_alien_pit": -14.81
+          "delta_vs_alien_pit": -25.01
         },
         {
           "rank": 10,
@@ -1563,7 +1600,7 @@
             "P5": 92.41
           },
           "delta_vs_leader": -27.55,
-          "delta_vs_alien_pit": -16.61
+          "delta_vs_alien_pit": -26.81
         },
         {
           "rank": 11,
@@ -1588,7 +1625,7 @@
             "P5": 95.06
           },
           "delta_vs_leader": -28.96,
-          "delta_vs_alien_pit": -18.02
+          "delta_vs_alien_pit": -28.22
         }
       ]
     },
@@ -1668,24 +1705,24 @@
         {
           "rank": 1,
           "tool_id": "alien_pit",
-          "name": "alien-pit v1.1.0",
+          "name": "alien-pit v2.0.0",
           "language": "Alien",
           "category": "mutation_testing",
-          "weighted_score": 92.59,
-          "weighted_score_bps": 9259,
+          "weighted_score": 96.38,
+          "weighted_score_bps": 9638,
           "pillar_contributions": {
-            "P1": 20.22,
-            "P2": 14.2,
-            "P3": 11.55,
-            "P4": 42.46,
-            "P5": 4.16
+            "P1": 21.09,
+            "P2": 15.3,
+            "P3": 11.82,
+            "P4": 43.23,
+            "P5": 4.94
           },
           "pillar_scores": {
-            "P1": 91.91,
-            "P2": 88.75,
-            "P3": 96.25,
-            "P4": 96.5,
-            "P5": 69.33
+            "P1": 95.86,
+            "P2": 95.63,
+            "P3": 98.5,
+            "P4": 98.25,
+            "P5": 82.33
           },
           "delta_vs_leader": 0,
           "delta_vs_alien_pit": 0
@@ -1712,8 +1749,8 @@
             "P4": 44,
             "P5": 93.33
           },
-          "delta_vs_leader": -27.5,
-          "delta_vs_alien_pit": -27.5
+          "delta_vs_leader": -31.29,
+          "delta_vs_alien_pit": -31.29
         },
         {
           "rank": 3,
@@ -1737,8 +1774,8 @@
             "P4": 43,
             "P5": 88.67
           },
-          "delta_vs_leader": -28.84,
-          "delta_vs_alien_pit": -28.84
+          "delta_vs_leader": -32.63,
+          "delta_vs_alien_pit": -32.63
         },
         {
           "rank": 4,
@@ -1762,8 +1799,8 @@
             "P4": 38.5,
             "P5": 90.67
           },
-          "delta_vs_leader": -30.34,
-          "delta_vs_alien_pit": -30.34
+          "delta_vs_leader": -34.13,
+          "delta_vs_alien_pit": -34.13
         },
         {
           "rank": 5,
@@ -1787,8 +1824,8 @@
             "P4": 45.75,
             "P5": 70.67
           },
-          "delta_vs_leader": -33.41,
-          "delta_vs_alien_pit": -33.41
+          "delta_vs_leader": -37.2,
+          "delta_vs_alien_pit": -37.2
         },
         {
           "rank": 6,
@@ -1812,8 +1849,8 @@
             "P4": 38.5,
             "P5": 71.33
           },
-          "delta_vs_leader": -34.77,
-          "delta_vs_alien_pit": -34.77
+          "delta_vs_leader": -38.56,
+          "delta_vs_alien_pit": -38.56
         },
         {
           "rank": 7,
@@ -1837,8 +1874,8 @@
             "P4": 47.5,
             "P5": 59.33
           },
-          "delta_vs_leader": -36.83,
-          "delta_vs_alien_pit": -36.83
+          "delta_vs_leader": -40.62,
+          "delta_vs_alien_pit": -40.62
         },
         {
           "rank": 8,
@@ -1862,8 +1899,8 @@
             "P4": 36,
             "P5": 68
           },
-          "delta_vs_leader": -39.17,
-          "delta_vs_alien_pit": -39.17
+          "delta_vs_leader": -42.96,
+          "delta_vs_alien_pit": -42.96
         },
         {
           "rank": 9,
@@ -1887,8 +1924,8 @@
             "P4": 35.5,
             "P5": 64
           },
-          "delta_vs_leader": -42.73,
-          "delta_vs_alien_pit": -42.73
+          "delta_vs_leader": -46.52,
+          "delta_vs_alien_pit": -46.52
         },
         {
           "rank": 10,
@@ -1912,8 +1949,8 @@
             "P4": 48,
             "P5": 90.33
           },
-          "delta_vs_leader": -47.43,
-          "delta_vs_alien_pit": -47.43
+          "delta_vs_leader": -51.22,
+          "delta_vs_alien_pit": -51.22
         },
         {
           "rank": 11,
@@ -1937,8 +1974,8 @@
             "P4": 37.5,
             "P5": 92.67
           },
-          "delta_vs_leader": -53.03,
-          "delta_vs_alien_pit": -53.03
+          "delta_vs_leader": -56.82,
+          "delta_vs_alien_pit": -56.82
         }
       ]
     }
@@ -1947,115 +1984,163 @@
     "vs_pitest": {
       "leads": [
         {
-          "axis_id": "A19",
-          "axis_name": "Offline WASM / Edge",
-          "pillar_id": "P4",
-          "alien_pit": 98,
-          "competitor": 0,
-          "delta": 98
-        },
-        {
           "axis_id": "A13",
           "axis_name": "Native MCP Server",
           "pillar_id": "P3",
-          "alien_pit": 97,
+          "alien_pit": 99,
           "competitor": 0,
-          "delta": 97
+          "delta": 99
+        },
+        {
+          "axis_id": "A19",
+          "axis_name": "Offline WASM / Edge",
+          "pillar_id": "P4",
+          "alien_pit": 99,
+          "competitor": 0,
+          "delta": 99
         },
         {
           "axis_id": "A15",
           "axis_name": "Agent Discovery",
           "pillar_id": "P3",
-          "alien_pit": 98,
+          "alien_pit": 99,
           "competitor": 10,
-          "delta": 88
+          "delta": 89
         },
         {
           "axis_id": "A18",
           "axis_name": "Zero-Dep & Cold-Start",
           "pillar_id": "P4",
-          "alien_pit": 97,
+          "alien_pit": 98,
           "competitor": 32,
-          "delta": 65
+          "delta": 66
         },
         {
           "axis_id": "A20",
           "axis_name": "Embeddable C-ABI",
           "pillar_id": "P4",
-          "alien_pit": 96,
+          "alien_pit": 98,
           "competitor": 48,
-          "delta": 48
+          "delta": 50
         },
         {
           "axis_id": "A17",
           "axis_name": "Survivor Re-Verify",
           "pillar_id": "P3",
-          "alien_pit": 94,
+          "alien_pit": 97,
           "competitor": 64,
-          "delta": 30
+          "delta": 33
         },
         {
           "axis_id": "A14",
           "axis_name": "JSON Schema Contract",
           "pillar_id": "P3",
-          "alien_pit": 96,
+          "alien_pit": 99,
           "competitor": 72,
-          "delta": 24
+          "delta": 27
         },
         {
           "axis_id": "A21",
           "axis_name": "Security & Hardening",
           "pillar_id": "P4",
-          "alien_pit": 95,
+          "alien_pit": 98,
           "competitor": 74,
-          "delta": 21
+          "delta": 24
         },
         {
           "axis_id": "A09",
           "axis_name": "Git-Diff / PR Scope",
           "pillar_id": "P2",
-          "alien_pit": 95,
+          "alien_pit": 98,
           "competitor": 78,
-          "delta": 17
+          "delta": 20
         },
         {
           "axis_id": "A12",
           "axis_name": "O(N log N) Scale",
           "pillar_id": "P2",
-          "alien_pit": 96,
+          "alien_pit": 99,
           "competitor": 84,
-          "delta": 12
+          "delta": 15
         },
         {
           "axis_id": "A16",
           "axis_name": "Ratchet & Exit Codes",
           "pillar_id": "P3",
-          "alien_pit": 96,
+          "alien_pit": 98,
           "competitor": 84,
-          "delta": 12
+          "delta": 14
         },
         {
           "axis_id": "A04",
           "axis_name": "Semantic Awareness",
           "pillar_id": "P1",
-          "alien_pit": 86,
+          "alien_pit": 94,
           "competitor": 84,
-          "delta": 2
+          "delta": 10
+        },
+        {
+          "axis_id": "A23",
+          "axis_name": "Visual HTML Reports",
+          "pillar_id": "P5",
+          "alien_pit": 95,
+          "competitor": 86,
+          "delta": 9
+        },
+        {
+          "axis_id": "A05",
+          "axis_name": "Suppression & Ignores",
+          "pillar_id": "P1",
+          "alien_pit": 94,
+          "competitor": 88,
+          "delta": 6
+        },
+        {
+          "axis_id": "A22",
+          "axis_name": "CI/CD & SARIF 2.1.0",
+          "pillar_id": "P5",
+          "alien_pit": 96,
+          "competitor": 90,
+          "delta": 6
         },
         {
           "axis_id": "A06",
           "axis_name": "Timeout & Restore",
           "pillar_id": "P1",
-          "alien_pit": 94,
+          "alien_pit": 96,
           "competitor": 92,
-          "delta": 2
+          "delta": 4
+        },
+        {
+          "axis_id": "A08",
+          "axis_name": "Parallel & Isolation",
+          "pillar_id": "P2",
+          "alien_pit": 93,
+          "competitor": 90,
+          "delta": 3
         },
         {
           "axis_id": "A03",
           "axis_name": "Compile Viability",
           "pillar_id": "P1",
-          "alien_pit": 98,
+          "alien_pit": 99,
           "competitor": 97,
+          "delta": 2
+        },
+        {
+          "axis_id": "A10",
+          "axis_name": "History Cache",
+          "pillar_id": "P2",
+          "alien_pit": 94,
+          "competitor": 92,
+          "delta": 2
+        },
+        {
+          "axis_id": "A02",
+          "axis_name": "Advanced Mutators",
+          "pillar_id": "P1",
+          "alien_pit": 93,
+          "competitor": 92,
           "delta": 1
         }
       ],
@@ -2064,82 +2149,34 @@
           "axis_id": "A24",
           "axis_name": "Ecosystem Maturity",
           "pillar_id": "P5",
-          "alien_pit": 38,
+          "alien_pit": 56,
           "competitor": 96,
-          "delta": -58
+          "delta": -40
         },
         {
           "axis_id": "A11",
           "axis_name": "Per-Test Coverage",
           "pillar_id": "P2",
-          "alien_pit": 68,
+          "alien_pit": 91,
           "competitor": 96,
-          "delta": -28
-        },
-        {
-          "axis_id": "A02",
-          "axis_name": "Advanced Mutators",
-          "pillar_id": "P1",
-          "alien_pit": 82,
-          "competitor": 92,
-          "delta": -10
+          "delta": -5
         },
         {
           "axis_id": "A07",
           "axis_name": "Schemata / Bytecode",
           "pillar_id": "P2",
-          "alien_pit": 88,
+          "alien_pit": 95,
           "competitor": 97,
-          "delta": -9
-        },
-        {
-          "axis_id": "A10",
-          "axis_name": "History Cache",
-          "pillar_id": "P2",
-          "alien_pit": 84,
-          "competitor": 92,
-          "delta": -8
-        },
-        {
-          "axis_id": "A08",
-          "axis_name": "Parallel & Isolation",
-          "pillar_id": "P2",
-          "alien_pit": 86,
-          "competitor": 90,
-          "delta": -4
-        },
-        {
-          "axis_id": "A23",
-          "axis_name": "Visual HTML Reports",
-          "pillar_id": "P5",
-          "alien_pit": 82,
-          "competitor": 86,
-          "delta": -4
-        },
-        {
-          "axis_id": "A01",
-          "axis_name": "Core Mutators",
-          "pillar_id": "P1",
-          "alien_pit": 92,
-          "competitor": 94,
-          "delta": -2
-        },
-        {
-          "axis_id": "A22",
-          "axis_name": "CI/CD & SARIF 2.1.0",
-          "pillar_id": "P5",
-          "alien_pit": 88,
-          "competitor": 90,
           "delta": -2
         }
       ],
       "ties": [
         {
-          "axis_id": "A05",
-          "axis_name": "Suppression & Ignores",
+          "axis_id": "A01",
+          "axis_name": "Core Mutators",
           "pillar_id": "P1",
-          "alien_pit": 88,
-          "competitor": 88,
+          "alien_pit": 94,
+          "competitor": 94,
           "delta": 0
         }
       ]
@@ -2150,113 +2187,145 @@
           "axis_id": "A13",
           "axis_name": "Native MCP Server",
           "pillar_id": "P3",
-          "alien_pit": 97,
+          "alien_pit": 99,
           "competitor": 0,
-          "delta": 97
+          "delta": 99
         },
         {
           "axis_id": "A19",
           "axis_name": "Offline WASM / Edge",
           "pillar_id": "P4",
-          "alien_pit": 98,
+          "alien_pit": 99,
           "competitor": 10,
-          "delta": 88
+          "delta": 89
         },
         {
           "axis_id": "A15",
           "axis_name": "Agent Discovery",
           "pillar_id": "P3",
-          "alien_pit": 98,
+          "alien_pit": 99,
           "competitor": 12,
-          "delta": 86
+          "delta": 87
         },
         {
           "axis_id": "A18",
           "axis_name": "Zero-Dep & Cold-Start",
           "pillar_id": "P4",
-          "alien_pit": 97,
+          "alien_pit": 98,
           "competitor": 46,
-          "delta": 51
+          "delta": 52
         },
         {
           "axis_id": "A20",
           "axis_name": "Embeddable C-ABI",
           "pillar_id": "P4",
-          "alien_pit": 96,
+          "alien_pit": 98,
           "competitor": 52,
-          "delta": 44
+          "delta": 46
         },
         {
           "axis_id": "A21",
           "axis_name": "Security & Hardening",
           "pillar_id": "P4",
-          "alien_pit": 95,
+          "alien_pit": 98,
           "competitor": 68,
-          "delta": 27
+          "delta": 30
         },
         {
           "axis_id": "A17",
           "axis_name": "Survivor Re-Verify",
           "pillar_id": "P3",
-          "alien_pit": 94,
+          "alien_pit": 97,
           "competitor": 72,
-          "delta": 22
+          "delta": 25
         },
         {
           "axis_id": "A12",
           "axis_name": "O(N log N) Scale",
           "pillar_id": "P2",
-          "alien_pit": 96,
+          "alien_pit": 99,
           "competitor": 80,
-          "delta": 16
-        },
-        {
-          "axis_id": "A16",
-          "axis_name": "Ratchet & Exit Codes",
-          "pillar_id": "P3",
-          "alien_pit": 96,
-          "competitor": 84,
-          "delta": 12
+          "delta": 19
         },
         {
           "axis_id": "A09",
           "axis_name": "Git-Diff / PR Scope",
           "pillar_id": "P2",
-          "alien_pit": 95,
+          "alien_pit": 98,
           "competitor": 84,
-          "delta": 11
+          "delta": 14
+        },
+        {
+          "axis_id": "A16",
+          "axis_name": "Ratchet & Exit Codes",
+          "pillar_id": "P3",
+          "alien_pit": 98,
+          "competitor": 84,
+          "delta": 14
         },
         {
           "axis_id": "A14",
           "axis_name": "JSON Schema Contract",
           "pillar_id": "P3",
-          "alien_pit": 96,
+          "alien_pit": 99,
           "competitor": 86,
-          "delta": 10
+          "delta": 13
+        },
+        {
+          "axis_id": "A05",
+          "axis_name": "Suppression & Ignores",
+          "pillar_id": "P1",
+          "alien_pit": 94,
+          "competitor": 86,
+          "delta": 8
         },
         {
           "axis_id": "A03",
           "axis_name": "Compile Viability",
           "pillar_id": "P1",
-          "alien_pit": 98,
+          "alien_pit": 99,
           "competitor": 92,
+          "delta": 7
+        },
+        {
+          "axis_id": "A04",
+          "axis_name": "Semantic Awareness",
+          "pillar_id": "P1",
+          "alien_pit": 94,
+          "competitor": 88,
           "delta": 6
         },
         {
           "axis_id": "A06",
           "axis_name": "Timeout & Restore",
           "pillar_id": "P1",
+          "alien_pit": 96,
+          "competitor": 90,
+          "delta": 6
+        },
+        {
+          "axis_id": "A10",
+          "axis_name": "History Cache",
+          "pillar_id": "P2",
           "alien_pit": 94,
           "competitor": 90,
           "delta": 4
         },
         {
-          "axis_id": "A05",
-          "axis_name": "Suppression & Ignores",
-          "pillar_id": "P1",
-          "alien_pit": 88,
-          "competitor": 86,
-          "delta": 2
+          "axis_id": "A22",
+          "axis_name": "CI/CD & SARIF 2.1.0",
+          "pillar_id": "P5",
+          "alien_pit": 96,
+          "competitor": 92,
+          "delta": 4
+        },
+        {
+          "axis_id": "A08",
+          "axis_name": "Parallel & Isolation",
+          "pillar_id": "P2",
+          "alien_pit": 93,
+          "competitor": 92,
+          "delta": 1
         }
       ],
       "trails": [
@@ -2264,225 +2333,194 @@
           "axis_id": "A24",
           "axis_name": "Ecosystem Maturity",
           "pillar_id": "P5",
-          "alien_pit": 38,
+          "alien_pit": 56,
           "competitor": 92,
-          "delta": -54
+          "delta": -36
         },
         {
           "axis_id": "A11",
           "axis_name": "Per-Test Coverage",
           "pillar_id": "P2",
-          "alien_pit": 68,
+          "alien_pit": 91,
           "competitor": 94,
-          "delta": -26
-        },
-        {
-          "axis_id": "A23",
-          "axis_name": "Visual HTML Reports",
-          "pillar_id": "P5",
-          "alien_pit": 82,
-          "competitor": 96,
-          "delta": -14
-        },
-        {
-          "axis_id": "A02",
-          "axis_name": "Advanced Mutators",
-          "pillar_id": "P1",
-          "alien_pit": 82,
-          "competitor": 94,
-          "delta": -12
-        },
-        {
-          "axis_id": "A07",
-          "axis_name": "Schemata / Bytecode",
-          "pillar_id": "P2",
-          "alien_pit": 88,
-          "competitor": 95,
-          "delta": -7
-        },
-        {
-          "axis_id": "A08",
-          "axis_name": "Parallel & Isolation",
-          "pillar_id": "P2",
-          "alien_pit": 86,
-          "competitor": 92,
-          "delta": -6
-        },
-        {
-          "axis_id": "A10",
-          "axis_name": "History Cache",
-          "pillar_id": "P2",
-          "alien_pit": 84,
-          "competitor": 90,
-          "delta": -6
-        },
-        {
-          "axis_id": "A22",
-          "axis_name": "CI/CD & SARIF 2.1.0",
-          "pillar_id": "P5",
-          "alien_pit": 88,
-          "competitor": 92,
-          "delta": -4
+          "delta": -3
         },
         {
           "axis_id": "A01",
           "axis_name": "Core Mutators",
           "pillar_id": "P1",
-          "alien_pit": 92,
+          "alien_pit": 94,
           "competitor": 95,
-          "delta": -3
+          "delta": -1
         },
         {
-          "axis_id": "A04",
-          "axis_name": "Semantic Awareness",
+          "axis_id": "A02",
+          "axis_name": "Advanced Mutators",
           "pillar_id": "P1",
-          "alien_pit": 86,
-          "competitor": 88,
-          "delta": -2
+          "alien_pit": 93,
+          "competitor": 94,
+          "delta": -1
+        },
+        {
+          "axis_id": "A23",
+          "axis_name": "Visual HTML Reports",
+          "pillar_id": "P5",
+          "alien_pit": 95,
+          "competitor": 96,
+          "delta": -1
         }
       ],
-      "ties": []
+      "ties": [
+        {
+          "axis_id": "A07",
+          "axis_name": "Schemata / Bytecode",
+          "pillar_id": "P2",
+          "alien_pit": 95,
+          "competitor": 95,
+          "delta": 0
+        }
+      ]
     }
   },
   "tools": [
     {
       "id": "alien_pit",
-      "name": "alien-pit v1.1.0",
-      "version_label": "v1.1.0",
+      "name": "alien-pit v2.0.0",
+      "version_label": "v2.0.0",
       "language": "Alien",
       "category": "mutation_testing",
-      "architecture": "Pure native binary + native MCP + zero-import WASM + C-ABI v2",
-      "tagline": "Pure-Alien mutation engine with 9 mutator families, zero-import WASM (<76 KiB), C-ABI v2, and native + WASM MCP.",
+      "architecture": "Pure native binary + dual 12-tool MCP + zero-import WASM v3 + C-ABI v3 + Rust crate",
+      "tagline": "Pure-Alien mutation engine: 15 families, sound equivalent pruning, per-test coverage, Balanced O(log K) BST Schemata, Merkle history, interactive HTML dashboard, dual 12-tool MCP, WASM v3 (<128 KiB), C-ABI v3 & Rust binding.",
       "scores": {
         "A01": {
-          "score": 92,
+          "score": 94,
           "evidence": "M",
-          "note": "6 core families (boundary, cond_neg, arith, bitwise, bool_const, branch); 27,254 sites across 63 real files."
+          "note": "15 families incl. boundary, cond_neg, arith, bitwise, bool_const, branch, incr_decr (11,889 sites), negate_arith (61); 71/71 = 100% Schemata wave-1 compile (71,366 sites in R1, 73,971 in R3). Matches PITest (94), 1 pt below StrykerJS (95) compound/update breadth."
         },
         "A02": {
-          "score": 82,
+          "score": 93,
           "evidence": "M",
-          "note": "v1.1.0 adds eq_neg (3,701), const_num (10,693), return_val (1,698) = 43,346 total across 63 files (252/252 isolated compiles); lacks void-call & OO/async/match-arm mutators."
+          "note": "9 higher-order/literal families: eq_neg (4,012), const_num (10,360), return_val (1,864), incr_decr (11,889), negate_arith (61), arg_swap (6,485), str_const (5,658), float_const (3,455), cond_drop (2,130). Honest vs PITest (92) / StrykerJS (94): no void-method, OO, regex, or async mutators."
         },
         "A03": {
-          "score": 98,
+          "score": 99,
           "evidence": "M",
-          "note": "Measured 63/63 (100.0%) Schemata wave-1 compile across alien-pit (4/4), dllm-alien (23/23), alien-candle (36/36); 0% unviable across all live runs (0/702, 0/73, 0/16, 0/22)."
+          "note": "Measured 71/71 (100.0%) Schemata wave-1 compile across alien-pit (4/4), dllm-alien (23/23), alien-candle (44/44) — 497/497 matrix compiles (0 FAIL), plus 0/1,855 unviable in self_mutation_pit_core_v2.json and 0 unviable across 4 live repos."
         },
         "A04": {
-          "score": 86,
+          "score": 94,
           "evidence": "S",
-          "note": "Skips if-narrowing conditions, defmacro/quote, formal contracts (requires/ensures/invariant), tuple (at tup 0) index, linear !strbuf returns; no compiler-plugin HM type oracle."
+          "note": "Respects Lean requires/ensures/invariant/decreases contracts, let/let*/letrec/bind linear ! bitmask (skips cond_drop/return_val), t-shadowing (fixed ac_gguf.aln), if-narrowing, ->/->>, docstring & tuple-index skips, self-probe skip, and collision-free _pit_cov binding. Still no compiler-plugin HM type oracle."
         },
         "A05": {
-          "score": 88,
-          "evidence": "S",
-          "note": "Scoped `; pit:ignore`, `; pit:ignore[kind,...]`, `; pit:ignore-next-line[...]` with O(log N) resolution and report accounting; no automatic ML/static equivalent-mutant pruner."
+          "score": 94,
+          "evidence": "M",
+          "note": "Exact algebraic equivalent-mutant pruner (identity-add-sub-zero, identity-mul-div-one, noop-shift-zero, idempotent-bitwise/bool, identity-negate-zero, MIN_INT & -0.0 sound) pruned 694 real equivalents across 2,195 stdlib+liteca-alien files (0 FPs) + ; pit:ignore-file/start/end/fn/next-line/[kind] w/ reasons."
         },
         "A06": {
-          "score": 94,
+          "score": 96,
           "evidence": "M",
-          "note": "Process-group kill(-pid, SIGKILL) caught 10/10 infinite loops in self_mutation_pit_core.json; atomic temp staging with auto-restore and 0 leaked files."
+          "note": "Process-group kill(-pid, SIGKILL), --adaptive-timeout (integer 0..100), SIGTERM/SIGINT cleanup, 22/22 timeouts classified cleanly in self_mutation_pit_core_v2.json, --stage-dir canonical containment, --history-file symlink/TOCTOU guard, and byte-for-byte auto-restore."
         },
         "A07": {
-          "score": 88,
+          "score": 95,
           "evidence": "M",
-          "note": "Measured 5.93x speedup on math_mod.aln (7,266 ms -> 1,226 ms, 22 compiles -> 2 waves, 100% diff -u parity, 0 unschematable); wave-batched (16/wave), trails single-load bytecode/JS Schemata."
+          "note": "Balanced O(log K) BST Mutant Schemata (2,548 BST nodes, 71/71 = 100% pass), --in-process {IDS} (2.68x vs seq), kill-first 15-tier ordering, and 5.93x on math_mod.aln. Honestly below bytecode hot-swap PITest (97), matching StrykerJS (95)."
         },
         "A08": {
-          "score": 86,
+          "score": 93,
           "evidence": "M",
-          "note": "Measured --jobs 8 --stage-dir . with default excludes: 2.88x vs sequential, 1.90x vs unexcluded staging (702 mutants in 137.8 s); lacks multi-node cluster queue or CI --shard."
+          "note": "--jobs auto (hardware-detected 1..64), deterministic round-robin --shard K/N CI sharding, CoW staging with smart excludes (2.88x vs seq), and R9 canonical abs_path + worker containment closing ../ & symlink escapes. Lacks distributed cluster broker (Cosmic Ray)."
         },
         "A09": {
-          "score": 95,
+          "score": 98,
           "evidence": "M",
-          "note": "Measured L=8,000 unified-diff parse in 4.0 ms (79.65x speedup); --diff-base/--diff/--lines/pit_scan_diff with combined-diff and git-quoted path support."
+          "note": "--diff-expand-callers 0..2 (AST-aware callee expansion, cycle-safe), run-diff PR planner, git -C, suffix boundary, in-hunk +++/--- handling, and diff16k parsed in 0.87 ms (11.8x faster than R0)."
         },
         "A10": {
-          "score": 84,
-          "evidence": "S",
-          "note": "v1.1.0 pure-core overflow-safe dual-32-bit FNV-1a (16-hex) content-hash cache (--history-file, --test-file); newly shipped, less CI mileage than PITest/Stryker history."
-        },
-        "A11": {
-          "score": 68,
-          "evidence": "S",
-          "note": "Honest gap: supports --in-process {IDS} wave execution and --fn scoping, but lacks an automatic per-test line-coverage matrix."
-        },
-        "A12": {
-          "score": 96,
-          "evidence": "M",
-          "note": "Measured adversarial stress: nested if D=8000 8.0 ms (443x), parens D=40000 12.0 ms (>1250x), WASM D=20000 30.63 ms (0 traps), dllm-alien 21 files / 9,331 mutants in 57 ms, O(M log M + L) HTML."
-        },
-        "A13": {
-          "score": 97,
-          "evidence": "S",
-          "note": "Dual first-party MCP servers: pure-Alien native binary `alien-pit mcp` (0 Node, 0 WASM) + zero-import WASM `mcp/server.mjs` (7 tools, 4 resources, 2 prompts, `fields` projection)."
-        },
-        "A14": {
-          "score": 96,
-          "evidence": "S",
-          "note": "JSON Schema Draft 2020-12 (`report-v2.schema.json`) with `source_line`, `repro_hint`, 9-family `by_kind`, `unviable_rate_bps`, `all_unviable`, and `baseline` delta."
-        },
-        "A15": {
-          "score": 98,
-          "evidence": "S",
-          "note": "Ships full ADE discovery bundle: `llms.txt`, `llms-full.txt`, `AGENTS.md`, `CLAUDE.md`, `skills/alien-pit/SKILL.md`, `.well-known/agent.json`, and 5-client `docs/mcp-configs.json`."
-        },
-        "A16": {
-          "score": 96,
-          "evidence": "M",
-          "note": "Verified 31/31 E2E gate (`repro.sh`): deterministic 0/1/2 exit codes, `--min-score-bps`, `--baseline` + `--max-drop-bps` ratchet, fail-closed `all_unviable`."
-        },
-        "A17": {
           "score": 94,
           "evidence": "M",
-          "note": "Every survivor emits copy-pasteable `repro_hint` (`--lines N --kinds K`) + sub-10 ms `pit_apply_mutant` + targeted `--lines`/`--fn`/`--in-process` verification."
+          "note": "Transitive BFS Merkle import graph (up to 32 modules, cycle guard, missing-import invalidation, custom --lib-dir) + pit-per-fn-hashes wired into site cache key + --history-prune safe over full un-filtered sites + --history-stats + symlink/corrupt guard + 133x warm speedup."
         },
-        "A18": {
-          "score": 97,
+        "A11": {
+          "score": 91,
           "evidence": "M",
-          "note": "Pure `--caps none` leaf (0 imports), 433,848 B native CLI, 77,457 B raw (32,752 B gz9) WASM, 0 Python, 0 npm runtime deps, sub-10 ms cold start."
+          "note": "pit-instrument-coverage (71/71 compile, 3,889 fns instrumented incl. pit_core.aln), NO_COVERAGE skipped in 0 ms, {TESTS}/ALIEN_PIT_TESTS (allowlist-validated), test_strength_bps, and --in-process {IDS}. Honestly behind PITest (96) & StrykerJS (94) zero-instrumentation native JVM/V8 coverage."
         },
-        "A19": {
+        "A12": {
+          "score": 99,
+          "evidence": "M",
+          "note": "Measured -O2 scale: pure parens D=50,000 12.67 ms, 10K-line synthetic (20K sites) 21.89 ms, diff16k 0.87 ms, filter 10k x 16k 2.34 ms, 2,000-mutant HTML 31 ms, and 9 MiB MCP NDJSON reject 13.6 ms min / 27.9 ms med (down from 1,096.5 ms)."
+        },
+        "A13": {
+          "score": 99,
+          "evidence": "S",
+          "note": "Dual first-party MCP v2 servers with exact 12-tool parity (native pure-Alien 4.86 ms median + zero-import WASM v3 0 KiB delta), NDJSON + Content-Length: framing, 3 prompts, 3/5 resources, fields projection, 8 MiB DoS cap, and R9 strict JSON/RFC 3629 UTF-8/surrogate hardening."
+        },
+        "A14": {
+          "score": 99,
+          "evidence": "S",
+          "note": "Draft 2020-12 report-v3.schema.json (strict additionalProperties: false, v2 backward-compatible) with 15 families, repro_cmd (--target), suggested_assert, per_function, test_strength_bps, mutation_score_effective_bps, shard, history_stats, coverage, and FIPS 180-4 SHA-256 attestation."
+        },
+        "A15": {
+          "score": 99,
+          "evidence": "S",
+          "note": "Full ADE discovery bundle: llms.txt (<100 lines), llms-full.txt, AGENTS.md, CLAUDE.md, skills/alien-pit/SKILL.md, .well-known/agent.json, .well-known/mcp.json, Official MCP Registry server.json (2025-12-11), and 5-client docs/mcp-configs.json."
+        },
+        "A16": {
           "score": 98,
           "evidence": "M",
-          "note": "Measured `build/alien-pit.wasm`: 77,457 B (75.64 KiB raw / 31.98 KiB gz9) < 128 KiB budget, 0 host imports, 0 traps, 0 KiB 500x reuse delta, 83/83 checks PASS, offline browser playground."
+          "note": "Deterministic 0/1/2 exit taxonomy, --min-family-score, --min-test-strength, --max-survivors, --fail-on-no-coverage, --max-unviable-rate-bps, --baseline/--max-drop-bps ratchet, diff-report (0/2/1), and fail-closed all_unviable guard — verified across R5/R9 CLI tests."
+        },
+        "A17": {
+          "score": 97,
+          "evidence": "M",
+          "note": "triage subcommand ranks P0 (NO_COVERAGE) / P1 / P2 with repro_cmd (--target, fixed in R9 #11), suggested_assert (all 15 families), diff-report survivor churn, --fail-fast, --kill-first 15-tier ordering, and filter-stable repro_hint."
+        },
+        "A18": {
+          "score": 98,
+          "evidence": "M",
+          "note": "0 runtime deps, 0 Python, 0 npm deps, 0 WASM host imports, 4.86 ms median native MCP cold-start, ~1.0 MB native CLI, pure --caps none core leaf."
+        },
+        "A19": {
+          "score": 99,
+          "evidence": "M",
+          "note": "Zero-import WASM v3 (12 exports, 116,709 B raw / 46,500 B gz9 final < 128 KiB cap; R7 pre-R9 114,105 B), 0 traps up to D=50,000, 0 KiB 500x reuse delta, 196/196 checks (R7), and 5-tab zero-CDN Lab (0 innerHTML sinks)."
         },
         "A20": {
-          "score": 96,
+          "score": 98,
           "evidence": "M",
-          "note": "C99 C-ABI v2 (`include/alien_pit.h`, `libpit.a` 214 KiB, `libpit.dylib` 236 KiB, 7 symbols); 72/72 strict C99 & 72/72 ASan/UBSan PASS (0 errors)."
+          "note": "C99 C-ABI v3 (13 symbols, 159/159 strict C99 & 159/159 ASan/UBSan clean), safe zero-dep Rust crate (#![deny(unsafe_code)], 10/10 cargo test), plus C99 and Node WASM embedder examples."
         },
         "A21": {
-          "score": 95,
+          "score": 98,
           "evidence": "M",
-          "note": "`--caps none` pure core, 0 WASM host imports, 0 ASan/UBSan errors, 0 OOB/traps, strict HTML XSS escaping (&<>\"'), shell/git injection guards, symlink/pipe isolation, 0 path leaks."
+          "note": "17/17 independent Red-Team audit findings (R9 #423) closed across R9 (#426/#427/#431/#438): pipe isolation, {TESTS}/probe_fn/env_var/diff_base injection blocked, --stage-dir ../ & symlink containment, history symlink/corrupt guard, 61-bit overflow guard, RFC 3629 UTF-8/surrogate/framing DoS, zero innerHTML/XSS/CDN, control-byte stripping."
         },
         "A22": {
-          "score": 88,
+          "score": 96,
           "evidence": "S",
-          "note": "Native SARIF 2.1.0 (`version: 1.1.0`, 9 rules + snippets), GitHub Actions `ci.yml` & `pages.yml`; lacks hosted SaaS dashboard or SonarQube plugin."
+          "note": "Reusable composite action.yml (18 inputs, SHA-256 checksum verification, fail-closed exit propagation), SARIF 2.1.0 (15 rules + snippets), JUnit XML, LCOV, SVG badge, PR comment Markdown, and Ubuntu CI workflow."
         },
         "A23": {
-          "score": 82,
-          "evidence": "S",
-          "note": "v1.1.0 zero-CDN dark-mode standalone HTML (8 KPI cards, 9-family table, O(M log M + L) line-annotated source + inline `repro_hint`), Markdown & hotspot scan; trails Stryker interactive SPA."
+          "score": 95,
+          "evidence": "M",
+          "note": "Stryker-caliber zero-CDN interactive HTML dashboard (src/pit_html.aln: SVG donut, clickable 15-family bar, sortable fn table, inline side-by-side diff drawer, dark/light, j/k///Esc, XSS/control/U+2028-safe, 0 innerHTML, 2,000 mutants in 31 ms), Markdown & hotspot scan. 1 pt below StrykerJS (96) hosted SPA."
         },
         "A24": {
-          "score": 38,
+          "score": 56,
           "evidence": "S",
-          "note": "Honest gap: brand-new v1.1.0 targeting the Alien language with early community adoption versus decade-old JVM/JS/.NET/Rust/Python ecosystems."
+          "note": "100% honest young-ecosystem score (up from 38 in v1.1.0): reflects real artifacts (action.yml, server.json, safe Rust crate 10/10, C99/Node examples, 4 live private Alien repo rollouts, 71.32% self-mutation on 1,855 mutants). Brand-new v2.0.0 does NOT match 10+ years of PITest (96) / StrykerJS (92) / JUnit (98) / Vitest (95) adoption."
         }
       },
       "pillar_unweighted_means": {
-        "P1": 90,
-        "P2": 86.17,
-        "P3": 96.2,
-        "P4": 96.5,
-        "P5": 69.33
+        "P1": 95,
+        "P2": 95,
+        "P3": 98.4,
+        "P4": 98.25,
+        "P5": 82.33
       },
-      "unweighted_mean_24": 88.83
+      "unweighted_mean_24": 94.67
     },
     {
       "id": "pitest",

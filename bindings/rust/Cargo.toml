@@ -1,0 +1,13 @@
+[package]
+name = "alien-pit"
+version = "2.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/AIKitLLC/alien-pit"
+homepage = "https://aikitllc.github.io/alien-pit/"
+description = "Safe zero-dependency Rust wrapper over the alien-pit C99 C-ABI v3 static library (libpit.a, 13 symbols)."
+readme = "../../README.md"
+
+[lib]
+name = "alien_pit"
+path = "src/lib.rs"

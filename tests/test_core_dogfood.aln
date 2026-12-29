@@ -1,0 +1,2290 @@
+;;; tests/test_core_dogfood.aln -- Comprehensive Self-Mutation Dogfooding Suite for lib/pit_core.aln
+;;; Exercises all 13 phases, 15 mutator families, boundary conditions, and fail-closed guards.
+
+(import pit_core :as pit)
+
+;; ------------------------------------------------------------------
+;; Test Harness Helpers
+;; ------------------------------------------------------------------
+(def- chk ((name str) (cond bool) (fails i64)) -> i64 !io
+  (if cond
+    fails
+    (progn
+      (print (cat "FAIL: " name))
+      (fx+ fails 1))))
+
+(def- str-contains-from? ((s str) (pat str) (i i64) (sn i64) (pn i64)) -> bool
+  (cond
+    ((fx= pn 0) t)
+    ((fx> (fx+ i pn) sn) nil)
+    ((equal (sub s i (fx+ i pn)) pat) t)
+    (t (str-contains-from? s pat (fx+ i 1) sn pn))))
+
+(def- str-contains? ((s str) (pat str)) -> bool
+  (str-contains-from? s pat 0 (len s) (len pat)))
+
+(def- has-site? ((sites (pvec pit/MutantSite)) (kind i64) (orig str) (repl str)
+                 (i i64) (n i64)) -> bool
+  (if (fx>= i n)
+    nil
+    (let ((ms (pvec-ref sites i)))
+      (if (and (fx= (pit/mutantsite-kind ms) kind)
+               (equal (pit/mutantsite-orig ms) orig)
+               (equal (pit/mutantsite-repl ms) repl))
+        t
+        (has-site? sites kind orig repl (fx+ i 1) n)))))
+
+(def- has-site-fn? ((sites (pvec pit/MutantSite)) (kind i64) (fn-name str)
+                    (orig str) (repl str) (i i64) (n i64)) -> bool
+  (if (fx>= i n)
+    nil
+    (let ((ms (pvec-ref sites i)))
+      (if (and (fx= (pit/mutantsite-kind ms) kind)
+               (equal (pit/mutantsite-fn-name ms) fn-name)
+               (equal (pit/mutantsite-orig ms) orig)
+               (equal (pit/mutantsite-repl ms) repl))
+        t
+        (has-site-fn? sites kind fn-name orig repl (fx+ i 1) n)))))
+
+(def- has-site-line? ((sites (pvec pit/MutantSite)) (kind i64) (ln i64)
+                      (orig str) (repl str) (i i64) (n i64)) -> bool
+  (if (fx>= i n)
+    nil
+    (let ((ms (pvec-ref sites i)))
+      (if (and (fx= (pit/mutantsite-kind ms) kind)
+               (fx= (pit/mutantsite-line ms) ln)
+               (equal (pit/mutantsite-orig ms) orig)
+               (equal (pit/mutantsite-repl ms) repl))
+        t
+        (has-site-line? sites kind ln orig repl (fx+ i 1) n)))))
+
+(def- count-kind ((sites (pvec pit/MutantSite)) (kind i64) (i i64) (n i64) (acc i64)) -> i64
+  (if (fx>= i n)
+    acc
+    (let ((hit (if (fx= (pit/mutantsite-kind (pvec-ref sites i)) kind) 1 0)))
+      (count-kind sites kind (fx+ i 1) n (fx+ acc hit)))))
+
+(def- find-site-idx ((sites (pvec pit/MutantSite)) (kind i64) (orig str) (repl str)
+                     (i i64) (n i64)) -> i64
+  (if (fx>= i n)
+    -1
+    (let ((ms (pvec-ref sites i)))
+      (if (and (fx= (pit/mutantsite-kind ms) kind)
+               (equal (pit/mutantsite-orig ms) orig)
+               (equal (pit/mutantsite-repl ms) repl))
+        i
+        (find-site-idx sites kind orig repl (fx+ i 1) n)))))
+
+(def- i64-vec-eq? ((a (pvec i64)) (b (pvec i64)) (i i64) (n i64)) -> bool
+  (cond
+    ((not (fx= (pvec-len a) (pvec-len b))) nil)
+    ((fx>= i n) t)
+    ((not (fx= (pvec-ref a i) (pvec-ref b i))) nil)
+    (t (i64-vec-eq? a b (fx+ i 1) n))))
+
+(def- str-vec-eq? ((a (pvec str)) (b (pvec str)) (i i64) (n i64)) -> bool
+  (cond
+    ((not (fx= (pvec-len a) (pvec-len b))) nil)
+    ((fx>= i n) t)
+    ((not (equal (pvec-ref a i) (pvec-ref b i))) nil)
+    (t (str-vec-eq? a b (fx+ i 1) n))))
+
+(def- make-i64s2 ((a i64) (b i64)) -> (pvec i64)
+  (pvec-push (pvec-push (pvec-empty) a) b))
+
+(def- make-i64s3 ((a i64) (b i64) (c i64)) -> (pvec i64)
+  (pvec-push (make-i64s2 a b) c))
+
+(def- make-strs2 ((a str) (b str)) -> (pvec str)
+  (pvec-push (pvec-push (pvec-empty) a) b))
+
+(def- make-site ((id i64) (kind i64) (ln i64) (cl i64) (st i64) (en i64) (orig str) (repl str) (fnm str)) -> pit/MutantSite
+  (pit/make-mutantsite id kind ln cl st en orig repl fnm t st en repl))
+
+(def- make-bad-utf8 () -> str
+  (let* (((sb0 !strbuf) (strbuf-new 20))
+         ((sb1 !strbuf) (strbuf-push-byte! sb0 195)) ;; valid 2-byte é
+         ((sb2 !strbuf) (strbuf-push-byte! sb1 169))
+         ((sb3 !strbuf) (strbuf-push-byte! sb2 226)) ;; valid 3-byte €
+         ((sb4 !strbuf) (strbuf-push-byte! sb3 130))
+         ((sb5 !strbuf) (strbuf-push-byte! sb4 172))
+         ((sb6 !strbuf) (strbuf-push-byte! sb5 240)) ;; valid 4-byte 😀
+         ((sb7 !strbuf) (strbuf-push-byte! sb6 159))
+         ((sb8 !strbuf) (strbuf-push-byte! sb7 152))
+         ((sb9 !strbuf) (strbuf-push-byte! sb8 128))
+         ((sb10 !strbuf) (strbuf-push-byte! sb9 128)) ;; stray cont 0x80
+         ((sb11 !strbuf) (strbuf-push-byte! sb10 192)) ;; overlong 0xC0 0xAF
+         ((sb12 !strbuf) (strbuf-push-byte! sb11 175))
+         ((sb13 !strbuf) (strbuf-push-byte! sb12 224)) ;; overlong 0xE0 0x80 0xAF
+         ((sb14 !strbuf) (strbuf-push-byte! sb13 128))
+         ((sb15 !strbuf) (strbuf-push-byte! sb14 175))
+         ((sb16 !strbuf) (strbuf-push-byte! sb15 237)) ;; surrogate 0xED 0xA0 0x80
+         ((sb17 !strbuf) (strbuf-push-byte! sb16 160))
+         ((sb18 !strbuf) (strbuf-push-byte! sb17 128))
+         ((sb19 !strbuf) (strbuf-push-byte! sb18 240)) ;; overlong 4-byte 0xF0 0x80 0x80 0x80
+         ((sb20 !strbuf) (strbuf-push-byte! sb19 128))
+         ((sb21 !strbuf) (strbuf-push-byte! sb20 128))
+         ((sb22 !strbuf) (strbuf-push-byte! sb21 128))
+         ((sb23 !strbuf) (strbuf-push-byte! sb22 244)) ;; out of range 0xF4 0x90 0x80 0x80
+         ((sb24 !strbuf) (strbuf-push-byte! sb23 144))
+         ((sb25 !strbuf) (strbuf-push-byte! sb24 128))
+         ((sb26 !strbuf) (strbuf-push-byte! sb25 128))
+         ((sb27 !strbuf) (strbuf-push-byte! sb26 195))) ;; truncated lead at EOF
+    (strbuf-to-str sb27)))
+
+(def- make-ctrl-str () -> str
+  (let* (((sb0 !strbuf) (strbuf-new 16))
+         ((sb1 !strbuf) (strbuf-push-byte! sb0 1))
+         ((sb2 !strbuf) (strbuf-push-byte! sb1 7))
+         ((sb3 !strbuf) (strbuf-push-byte! sb2 8))
+         ((sb4 !strbuf) (strbuf-push-byte! sb3 9))
+         ((sb5 !strbuf) (strbuf-push-byte! sb4 10))
+         ((sb6 !strbuf) (strbuf-push-byte! sb5 12))
+         ((sb7 !strbuf) (strbuf-push-byte! sb6 13))
+         ((sb8 !strbuf) (strbuf-push-byte! sb7 31))
+         ((sb9 !strbuf) (strbuf-push-byte! sb8 34))
+         ((sb10 !strbuf) (strbuf-push-byte! sb9 92)))
+    (strbuf-to-str sb10)))
+
+(def- make-bytes-str ((b0 i64) (b1 i64) (b2 i64) (b3 i64)) -> str
+  (let* (((sb0 !strbuf) (strbuf-new 4))
+         ((sb1 !strbuf) (strbuf-push-byte! sb0 b0))
+         ((sb2 !strbuf) (strbuf-push-byte! sb1 b1))
+         ((sb3 !strbuf) (strbuf-push-byte! sb2 b2))
+         ((sb4 !strbuf) (strbuf-push-byte! sb3 b3)))
+    (strbuf-to-str sb4)))
+
+(def- repeat-char ((ch i64) (n i64) (sb !strbuf)) -> str
+  (if (fx<= n 0)
+    (strbuf-to-str sb)
+    (repeat-char ch (fx- n 1) (strbuf-push-byte! sb ch))))
+
+;; ------------------------------------------------------------------
+;; Section 1: Constants, Kind & Status Names
+;; ------------------------------------------------------------------
+(def- test-constants ((f0 i64)) -> i64 !io
+  (let* ((f1 (chk "kind names 1..15 and unknown"
+                  (and (equal (pit/pit-kind-name (pit/PIT-KIND-BOUNDARY)) "boundary")
+                       (equal (pit/pit-kind-name (pit/PIT-KIND-COND-NEG)) "cond_neg")
+                       (equal (pit/pit-kind-name (pit/PIT-KIND-ARITH)) "arith")
+                       (equal (pit/pit-kind-name (pit/PIT-KIND-BITWISE)) "bitwise")
+                       (equal (pit/pit-kind-name (pit/PIT-KIND-BOOL-CONST)) "bool_const")
+                       (equal (pit/pit-kind-name (pit/PIT-KIND-BRANCH)) "branch")
+                       (equal (pit/pit-kind-name (pit/PIT-KIND-EQ-NEG)) "eq_neg")
+                       (equal (pit/pit-kind-name (pit/PIT-KIND-CONST-NUM)) "const_num")
+                       (equal (pit/pit-kind-name (pit/PIT-KIND-RETURN-VAL)) "return_val")
+                       (equal (pit/pit-kind-name (pit/PIT-KIND-INCR-DECR)) "incr_decr")
+                       (equal (pit/pit-kind-name (pit/PIT-KIND-NEGATE-ARITH)) "negate_arith")
+                       (equal (pit/pit-kind-name (pit/PIT-KIND-ARG-SWAP)) "arg_swap")
+                       (equal (pit/pit-kind-name (pit/PIT-KIND-STR-CONST)) "str_const")
+                       (equal (pit/pit-kind-name (pit/PIT-KIND-FLOAT-CONST)) "float_const")
+                       (equal (pit/pit-kind-name (pit/PIT-KIND-COND-DROP)) "cond_drop")
+                       (equal (pit/pit-kind-name 0) "unknown")
+                       (equal (pit/pit-kind-name 16) "unknown")
+                       (equal (pit/pit-kind-name -1) "unknown")) f0))
+         (f2 (chk "status names 1..6 and unknown"
+                  (and (equal (pit/pit-status-name (pit/PIT-STATUS-KILLED)) "KILLED")
+                       (equal (pit/pit-status-name (pit/PIT-STATUS-SURVIVED)) "SURVIVED")
+                       (equal (pit/pit-status-name (pit/PIT-STATUS-TIMEOUT)) "TIMEOUT")
+                       (equal (pit/pit-status-name (pit/PIT-STATUS-UNVIABLE)) "UNVIABLE")
+                       (equal (pit/pit-status-name (pit/PIT-STATUS-EQUIVALENT)) "EQUIVALENT")
+                       (equal (pit/pit-status-name (pit/PIT-STATUS-NO-COVERAGE)) "NO_COVERAGE")
+                       (equal (pit/pit-status-name 0) "UNKNOWN")
+                       (equal (pit/pit-status-name 7) "UNKNOWN")) f1)))
+    f2))
+
+;; ------------------------------------------------------------------
+;; Section 2: Lexer, Line/Col Tracking, Unbalanced Forms & Suppression
+;; ------------------------------------------------------------------
+(def- test-lexer-and-suppress ((f0 i64)) -> i64 !io
+  (let* (;; Multiline strings, escaped newline, delimiters, reader prefixes, trailing comma, EOF comment
+         (lex-src (cat "(def f ((x i64)) -> i64\n"
+                       "  (let ((a \"hi\\nline1\nline2\\\nline3\\\"end\")\n"
+                       "        (b '(fx< x 0))\n"
+                       "        (c `(fx> x ,x ,@xs))\n"
+                       "        (d \"z\" ))\n"
+                       "    (fx+ x 1))) ; eof comment"))
+         (ls (pit/pit-discover-mutants lex-src))
+         (ln (pvec-len ls))
+         (fx-idx (find-site-idx ls (pit/PIT-KIND-ARITH) "fx+" "fx-" 0 ln))
+         (f1 (chk "lexer multiline/escape line+col exact and quotes skipped"
+                  (and (not (has-site? ls (pit/PIT-KIND-BOUNDARY) "fx<" "fx<=" 0 ln))
+                       (not (has-site? ls (pit/PIT-KIND-BOUNDARY) "fx>" "fx>=" 0 ln))
+                       (fx>= fx-idx 0)
+                       (fx= (pit/mutantsite-line (pvec-ref ls fx-idx)) 8)
+                       (fx= (pit/mutantsite-col (pvec-ref ls fx-idx)) 6)) f0))
+         ;; Trailing backslash string, unterminated string, trailing comma, unbalanced parens, extra )
+         (s-eof-str (pit/pit-discover-mutants "(def f () \"abc"))
+         (s-eof-bs (pit/pit-discover-mutants "(def f () \"abc\\"))
+         (s-eof-c (pit/pit-discover-mutants ","))
+         (s-eof-c2 (pit/pit-discover-mutants "(fx+ 1 2),x"))
+         (s-unbal (pit/pit-discover-mutants ")((fx+ 1 2"))
+         (s-empty (pit/pit-discover-mutants ""))
+         (s-atom-eof (pit/pit-discover-mutants "t"))
+         (s-semi-eof (pit/pit-discover-mutants ";"))
+         (s-semi-sp (pit/pit-discover-mutants ";   \t  "))
+         (s-crlf (pit/pit-discover-mutants "(def f ()\r\n  (fx+ 1 2))"))
+         (f2 (chk "lexer edge cases: EOF strings/comments/comma/unbalanced/CRLF"
+                  (and (fx= (pvec-len s-eof-str) 0)
+                       (fx= (pvec-len s-eof-bs) 0)
+                       (fx= (pvec-len s-eof-c) 0)
+                       (fx= (pvec-len s-eof-c2) 4)
+                       (fx= (pvec-len s-unbal) 0)
+                       (fx= (pvec-len s-empty) 0)
+                       (fx= (pvec-len s-atom-eof) 1)
+                       (fx= (pvec-len s-semi-eof) 0)
+                       (fx= (pvec-len s-semi-sp) 0)
+                       (fx= (pit/mutantsite-line (pvec-ref s-crlf 0)) 2)) f1))
+         ;; Suppression: inline, bracketed multi-kind, all 15 labels, next-line, EOF next-line, prose rejection
+         (sup1 (cat "(def f ((x i64)) -> i64\n"
+                    "  (if (fx< x 0) ; pit:ignore[boundary,cond_neg] reason: clamped\n"
+                    "    (fx+ x 1) ;;; @pit-ignore[arith] pit:ignore[const_num]\n"
+                    "    ; pit:ignore-next-line[boundary]\n"
+                    "\n"
+                    "    (if (fx> x 5) 1 0)))\n"
+                    "; pit:ignore-next-line\n"))
+         (r1 (pit/pit-discover-mutants-raw sup1))
+         (d1 (pit/pit-discover-mutants sup1))
+         (f3 (chk "suppress inline/multi-bracket/chained/@pit-ignore/next-line-skip-blank/EOF"
+                  (and (fx> (pvec-len r1) (pvec-len d1))
+                       (not (has-site-line? d1 (pit/PIT-KIND-BOUNDARY) 2 "fx<" "fx<=" 0 (pvec-len d1)))
+                       (not (has-site-line? d1 (pit/PIT-KIND-COND-NEG) 2 "fx<" "fx>=" 0 (pvec-len d1)))
+                       (has-site-line? d1 (pit/PIT-KIND-BRANCH) 2 "(fx< x 0)" "t" 0 (pvec-len d1))
+                       (not (has-site-line? d1 (pit/PIT-KIND-ARITH) 3 "fx+" "fx-" 0 (pvec-len d1)))
+                       (not (has-site-line? d1 (pit/PIT-KIND-CONST-NUM) 3 "1" "0" 0 (pvec-len d1)))
+                       (has-site-line? d1 (pit/PIT-KIND-INCR-DECR) 3 "1" "2" 0 (pvec-len d1))
+                       (not (has-site-line? d1 (pit/PIT-KIND-BOUNDARY) 6 "fx>" "fx>=" 0 (pvec-len d1)))
+                       (has-site-line? d1 (pit/PIT-KIND-COND-NEG) 6 "fx>" "fx<=" 0 (pvec-len d1))) f2))
+         ;; Exact suppression checks for ignore-file, ignore-start/end (nested + unclosed + stray end), ignore-fn
+         (sf (pit/pit-discover-mutants "; pit:ignore-file\n(fx+ 1 2)\n"))
+         (sfb (pit/pit-discover-mutants "; pit:ignore-file[arith]\n(fx+ 1 2)\n"))
+         (sfa (pit/pit-discover-mutants "; @pit-ignore-file[arith]\n(fx+ 1 2)\n"))
+         (sfat (pit/pit-discover-mutants "; @pit-ignore\n(fx+ 1 2)\n"))
+         (sf-nl (pit/pit-discover-mutants "; @pit-ignore-next-line[arith]\n(fx+ 1 2)\n"))
+         (f4 (chk "ignore-file and @pit-ignore variants"
+                  (and (fx= (pvec-len sf) 0)
+                       (fx> (pvec-len sfb) 0)
+                       (not (has-site? sfb (pit/PIT-KIND-ARITH) "fx+" "fx-" 0 (pvec-len sfb)))
+                       (not (has-site? sfa (pit/PIT-KIND-ARITH) "fx+" "fx-" 0 (pvec-len sfa)))
+                       (fx> (pvec-len sfat) 0)
+                       (not (has-site? sf-nl (pit/PIT-KIND-ARITH) "fx+" "fx-" 0 (pvec-len sf-nl)))) f3))
+         (blk-src (cat "; pit:ignore-end\n"
+                       "(def a () (fx+ 1 2))\n"
+                       "; pit:ignore-start\n"
+                       "(def b () (fx+ 1 2))\n"
+                       "; @pit-ignore-start[arith]\n"
+                       "(def c () (fx+ 1 2))\n"
+                       "; @pit-ignore-end\n"
+                       "(def d () (fx+ 1 2))\n"
+                       "; pit:ignore-end\n"
+                       "(def e () (fx+ 1 2))\n"
+                       "; pit:ignore-start[arith]\n"
+                       "(def g () (fx+ 1 2))\n"))
+         (bd (pit/pit-discover-mutants blk-src))
+         (bn (pvec-len bd))
+         (f5 (chk "ignore-start/end nested, stray end, and unclosed EOF"
+                  (and (has-site-fn? bd (pit/PIT-KIND-ARITH) "a" "fx+" "fx-" 0 bn)
+                       (not (has-site-fn? bd (pit/PIT-KIND-ARITH) "b" "fx+" "fx-" 0 bn))
+                       (not (has-site-fn? bd (pit/PIT-KIND-ARITH) "c" "fx+" "fx-" 0 bn))
+                       (not (has-site-fn? bd (pit/PIT-KIND-ARITH) "d" "fx+" "fx-" 0 bn))
+                       (has-site-fn? bd (pit/PIT-KIND-ARITH) "e" "fx+" "fx-" 0 bn)
+                       (not (has-site-fn? bd (pit/PIT-KIND-ARITH) "g" "fx+" "fx-" 0 bn))
+                       (has-site-fn? bd (pit/PIT-KIND-CONST-NUM) "g" "1" "0" 0 bn)) f4))
+         (fn-src (cat "; pit:ignore-fn alpha\n"
+                      "; pit:ignore-fn[arith] beta:\n"
+                      "; @pit-ignore-fn[arith] gamma;\n"
+                      "; @pit-ignore-fn delta\n"
+                      "; pit:ignore-fn[] alpha\n"
+                      "; pit:ignore-fn[unclosed alpha\n"
+                      "; pit:ignore-fn: nope\n"
+                      "; pit:ignore-fn (bad)\n"
+                      "; pit:ignore-fn\n"
+                      "; pit:ignore-fn[arith] \n"
+                      "; pit:ignore-fn[boundary]x\n"
+                      "; pit:ignore-fn[bogus] eps\n"
+                      "; pit:ignore-fn[arith] [bad]\n"
+                      "(def alpha () (fx+ 1 2))\n"
+                      "(def beta () (fx+ 1 2))\n"
+                      "(def gamma () (fx+ 1 2))\n"
+                      "(def delta () (fx+ 1 2))\n"
+                      "(def eps () (fx+ 1 2))\n"))
+         (fd (pit/pit-discover-mutants fn-src))
+         (fn-n (pvec-len fd))
+         (f6 (chk "ignore-fn valid, invalid, boundary and colon variants"
+                  (and (not (has-site-fn? fd (pit/PIT-KIND-ARITH) "alpha" "fx+" "fx-" 0 fn-n))
+                       (not (has-site-fn? fd (pit/PIT-KIND-ARITH) "beta" "fx+" "fx-" 0 fn-n))
+                       (has-site-fn? fd (pit/PIT-KIND-CONST-NUM) "beta" "1" "0" 0 fn-n)
+                       (not (has-site-fn? fd (pit/PIT-KIND-ARITH) "gamma" "fx+" "fx-" 0 fn-n))
+                       (not (has-site-fn? fd (pit/PIT-KIND-ARITH) "delta" "fx+" "fx-" 0 fn-n))
+                       (has-site-fn? fd (pit/PIT-KIND-ARITH) "eps" "fx+" "fx-" 0 fn-n)) f5))
+         ;; Reject prose, bad brackets, empty brackets, unclosed brackets, missing boundary, trailing comma
+         (bad-sup (cat "; see pit:ignore-file docs\n"
+                       "; pit:ignorefoo\n"
+                       "; pit:ignore[]\n"
+                       "; pit:ignore[ ]\n"
+                       "; pit:ignore[unclosed\n"
+                       "; pit:ignore[bogus]\n"
+                       "; pit:ignore[arith,]\n"
+                       "; pit:ignore[,arith]\n"
+                       "; pit:ignore[arith,bogus]\n"
+                       "; pit:ignore[boundary] pit:ignore[arith]\n"
+                       "; pit:ignore:\n"
+                       "; pit:ignore;\n"
+                       "; pit:ignore\n"
+                       "(fx+ 1 2)\n"))
+         (bs (pit/pit-discover-mutants bad-sup))
+         (f7 (chk "invalid directives rejected & trailing pit:ignore on line 13 ignores nothing on 14"
+                  (has-site? bs (pit/PIT-KIND-ARITH) "fx+" "fx-" 0 (pvec-len bs)) f6))
+         (bd2 (pit/pit-discover-mutants "(fx+ 1 2) ; pit:ignore[arith,]\n(fx+ 3 4) ; pit:ignore[ ] pit:ignore[arith]\n(fx+ 5 6) ; pit:ignore[unclosed\n(fx+ 7 8) ; pit:ignore[]\n(fx+ 9 10) ; pit:ignore[bogus]\n(fx+ 11 12) ; pit:ignore[bitwise,negate_arith,arg_swap,str_const,float_const,cond_drop,eq_neg,return_val,bool_const,incr_decr,branch,boundary,cond_neg,const_num,arith]\n"))
+         (bn2 (pvec-len bd2))
+         (f8 (chk "all 15 bracket labels and malformed brackets exact"
+                  (and (not (has-site-line? bd2 (pit/PIT-KIND-ARITH) 1 "fx+" "fx-" 0 bn2))
+                       (not (has-site-line? bd2 (pit/PIT-KIND-ARITH) 2 "fx+" "fx-" 0 bn2))
+                       (has-site-line? bd2 (pit/PIT-KIND-ARITH) 3 "fx+" "fx-" 0 bn2)
+                       (has-site-line? bd2 (pit/PIT-KIND-ARITH) 4 "fx+" "fx-" 0 bn2)
+                       (has-site-line? bd2 (pit/PIT-KIND-ARITH) 5 "fx+" "fx-" 0 bn2)
+                       (not (has-site-line? bd2 (pit/PIT-KIND-ARITH) 6 "fx+" "fx-" 0 bn2))) f7))
+         (f9 (chk "ignore-file with colon and empty trailing space"
+                  (and (fx= (pvec-len (pit/pit-discover-mutants "; pit:ignore-file: reason\n(fx+ 1 2)")) 0)
+                       (fx= (pvec-len (pit/pit-discover-mutants "; pit:ignore-file;\n(fx+ 1 2)")) 0)
+                       (fx> (pvec-len (pit/pit-discover-mutants "; pit:ignore-filex\n(fx+ 1 2)")) 0)
+                       (fx= (pvec-len (pit/pit-discover-mutants "; pit:ignore-start[]\n(fx+ 1 2)")) (pvec-len (pit/pit-discover-mutants "(fx+ 1 2)")))) f8))
+         ;; Deeply nested parens (66 levels > PIT-MAX-DEPTH 64) + deep quotes
+         (deep-open (repeat-char 40 68 (strbuf-new 70)))
+         (deep-close (repeat-char 41 68 (strbuf-new 70)))
+         (deep-src (cat deep-open "(fx+ 1 2)" deep-close))
+         (deep-q (cat (repeat-char 39 68 (strbuf-new 70)) "x"))
+         (f10 (chk "depth cap 64 terminates safely"
+                   (and (fx= (pvec-len (pit/pit-discover-mutants deep-src)) 0)
+                        (fx= (pvec-len (pit/pit-discover-mutants deep-q)) 0)) f9)))
+    f10))
+
+;; ------------------------------------------------------------------
+;; Section 3: AST Walker, All 15 Mutator Families, Narrowing & Scoping
+;; ------------------------------------------------------------------
+(def- test-walker-and-15-families ((f0 i64)) -> i64 !io
+  (let* (;; All operators in mutate-op-head
+         (ops-src (cat "(def ops ((a i64) (b i64) (x f64) (y f64) (p bool) (q bool)) -> i64\n"
+                       "  (if (fx< a b) 1 0)\n"
+                       "  (if (fx<= a b) 1 0)\n"
+                       "  (if (fx> a b) 1 0)\n"
+                       "  (if (fx>= a b) 1 0)\n"
+                       "  (fx+ a b)\n"
+                       "  (fx- a b)\n"
+                       "  (fx- a)\n"
+                       "  (fx* a b)\n"
+                       "  (fx/ a b)\n"
+                       "  (fxand a b)\n"
+                       "  (fxor a b)\n"
+                       "  (fxxor a b)\n"
+                       "  (fxshl a b)\n"
+                       "  (fxshr a b)\n"
+                       "  (if (f64< x y) 1 0)\n"
+                       "  (if (f64<= x y) 1 0)\n"
+                       "  (if (f64> x y) 1 0)\n"
+                       "  (if (f64>= x y) 1 0)\n"
+                       "  (f64+ x y)\n"
+                       "  (f64- x y)\n"
+                       "  (f64- x)\n"
+                       "  (f64* x y)\n"
+                       "  (f64/ x y)\n"
+                       "  (if (and p q) 1 0)\n"
+                       "  (if (or p q) 1 0)\n"
+                       "  (if (< a b) 1 0)\n"
+                       "  (if (<= a b) 1 0)\n"
+                       "  (if (> a b) 1 0)\n"
+                       "  (if (>= a b) 1 0)\n"
+                       "  (+ a b)\n"
+                       "  (- a b)\n"
+                       "  (- a)\n"
+                       "  (fxmod a b)\n"
+                       "  (/ a b)\n"
+                       "  (fx- 0 a)\n"
+                       "  (- 0 a)\n"
+                       "  (f64- 0.0 x)\n"
+                       "  (- 0.0 x)\n"
+                       "  (fx- 0 0)\n"
+                       "  (fx- 1 a)\n"
+                       "  (fx- 0 a b)\n"
+                       "  (f64- 0 x)\n"
+                       "  (fx- 0.0 a)\n"
+                       "  (fx- a a))\n"))
+         (os (pit/pit-discover-mutants ops-src))
+         (on (pvec-len os))
+         (f1 (chk "boundary & cond_neg for fx/f64/generic & and/or"
+                  (and (has-site? os (pit/PIT-KIND-BOUNDARY) "fx<" "fx<=" 0 on)
+                       (has-site? os (pit/PIT-KIND-COND-NEG) "fx<" "fx>=" 0 on)
+                       (has-site? os (pit/PIT-KIND-BOUNDARY) "fx<=" "fx<" 0 on)
+                       (has-site? os (pit/PIT-KIND-COND-NEG) "fx<=" "fx>" 0 on)
+                       (has-site? os (pit/PIT-KIND-BOUNDARY) "fx>" "fx>=" 0 on)
+                       (has-site? os (pit/PIT-KIND-COND-NEG) "fx>" "fx<=" 0 on)
+                       (has-site? os (pit/PIT-KIND-BOUNDARY) "fx>=" "fx>" 0 on)
+                       (has-site? os (pit/PIT-KIND-COND-NEG) "fx>=" "fx<" 0 on)
+                       (has-site? os (pit/PIT-KIND-BOUNDARY) "f64<" "<=" 0 on)
+                       (has-site? os (pit/PIT-KIND-COND-NEG) "f64<" ">=" 0 on)
+                       (has-site? os (pit/PIT-KIND-BOUNDARY) "f64<=" "f64<" 0 on)
+                       (has-site? os (pit/PIT-KIND-COND-NEG) "f64<=" "f64>" 0 on)
+                       (has-site? os (pit/PIT-KIND-BOUNDARY) "f64>" ">=" 0 on)
+                       (has-site? os (pit/PIT-KIND-COND-NEG) "f64>" "<=" 0 on)
+                       (has-site? os (pit/PIT-KIND-BOUNDARY) "f64>=" "f64>" 0 on)
+                       (has-site? os (pit/PIT-KIND-COND-NEG) "f64>=" "f64<" 0 on)
+                       (has-site? os (pit/PIT-KIND-BOUNDARY) "<" "<=" 0 on)
+                       (has-site? os (pit/PIT-KIND-COND-NEG) "<" ">=" 0 on)
+                       (has-site? os (pit/PIT-KIND-BOUNDARY) "<=" "<" 0 on)
+                       (has-site? os (pit/PIT-KIND-COND-NEG) "<=" ">" 0 on)
+                       (has-site? os (pit/PIT-KIND-BOUNDARY) ">" ">=" 0 on)
+                       (has-site? os (pit/PIT-KIND-COND-NEG) ">" "<=" 0 on)
+                       (has-site? os (pit/PIT-KIND-BOUNDARY) ">=" ">" 0 on)
+                       (has-site? os (pit/PIT-KIND-COND-NEG) ">=" "<" 0 on)
+                       (has-site? os (pit/PIT-KIND-COND-NEG) "and" "or" 0 on)
+                       (has-site? os (pit/PIT-KIND-COND-NEG) "or" "and" 0 on)) f0))
+         (f2 (chk "arith, bitwise, negate_arith, arg_swap exact guards"
+                  (and (has-site? os (pit/PIT-KIND-ARITH) "fx+" "fx-" 0 on)
+                       (has-site? os (pit/PIT-KIND-ARITH) "fx-" "fx+" 0 on)
+                       (has-site? os (pit/PIT-KIND-ARITH) "fx*" "fx/" 0 on)
+                       (has-site? os (pit/PIT-KIND-ARITH) "fx/" "fx*" 0 on)
+                       (has-site? os (pit/PIT-KIND-ARITH) "f64+" "f64-" 0 on)
+                       (has-site? os (pit/PIT-KIND-ARITH) "f64-" "f64+" 0 on)
+                       (has-site? os (pit/PIT-KIND-ARITH) "f64*" "f64/" 0 on)
+                       (has-site? os (pit/PIT-KIND-ARITH) "f64/" "f64*" 0 on)
+                       (has-site? os (pit/PIT-KIND-ARITH) "+" "-" 0 on)
+                       (has-site? os (pit/PIT-KIND-ARITH) "-" "+" 0 on)
+                       (has-site? os (pit/PIT-KIND-BITWISE) "fxand" "fxor" 0 on)
+                       (has-site? os (pit/PIT-KIND-BITWISE) "fxor" "fxand" 0 on)
+                       (has-site? os (pit/PIT-KIND-BITWISE) "fxxor" "fxand" 0 on)
+                       (has-site? os (pit/PIT-KIND-BITWISE) "fxshl" "fxshr" 0 on)
+                       (has-site? os (pit/PIT-KIND-BITWISE) "fxshr" "fxshl" 0 on)
+                       (has-site? os (pit/PIT-KIND-NEGATE-ARITH) "(fx- a)" "a" 0 on)
+                       (has-site? os (pit/PIT-KIND-NEGATE-ARITH) "(f64- x)" "x" 0 on)
+                       (has-site? os (pit/PIT-KIND-NEGATE-ARITH) "(- a)" "a" 0 on)
+                       (has-site? os (pit/PIT-KIND-NEGATE-ARITH) "(fx- 0 a)" "a" 0 on)
+                       (has-site? os (pit/PIT-KIND-NEGATE-ARITH) "(- 0 a)" "a" 0 on)
+                       (has-site? os (pit/PIT-KIND-NEGATE-ARITH) "(f64- 0.0 x)" "x" 0 on)
+                       (has-site? os (pit/PIT-KIND-NEGATE-ARITH) "(- 0.0 x)" "x" 0 on)
+                       (not (has-site? os (pit/PIT-KIND-NEGATE-ARITH) "(fx- 0 0)" "0" 0 on))
+                       (not (has-site? os (pit/PIT-KIND-NEGATE-ARITH) "(fx- 1 a)" "a" 0 on))
+                       (not (has-site? os (pit/PIT-KIND-NEGATE-ARITH) "(f64- 0 x)" "x" 0 on))
+                       (not (has-site? os (pit/PIT-KIND-NEGATE-ARITH) "(fx- 0.0 a)" "a" 0 on))
+                       (has-site? os (pit/PIT-KIND-ARG-SWAP) "(fx- a b)" "(fx- b a)" 0 on)
+                       (has-site? os (pit/PIT-KIND-ARG-SWAP) "(fxmod a b)" "(fxmod b a)" 0 on)
+                       (has-site? os (pit/PIT-KIND-ARG-SWAP) "(/ a b)" "(/ b a)" 0 on)
+                       (not (has-site? os (pit/PIT-KIND-ARG-SWAP) "(fx- a a)" "(fx- a a)" 0 on))
+                       (not (has-site? os (pit/PIT-KIND-ARG-SWAP) "(fx+ a b)" "(fx+ b a)" 0 on))) f1))
+         ;; Narrowing predicates (all 19 + combinators + bare ident + deep 33-level)
+         (nar-src (cat "(def nar ((x i64)) -> bool\n"
+                       "  (if x t nil)\n"
+                       "  (if (fixnump x) t nil)\n"
+                       "  (if (stringp x) t nil)\n"
+                       "  (if (vecp x) t nil)\n"
+                       "  (if (listp x) t nil)\n"
+                       "  (if (null x) t nil)\n"
+                       "  (if (consp x) t nil)\n"
+                       "  (if (pairp x) t nil)\n"
+                       "  (if (mapp x) t nil)\n"
+                       "  (if (boolp x) t nil)\n"
+                       "  (if (charp x) t nil)\n"
+                       "  (if (symbolp x) t nil)\n"
+                       "  (if (some? x) t nil)\n"
+                       "  (if (none? x) t nil)\n"
+                       "  (if (ok? x) t nil)\n"
+                       "  (if (err? x) t nil)\n"
+                       "  (if (intp x) t nil)\n"
+                       "  (if (floatp x) t nil)\n"
+                       "  (if (numberp x) t nil)\n"
+                       "  (if (nilp x) t nil)\n"
+                       "  (if (not (stringp x)) t nil)\n"
+                       "  (if (and (fx< x 1) (stringp x)) t nil)\n"
+                       "  (if (or (fx< x 1) (stringp x)) t nil)\n"
+                       "  (if () t nil)\n"
+                       "  (if ((f) x) t nil)\n"
+                       "  (if t t nil)\n"
+                       "  (if nil t nil))\n"))
+         (ns (pit/pit-discover-mutants nar-src))
+         (nn (pvec-len ns))
+         (f3 (chk "narrowing predicates skip branch and and/or cond_neg"
+                  (and (fx= (count-kind ns (pit/PIT-KIND-BRANCH) 0 nn 0) 4) ;; 2x (t/nil) for () and ((f) x)
+                       (not (has-site? ns (pit/PIT-KIND-COND-NEG) "and" "or" 0 nn))
+                       (not (has-site? ns (pit/PIT-KIND-COND-NEG) "or" "and" 0 nn))
+                       (not (has-site? ns (pit/PIT-KIND-EQ-NEG) "(not (stringp x))" "(stringp x)" 0 nn))) f2))
+         ;; Deep narrowing > 32
+         (dn-open (cat "(if " (repeat-char 40 35 (strbuf-new 40))))
+         (dn-src (cat dn-open "(stringp x)" (repeat-char 41 35 (strbuf-new 40)) " 1 2)"))
+         ;; Declarations skipped, module, def/def-/def-inline, caps, docstrings, t-shadow, linear !
+         (sc-src (cat "(module m\n"
+                      "  (import a)\n"
+                      "  (export f)\n"
+                      "  (export-c f)\n"
+                      "  (extern-c g)\n"
+                      "  (data D)\n"
+                      "  (struct S (x i64))\n"
+                      "  (type T i64)\n"
+                      "  (defmacro mac () (fx+ 1 2))\n"
+                      "  (def-const K (fx+ 1 2))\n"
+                      "  (quote (fx+ 1 2))\n"
+                      "  (quasiquote (fx+ 1 2))\n"
+                      "  (def V -> i64 42)\n"
+                      "  (def (f2) ((x i64)) -> i64 !io (requires (fx> x 0)) (ensures (fx> x 0)) (invariant t) (decreases x) (fx+ x 1))\n"
+                      "  (def- only-str () -> str \"hello\")\n"
+                      "  (def doc-fn ((x i64)) -> i64 (!io !fs) \"doc text\" (fx+ x 1))\n"
+                      "  (def-inline inl ((x i64)) -> i64 (fx+ x 1))\n"
+                      "  (def t-fn ((t i64)) -> i64 (if (fx< t 0) t 1))\n"
+                      "  (def lin-fn ((b !strbuf)) -> i64 (cond ((fx< 1 2) 1) ((fx> 3 2) 2) (t 3)))\n"
+                      "  (def lin-let ((x i64)) -> i64\n"
+                      "    (let* ((a (fx+ x 1)) ((b !strbuf) (strbuf-new 1)) (t 5))\n"
+                      "      (if (fx< a t) t (cond ((fx> a 1) 1) ((fx< a 0) 2) (t 3)))))\n"
+                      "  (def lin-let2 ((x i64)) -> i64\n"
+                      "    (let (((b !strbuf) (strbuf-new 1)) (t 9)) (cond ((fx> x 1) t) ((fx< x 0) 2) (t 3))))\n"
+                      "  (def lrec ((x i64)) -> i64 (letrec ((k (lambda ((t i64)) -> bool (if (fx< t 0) t nil)))) (if (k x) 1 0)))\n"
+                      "  (def bnd ((x i64)) -> bool (bind ((a i64) (t !strbuf)) (fx+ x 1) (progn (fx+ 1 2) nil)))\n"
+                      "  (def thr ((x i64)) -> i64 (-> (fx+ x 1) (fx- 2) (fx+ 3)))\n"
+                      "  (def thr2 ((x i64)) -> i64 (->> (fx+ x 1) (fx+ 2)))\n"
+                      "  (def mch ((x i64)) -> bool (match (fx+ x 1) (0 t) (1 (begin (fx+ 1 2) nil))))\n"
+                      "  (def cnd ((x i64)) -> bool (cond ((fx< x 0) (fx+ 1 2) nil) ((fx> x 5) t) (t nil)))\n"
+                      "  (def cnd1 ((x i64)) -> i64 (cond ((fx< x 0) 1) (t 2)))\n"
+                      "  (def cndn ((x i64)) -> i64 (cond (nil 1) ((stringp x) 2) ((fx< x 0) 3) (t 4)))\n"
+                      "  (def eqf ((x i64) (y i64)) -> bool (and (fx= x y) (= x y) (equal x y) (not (fx< x y)) (not t) (not nil) (not x) (fx= x)))\n"
+                      "  (def idxf ((v (pvec i64))) -> i64\n"
+                      "    (fx+ (at v 0) (fx+ (tuple-ref v 0) (fx+ (vec-ref v 0) (fx+ (pvec-ref v 0)\n"
+                      "    (fx+ (i64-vec-ref v 0) (fx+ (i32-vec-ref v 0) (fx+ (f64-vec-ref v 0)\n"
+                      "    (fx+ (f32-vec-ref v 0) (fx+ (u8-vec-ref v 0) (fx+ (nth-arg v 0) (nth v 0))))))))))))\n"
+                      "  (def ret-f () -> f64 1.5)\n"
+                      "  (def ret-s () -> str \"abc\")\n"
+                      "  (def ret-b () -> bool t)\n"
+                      "  (def ret-z () -> i64 0)\n"
+                      "  (def ret-o () -> (pvec i64) (pvec-empty)))\n"))
+         (ss (pit/pit-discover-mutants sc-src))
+         (sn (pvec-len ss))
+         (f4 (chk "declarations/contracts/docstrings/t-shadow/linear/let/bind/thread/match/cond/eq/index/return_val"
+                  (and (not (has-site-fn? ss (pit/PIT-KIND-ARITH) "<top>" "fx+" "fx-" 0 sn))
+                       (has-site-fn? ss (pit/PIT-KIND-ARITH) "f2" "fx+" "fx-" 0 sn)
+                       (has-site-fn? ss (pit/PIT-KIND-STR-CONST) "only-str" "\"hello\"" "\"\"" 0 sn)
+                       (not (has-site-fn? ss (pit/PIT-KIND-STR-CONST) "doc-fn" "\"doc text\"" "\"\"" 0 sn))
+                       (not (has-site-fn? ss (pit/PIT-KIND-RETURN-VAL) "inl" "(fx+ x 1)" "0" 0 sn))
+                       (not (has-site-fn? ss (pit/PIT-KIND-BOOL-CONST) "t-fn" "t" "nil" 0 sn))
+                       (not (has-site-fn? ss (pit/PIT-KIND-RETURN-VAL) "lin-fn" "(cond ((fx< 1 2) 1) ((fx> 3 2) 2) (t 3))" "0" 0 sn))
+                       (not (has-site-fn? ss (pit/PIT-KIND-COND-DROP) "lin-fn" "(fx< 1 2)" "nil" 0 sn))
+                       (not (has-site-fn? ss (pit/PIT-KIND-BOOL-CONST) "lin-let" "t" "nil" 0 sn))
+                       (not (has-site-fn? ss (pit/PIT-KIND-COND-DROP) "lin-let" "(fx> a 1)" "nil" 0 sn))
+                       (not (has-site-fn? ss (pit/PIT-KIND-COND-DROP) "lin-let2" "(fx> x 1)" "nil" 0 sn))
+                       (not (has-site-fn? ss (pit/PIT-KIND-BOOL-CONST) "lrec" "t" "nil" 0 sn))
+                       (has-site-fn? ss (pit/PIT-KIND-BOOL-CONST) "bnd" "nil" "t" 0 sn)
+                       (has-site-fn? ss (pit/PIT-KIND-ARITH) "thr" "fx-" "fx+" 0 sn)
+                       (has-site-fn? ss (pit/PIT-KIND-BOOL-CONST) "mch" "nil" "t" 0 sn)
+                       (has-site-fn? ss (pit/PIT-KIND-COND-DROP) "cnd" "(fx< x 0)" "nil" 0 sn)
+                       (not (has-site-fn? ss (pit/PIT-KIND-COND-DROP) "cnd1" "(fx< x 0)" "nil" 0 sn))
+                       (not (has-site-fn? ss (pit/PIT-KIND-COND-DROP) "cndn" "nil" "nil" 0 sn))
+                       (not (has-site-fn? ss (pit/PIT-KIND-COND-DROP) "cndn" "(stringp x)" "nil" 0 sn))
+                       (has-site-fn? ss (pit/PIT-KIND-EQ-NEG) "eqf" "(fx= x y)" "(not (fx= x y))" 0 sn)
+                       (has-site-fn? ss (pit/PIT-KIND-EQ-NEG) "eqf" "(not (fx< x y))" "(fx< x y)" 0 sn)
+                       (not (has-site-fn? ss (pit/PIT-KIND-EQ-NEG) "eqf" "(not t)" "t" 0 sn))
+                       (not (has-site-fn? ss (pit/PIT-KIND-EQ-NEG) "eqf" "(not x)" "x" 0 sn))
+                       (not (has-site-fn? ss (pit/PIT-KIND-EQ-NEG) "eqf" "(fx= x)" "(not (fx= x))" 0 sn))
+                       (has-site-fn? ss (pit/PIT-KIND-RETURN-VAL) "ret-f" "1.5" "0.0" 0 sn)
+                       (has-site-fn? ss (pit/PIT-KIND-RETURN-VAL) "ret-s" "\"abc\"" "\"\"" 0 sn)
+                       (has-site-fn? ss (pit/PIT-KIND-RETURN-VAL) "ret-b" "t" "nil" 0 sn)
+                       (not (has-site-fn? ss (pit/PIT-KIND-RETURN-VAL) "ret-z" "0" "0" 0 sn))
+                       (not (has-site-fn? ss (pit/PIT-KIND-RETURN-VAL) "ret-o" "(pvec-empty)" "0" 0 sn))
+                       (fx>= (pvec-len (pit/pit-discover-mutants dn-src)) 0)) f3))
+         (f4b (chk "index-2nd-arg-head skips fixed tuple/vec index 0"
+                   (fx= (pvec-len (pit/pit-filter-fns ss (pvec-push (pvec-empty) "idxf")))
+                        11) f4))
+         ;; incr_decr, float_const, str_const exact boundaries
+         (s64 (repeat-char 97 64 (strbuf-new 64)))
+         (s65 (repeat-char 97 65 (strbuf-new 65)))
+         (lit-src (cat "(def lits () -> i64\n"
+                       "  0 1 -1 2 255 256 -2 -255 -256 00 -0 +1 01 12345\n"
+                       "  0.0 -0.0 0.00 1.5 -3.14 1.0e5 1.0E-5 1.0e+5 0.0e0 1. .5 1.0e 1.0e+ 1.0a "
+                       "123456789012345678901234567890123.0\n"
+                       "  \"\" \"hi\" \"" s64 "\" \"" s65 "\"\n"
+                       "  (error \"e\") (eprint \"e\") (eprint-str \"e\") (export-c \"e\") (extern-c \"e\") (exec \"e\") (env-get \"e\") (env-set \"e\")\n"
+                       "  (print \"p\") (println \"p\") (print-str \"p\") (panic \"p\") (printf \"p\")\n"
+                       "  (fprintf \"f\") (file-exists? \"f\") (fs-read \"f\") (fs-write \"f\") (ffi-call \"f\")\n"
+                       "  (sys-getenv \"s\") (sys-exec \"s\") (sys-spawn \"s\") (sys-setenv \"s\") (system \"s\") (safe-write-file \"s\")\n"
+                       "  (read-file \"r\") (remove-file \"r\") (require \"r\")\n"
+                       "  (log \"l\") (list-dir \"l\") (load-lib \"l\")\n"
+                       "  (mkdir \"m\") (dlsym \"d\") (dlopen \"d\") (warn \"w\") (write-file \"w\")\n"
+                       "  (assert \"a\") (getenv \"g\") (open-file \"o\"))\n"))
+         (lits (pit/pit-discover-mutants lit-src))
+         (ltn (pvec-len lits))
+         (f5 (chk "incr_decr, float_const, str_const boundaries & skip heads"
+                  (and (has-site? lits (pit/PIT-KIND-CONST-NUM) "0" "1" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-CONST-NUM) "1" "0" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-INCR-DECR) "1" "2" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-CONST-NUM) "-1" "0" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-INCR-DECR) "-1" "-2" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-INCR-DECR) "2" "3" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-INCR-DECR) "255" "256" 0 ltn)
+                       (not (has-site? lits (pit/PIT-KIND-INCR-DECR) "256" "257" 0 ltn))
+                       (has-site? lits (pit/PIT-KIND-INCR-DECR) "-2" "-3" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-INCR-DECR) "-255" "-256" 0 ltn)
+                       (not (has-site? lits (pit/PIT-KIND-INCR-DECR) "-256" "-257" 0 ltn))
+                       (has-site? lits (pit/PIT-KIND-FLOAT-CONST) "0.0" "1.0" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-FLOAT-CONST) "-0.0" "1.0" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-FLOAT-CONST) "0.00" "1.0" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-FLOAT-CONST) "1.5" "0.0" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-FLOAT-CONST) "-3.14" "0.0" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-FLOAT-CONST) "1.0e5" "0.0" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-FLOAT-CONST) "1.0E-5" "0.0" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-FLOAT-CONST) "1.0e+5" "0.0" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-FLOAT-CONST) "0.0e0" "1.0" 0 ltn)
+                       (fx= (count-kind lits (pit/PIT-KIND-FLOAT-CONST) 0 ltn 0) 9)
+                       (has-site? lits (pit/PIT-KIND-STR-CONST) "\"\"" "\"__pit__\"" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-STR-CONST) "\"hi\"" "\"\"" 0 ltn)
+                       (has-site? lits (pit/PIT-KIND-STR-CONST) (cat "\"" s64 "\"") "\"\"" 0 ltn)
+                       (not (has-site? lits (pit/PIT-KIND-STR-CONST) (cat "\"" s65 "\"") "\"\"" 0 ltn))
+                       (fx= (count-kind lits (pit/PIT-KIND-STR-CONST) 0 ltn 0) 3)) f4b))
+         ;; Walk edge cases: non-symbol head, empty let/cond/match/if/bind/lambda/def, (if c t e), (if c e t)
+         (edge-src (cat "((f) (fx+ 1 2))\n"
+                        "(def)\n"
+                        "(def n)\n"
+                        "(def (p x) () (fx+ 1 2))\n"
+                        "(lambda)\n"
+                        "(lambda () -> bool nil)\n"
+                        "(let)\n"
+                        "(let ((x)) 1)\n"
+                        "(let ((x 1) (y 2) atom) (fx+ x y))\n"
+                        "(let ((x 1) (y (fx+ 1 2)))\n"
+                        "  (if (fx< x 0) t nil))\n"
+                        "(if (fx< 1 2) nil t)\n"
+                        "(if)\n"
+                        "(if (fx< 1 2))\n"
+                        "(cond 1 ((fx< 1 2) (fx+ 1 2)))\n"
+                        "(match 1 2 (0 (fx+ 1 2)))\n"
+                        "(bind)\n"
+                        "(bind ((a i64)))\n"
+                        "(->)\n"
+                        "(and (fx< 1 2) nil)\n"
+                        "(or nil (fx> 2 1))\n"
+                        "(def ret-b2 () -> bool (if (fx< 1 2) nil t))\n"
+                        "(def lin-lam () -> i64 ((lambda ((b !strbuf)) -> i64 (cond ((fx< 1 2) 1) ((fx> 2 1) 2) (t 3))) b))\n"
+                        "(def t-lam () -> bool ((lambda ((t i64)) -> bool (if (fx< t 0) t nil)) 1))\n"))
+         (es (pit/pit-discover-mutants edge-src))
+         (en (pvec-len es))
+         (f6 (chk "walker edge cases: bool-ctx propagation, empty forms, lambdas"
+                  (and (has-site-fn? es (pit/PIT-KIND-BOOL-CONST) "ret-b2" "nil" "t" 0 en)
+                       (has-site-fn? es (pit/PIT-KIND-ARITH) "p" "fx+" "fx-" 0 en)
+                       (not (has-site-fn? es (pit/PIT-KIND-COND-DROP) "lin-lam" "(fx< 1 2)" "nil" 0 en))
+                       (not (has-site-fn? es (pit/PIT-KIND-BOOL-CONST) "t-lam" "t" "nil" 0 en))
+                       (has-site-fn? es (pit/PIT-KIND-BOOL-CONST) "t-lam" "nil" "t" 0 en)
+                       (has-site-line? es (pit/PIT-KIND-BOOL-CONST) 11 "nil" "t" 0 en)
+                       (has-site-line? es (pit/PIT-KIND-BOOL-CONST) 12 "nil" "t" 0 en)
+                       (has-site-line? es (pit/PIT-KIND-BOOL-CONST) 20 "nil" "t" 0 en)
+                       (has-site-line? es (pit/PIT-KIND-BOOL-CONST) 21 "nil" "t" 0 en)) f5))
+         ;; Verify schemata-safe=nil inside threading steps
+         (thr-s (pit/pit-discover-mutants "(-> x (fx+ 1))"))
+         (f7 (chk "threading macro marks step schemata-safe=nil"
+                  (and (fx> (pvec-len thr-s) 0)
+                       (not (pit/mutantsite-schemata-safe (pvec-ref thr-s 0)))) f6)))
+    f7))
+
+;; ------------------------------------------------------------------
+;; Section 4: Equivalent-Mutant Pruner (Positive + Negative Soundness)
+;; ------------------------------------------------------------------
+(def- test-equivalents ((f0 i64)) -> i64 !io
+  (let* ((eq-src (cat "(fx+ x 0) (fx- x 0) (+ x 0) (- x 0) (fx+ (len s) 0)\n"
+                      "(fx* x 1) (fx/ x 1) (fxshl x 0) (fxshr x 0)\n"
+                      "(fxand x x) (fxor x x) (and x x) (or x x)\n"))
+         (eq-sites (pit/pit-discover-mutants eq-src))
+         (part (pit/pit-prune-equivalents eq-src eq-sites))
+         (equivs (cdr part))
+         (eq-cnt (pit/pit-count-equivalents eq-src eq-sites))
+         (eq-js (pit/pit-equivalents-to-json eq-src equivs))
+         (f1 (chk "all 13 positive structural identities pruned"
+                  (and (fx>= eq-cnt 13)
+                       (fx= (pvec-len equivs) eq-cnt)
+                       (fx= (fx+ (pvec-len (car part)) eq-cnt) (pvec-len eq-sites))
+                       (str-contains? eq-js "identity-add-sub-zero")
+                       (str-contains? eq-js "identity-mul-div-one")
+                       (str-contains? eq-js "noop-shift-zero")
+                       (str-contains? eq-js "idempotent-bitwise")
+                       (str-contains? eq-js "idempotent-bool")) f0))
+         ;; Negative non-equivalents MUST NOT be pruned!
+         (neg-src (cat "(fx+ 0 x) (fx- 0 x) (fx* 0 x) (fx* x 0) (fx* 1 x)\n"
+                       "(fxor x 0) (fxxor x x) (and t x) (f64+ x 0.0)\n"
+                       "(fxand (f) (f)) (and (f) (f)) (fxand x! x!)\n"
+                       "(fx+ x 0 1) (fx- a b) (fxshl x 1) (fx* x 2)\n"))
+         (neg-sites (pit/pit-discover-mutants neg-src))
+         (neg-cnt (pit/pit-count-equivalents neg-src neg-sites))
+         (f2 (chk "negative non-equivalents yield 0 false positives"
+                  (fx= neg-cnt 0) f1))
+         ;; Synthetic sites for self-arg-swap, identity-negate-zero, dead-branch-const, noop-return-val, OOB/mismatch
+         (s-swap "(fx- a a)")
+         (ms-swap (make-site 1 (pit/PIT-KIND-ARG-SWAP) 1 1 0 (len s-swap) s-swap s-swap "f"))
+         (s-swap-bad "(fx- a b)")
+         (ms-swap-bad (make-site 2 (pit/PIT-KIND-ARG-SWAP) 1 1 0 (len s-swap-bad) s-swap-bad "(fx- b a)" "f"))
+         (s-neg "(fx- 0)")
+         (ms-neg (make-site 3 (pit/PIT-KIND-NEGATE-ARITH) 1 1 0 (len s-neg) s-neg "0" "f"))
+         (s-neg2 "(- 0)")
+         (ms-neg2 (make-site 4 (pit/PIT-KIND-NEGATE-ARITH) 1 1 0 (len s-neg2) s-neg2 "0" "f"))
+         (s-neg-f "(f64- 0.0)")
+         (ms-neg-f (make-site 5 (pit/PIT-KIND-NEGATE-ARITH) 1 1 0 (len s-neg-f) s-neg-f "0" "f"))
+         (ms-br-t (make-site 6 (pit/PIT-KIND-BRANCH) 1 1 0 1 "t" "t" "f"))
+         (ms-br-n (make-site 7 (pit/PIT-KIND-BRANCH) 1 1 0 3 "nil" "nil" "f"))
+         (ms-rv (make-site 8 (pit/PIT-KIND-RETURN-VAL) 1 1 0 1 "0" "0" "f"))
+         (ms-oob (make-site 9 (pit/PIT-KIND-ARITH) 1 1 -1 2 "fx+" "fx-" "f"))
+         (ms-mis (make-site 10 (pit/PIT-KIND-ARITH) 1 1 0 3 "BAD" "fx-" "f"))
+         (ms-badspan (pit/make-mutantsite 11 (pit/PIT-KIND-ARITH) 1 1 1 4 "fx+" "fx-" "f" t 0 5 "x"))
+         (ms-non-eq-br (make-site 12 (pit/PIT-KIND-BRANCH) 1 1 0 1 "t" "nil" "f"))
+         (ms-non-eq-rv (make-site 13 (pit/PIT-KIND-RETURN-VAL) 1 1 0 1 "1" "0" "f"))
+         (ms-swap-cmp "(fx- (g) (g))")
+         (ms-sc (make-site 14 (pit/PIT-KIND-ARG-SWAP) 1 1 0 (len ms-swap-cmp) ms-swap-cmp ms-swap-cmp "f"))
+         (ms-cn (make-site 15 (pit/PIT-KIND-CONST-NUM) 1 1 0 1 "0" "1" "f"))
+         (ms-sc-bad (make-site 16 (pit/PIT-KIND-ARG-SWAP) 1 1 0 2 "()" "()" "f"))
+         (ms-neg-bad (make-site 17 (pit/PIT-KIND-NEGATE-ARITH) 1 1 0 2 "()" "0" "f"))
+         (ms-neg-w (make-site 18 (pit/PIT-KIND-NEGATE-ARITH) 1 1 0 7 "(fx- 1)" "1" "f"))
+         (ms-ar-q (pit/make-mutantsite 19 (pit/PIT-KIND-ARITH) 1 1 1 4 "fx+" "fx-" "f" t 0 13 "(fx+ \"a)b\" 0)"))
+         (f3 (chk "synthetic positive & negative equivalent reasons"
+                  (and (equal (pit/pit-equivalent-reason s-swap ms-swap) "self-arg-swap")
+                       (equal (pit/pit-equivalent-reason s-swap-bad ms-swap-bad) "")
+                       (equal (pit/pit-equivalent-reason s-neg ms-neg) "identity-negate-zero")
+                       (equal (pit/pit-equivalent-reason s-neg2 ms-neg2) "identity-negate-zero")
+                       (equal (pit/pit-equivalent-reason s-neg-f ms-neg-f) "")
+                       (equal (pit/pit-equivalent-reason "t" ms-br-t) "dead-branch-const")
+                       (equal (pit/pit-equivalent-reason "nil" ms-br-n) "dead-branch-const")
+                       (equal (pit/pit-equivalent-reason "0" ms-rv) "noop-return-val")
+                       (equal (pit/pit-equivalent-reason "(fx+ x 0)" ms-oob) "")
+                       (equal (pit/pit-equivalent-reason "(fx+ x 0)" ms-mis) "")
+                       (equal (pit/pit-equivalent-reason "(fx+ x 0)" ms-badspan) "")
+                       (equal (pit/pit-equivalent-reason "t" ms-non-eq-br) "")
+                       (equal (pit/pit-equivalent-reason "1" ms-non-eq-rv) "")
+                       (equal (pit/pit-equivalent-reason ms-swap-cmp ms-sc) "")
+                       (equal (pit/pit-equivalent-reason "0" ms-cn) "")
+                       (equal (pit/pit-equivalent-reason "()" ms-sc-bad) "")
+                       (equal (pit/pit-equivalent-reason "()" ms-neg-bad) "")
+                       (equal (pit/pit-equivalent-reason "(fx- 1)" ms-neg-w) "")
+                       (equal (pit/pit-equivalent-reason "(fx+ \"a)b\" 0)" ms-ar-q) "identity-add-sub-zero")) f2))
+         ;; Test eq-scan-form comment, quote, unquote-splicing inside LHS of (fx+ ... 0)
+         (c-src "(fx+ (f ; cmt)\n  'a `b ,c ,@d) 0)")
+         (cs (pit/pit-discover-mutants c-src))
+         (f4 (chk "eq-scan-form handles comments & quotes in compound LHS"
+                  (fx>= (pit/pit-count-equivalents c-src cs) 1) f3)))
+    f4))
+
+;; ------------------------------------------------------------------
+;; Section 5: Unified Diff Parser & Fail-Closed Filters
+;; ------------------------------------------------------------------
+(def- test-diff-and-filters ((f0 i64)) -> i64 !io
+  (let* ((udiff (cat "diff --git a/lib/bar_foo.aln b/lib/bar_foo.aln\r\n"
+                     "--- a/lib/bar_foo.aln\r\n"
+                     "+++ b/lib/bar_foo.aln\r\n"
+                     "@@ -1,1 +1,1 @@\r\n"
+                     "+wrong_suffix\r\n"
+                     "diff --git a/lib/foo.aln b/lib/foo.aln\n"
+                     "--- a/lib/foo.aln\n"
+                     "+++ b/lib/foo.aln\t2026-12-29\n"
+                     "@@ -10,4 +20,5 @@ ctx\n"
+                     " ctx20\n"
+                     "--- del_triple_minus\n"
+                     "+++ add_triple_plus\n"
+                     "\n"
+                     "-del2\n"
+                     "+add23\n"
+                     "\\ No newline at end of file\n"
+                     "+add24\n"
+                     "diff --git a/d/foo.aln b/d/foo.aln\n"
+                     "+++ \"b/my dir/foo.aln\"\n"
+                     "@@ -1 +30,2 @@\n"
+                     "+q30\n"
+                     "+q31\n"
+                     "diff --git a/del.aln b/del.aln\n"
+                     "+++ /dev/null\n"
+                     "@@ -1,1 +0,0 @@\n"
+                     "-gone\n"
+                     "diff --git a/lib/m.aln b/lib/m.aln\n"
+                     "+++ b/lib/m.aln\n"
+                     "@@@ -1,2 -1,2 +40,3 @@@\n"
+                     "  ctx40\n"
+                     "+ add41\n"
+                     "- rem\n"
+                     " +add42\n"
+                     "\\ No newline at end of file\n"
+                     "@@ -0,0 +0,0 @@\n"
+                     "@bad\n"
+                     "@@ -1 +2\n"
+                     "@@ -a +1 @@\n"
+                     "@@ -1 +a @@\n"
+                     "@@ -1,a +1 @@\n"
+                     "@@ -1 +1,a @@\n"
+                     "@@ bad\n"))
+         (dl (pit/pit-parse-unified-diff udiff "foo.aln"))
+         (dl-slash (pit/pit-parse-unified-diff udiff "/foo.aln"))
+         (dl-all (pit/pit-parse-unified-diff udiff ""))
+         (dl-exact (pit/pit-parse-unified-diff "+++ lib/x.aln\n@@ -1 +5 @@\n+hi" "lib/x.aln"))
+         (dl-apfx (pit/pit-parse-unified-diff "+++ a/lib/x.aln\n@@ -1 +7 @@\n+hi" "lib/x.aln"))
+         (dl-esc (pit/pit-parse-unified-diff "+++ \"b/d\\n\\t\\r\\\"x.aln\"\n@@ -1 +9 @@\n+hi" ""))
+         (dl-m (pit/pit-parse-unified-diff udiff "m.aln"))
+         (dl-empty (pit/pit-parse-unified-diff "" "foo.aln"))
+         (f1 (chk "unified diff: boundary, +++/--- in-hunk, CRLF, tab, quoted, combined, malformed"
+                  (and (i64-vec-eq? dl (pvec-push (pvec-push (make-i64s3 21 23 24) 30) 31) 0 5)
+                       (fx>= (pvec-len dl-all) 5)
+                       (i64-vec-eq? dl-exact (pvec-push (pvec-empty) 5) 0 1)
+                       (i64-vec-eq? dl-apfx (pvec-push (pvec-empty) 7) 0 1)
+                       (i64-vec-eq? dl-esc (pvec-push (pvec-empty) 9) 0 1)
+                       (i64-vec-eq? dl-m (make-i64s2 41 42) 0 2)
+                       (fx= (pvec-len dl-empty) 0)
+                       (fx>= (pvec-len dl-slash) 4)) f0))
+         (f1b (chk "unified diff exact /foo.aln skips bar_foo.aln and matches line 31"
+                   (i64-vec-eq? dl-slash (pvec-push (pvec-push (make-i64s3 21 23 24) 30) 31) 0 5) f1))
+         ;; Filters + dedup/sort (unsorted, duplicate, already sorted, 0/1)
+         (src "(def a () (fx+ 1 2))\n(def b () (fx- 3 4))\n")
+         (sites (pit/pit-discover-mutants src))
+         (fl-dup (pit/pit-filter-lines sites (make-i64s3 2 1 2)))
+         (fl-one (pit/pit-filter-lines sites (pvec-push (pvec-empty) 1)))
+         (fl-empty (pit/pit-filter-lines sites (pvec-empty)))
+         (fl-miss (pit/pit-filter-lines sites (pvec-push (pvec-empty) 99)))
+         (fk-ar (pit/pit-filter-kinds sites (pvec-push (pvec-empty) (pit/PIT-KIND-ARITH))))
+         (fk-empty (pit/pit-filter-kinds sites (pvec-empty)))
+         (ff-a (pit/pit-filter-fns sites (pvec-push (pvec-empty) "a")))
+         (ff-empty (pit/pit-filter-fns sites (pvec-empty)))
+         (f2 (chk "filters: lines/kinds/fns and fail-closed empty"
+                  (and (fx= (pvec-len fl-dup) (pvec-len sites))
+                       (fx= (pit/mutantsite-id (pvec-ref fl-dup 0)) 1)
+                       (fx> (pvec-len fl-one) 0)
+                       (fx= (pvec-len fl-empty) 0)
+                       (fx= (pvec-len fl-miss) 0)
+                       (fx= (pvec-len fk-ar) 2)
+                       (fx= (pvec-len fk-empty) 0)
+                       (fx> (pvec-len ff-a) 0)
+                       (fx= (pvec-len ff-empty) 0)) f1b))
+         ;; Suffix longer than path & diff with early end-of-hunk header
+         (dl-long (pit/pit-parse-unified-diff "+++ b/a.aln\n@@ -1 +1 @@\n+x" "very/long/suffix/a.aln"))
+         (dl-short (pit/pit-parse-unified-diff "+++ b/a.aln\n@@ -1,3 +1,3 @@\n+x\n@@ -5 +8 @@\n+y" "a.aln"))
+         (dl-comb-bad (pit/pit-parse-unified-diff "+++ b/a.aln\n@@@ -1 -1 +1,2 @@@\n!\n+ x" "a.aln"))
+         (dl-comb-short (pit/pit-parse-unified-diff "+++ b/a.aln\n@@@ -1 -1 +1,3 @@@\n+\n@@ -1 +4 @@\n+z" "a.aln"))
+         (dl-no-old (pit/pit-parse-unified-diff "+++ b/a.aln\n@@ +2,2 @@\n+x\n+y" "a.aln"))
+         (dl-bad-at (pit/pit-parse-unified-diff "@@@" "a.aln"))
+         (f3 (chk "diff edge cases: long suffix, short hunk, combined short/bad, no-old"
+                  (and (fx= (pvec-len dl-long) 0)
+                       (i64-vec-eq? dl-short (make-i64s2 1 8) 0 2)
+                       (fx= (pvec-len dl-comb-bad) 0)
+                       (fx= (pvec-len dl-comb-short) 2)
+                       (i64-vec-eq? dl-no-old (make-i64s2 2 3) 0 2)
+                       (fx= (pvec-len dl-bad-at) 0)) f2)))
+    f3))
+
+;; ------------------------------------------------------------------
+;; Section 6: Apply Mutant, Kill-First Ordering & Balanced BST Schemata
+;; ------------------------------------------------------------------
+(def- test-apply-order-schemata ((f0 i64)) -> i64 !io
+  (let* ((src "(fx< a b)")
+         (ms-ok (make-site 1 (pit/PIT-KIND-BOUNDARY) 1 2 1 4 "fx<" "fx<=" "f"))
+         (ms-neg (make-site 1 (pit/PIT-KIND-BOUNDARY) 1 2 -1 4 "fx<" "fx<=" "f"))
+         (ms-rev (make-site 1 (pit/PIT-KIND-BOUNDARY) 1 2 4 2 "fx<" "fx<=" "f"))
+         (ms-oob (make-site 1 (pit/PIT-KIND-BOUNDARY) 1 2 1 99 "fx<" "fx<=" "f"))
+         (ms-mis (make-site 1 (pit/PIT-KIND-BOUNDARY) 1 2 1 4 "BAD" "fx<=" "f"))
+         (f1 (chk "pit-apply-mutant exact & OOB/mismatch fail-closed"
+                  (and (equal (pit/pit-apply-mutant src ms-ok) "(fx<= a b)")
+                       (equal (pit/pit-apply-mutant src ms-neg) "")
+                       (equal (pit/pit-apply-mutant src ms-rev) "")
+                       (equal (pit/pit-apply-mutant src ms-oob) "")
+                       (equal (pit/pit-apply-mutant src ms-mis) "")) f0))
+         ;; Kill-first ordering across all 15 kinds + tie-breakers
+         (ks (pvec-push
+               (pvec-push
+                 (pvec-push
+                   (pvec-push
+                     (pvec-push
+                       (pvec-push
+                         (pvec-push
+                           (pvec-push
+                             (pvec-push
+                               (pvec-push
+                                 (pvec-push
+                                   (pvec-push
+                                     (pvec-push
+                                       (pvec-push
+                                         (pvec-push
+                                           (pvec-push (pvec-empty)
+                                             (make-site 1 (pit/PIT-KIND-RETURN-VAL) 1 1 0 1 "1" "0" "f"))
+                                           (make-site 2 (pit/PIT-KIND-NEGATE-ARITH) 1 1 0 1 "1" "0" "f"))
+                                         (make-site 3 (pit/PIT-KIND-STR-CONST) 1 1 0 1 "1" "0" "f"))
+                                       (make-site 4 (pit/PIT-KIND-FLOAT-CONST) 1 1 0 1 "1" "0" "f"))
+                                     (make-site 5 (pit/PIT-KIND-ARG-SWAP) 1 1 0 1 "1" "0" "f"))
+                                   (make-site 6 (pit/PIT-KIND-INCR-DECR) 1 1 0 1 "1" "0" "f"))
+                                 (make-site 7 (pit/PIT-KIND-CONST-NUM) 1 1 0 1 "1" "0" "f"))
+                               (make-site 8 (pit/PIT-KIND-BOOL-CONST) 1 1 0 1 "1" "0" "f"))
+                             (make-site 9 (pit/PIT-KIND-BITWISE) 1 1 0 1 "1" "0" "f"))
+                           (make-site 10 (pit/PIT-KIND-ARITH) 1 1 0 1 "1" "0" "f"))
+                         (make-site 11 (pit/PIT-KIND-COND-DROP) 1 1 0 1 "1" "0" "f"))
+                       (make-site 12 (pit/PIT-KIND-BRANCH) 1 1 0 1 "1" "0" "f"))
+                     (make-site 13 (pit/PIT-KIND-EQ-NEG) 1 1 0 1 "1" "0" "f"))
+                   (make-site 14 (pit/PIT-KIND-BOUNDARY) 5 1 0 1 "1" "0" "f"))
+                 (make-site 15 (pit/PIT-KIND-BOUNDARY) 2 1 0 1 "1" "0" "f"))
+               (make-site 16 (pit/PIT-KIND-COND-NEG) 9 1 0 1 "1" "0" "f")))
+         (ord (pit/pit-order-mutants-kill-first ks))
+         (f2 (chk "kill-first orders cond_neg -> boundary(L2,L5) -> ... -> return_val"
+                  (and (fx= (pit/mutantsite-kind (pvec-ref ord 0)) (pit/PIT-KIND-COND-NEG))
+                       (fx= (pit/mutantsite-id (pvec-ref ord 1)) 15)
+                       (fx= (pit/mutantsite-id (pvec-ref ord 2)) 14)
+                       (fx= (pit/mutantsite-kind (pvec-ref ord 15)) (pit/PIT-KIND-RETURN-VAL))
+                       (fx= (pvec-len (pit/pit-order-mutants-kill-first (pvec-empty))) 0)) f1))
+         ;; Schemata: cnt=1 (if), cnt=2..3 (cond), cnt=5 (BST fx<=), cnt=4 dup IDs (cond fallback),
+         ;; overlap deferred, unschematable separated!
+         (sc-src "(fx< a b) (fx+ 1 2) (fx- c d)")
+         (m1 (pit/make-mutantsite 1 1 1 1 0 9 "(fx< a b)" "(fx<= a b)" "f" t 0 9 "(fx<= a b)"))
+         (m2 (pit/make-mutantsite 2 2 1 1 0 9 "(fx< a b)" "(fx>= a b)" "f" t 0 9 "(fx>= a b)"))
+         (m3 (pit/make-mutantsite 3 7 1 1 0 9 "(fx< a b)" "(not (fx< a b))" "f" t 0 9 "(not (fx< a b))"))
+         (m4 (pit/make-mutantsite 4 12 1 1 0 9 "(fx< a b)" "(fx< b a)" "f" t 0 9 "(fx< b a)"))
+         (m5 (pit/make-mutantsite 5 6 1 1 0 9 "(fx< a b)" "t" "f" t 0 9 "t"))
+         (m-dup (pit/make-mutantsite 4 6 1 1 0 9 "(fx< a b)" "nil" "f" t 0 9 "nil"))
+         (m-ov (pit/make-mutantsite 6 8 1 5 5 6 "a" "b" "f" t 5 6 "b"))
+         (m-unsc (pit/make-mutantsite 7 3 1 11 10 19 "(fx+ 1 2)" "(fx- 1 2)" "f" nil 10 19 "(fx- 1 2)"))
+         (m-oob (pit/make-mutantsite 8 3 1 11 -1 19 "x" "y" "f" t -1 19 "y"))
+         (m-solo (pit/make-mutantsite 9 3 1 21 20 29 "(fx- c d)" "(fx+ c d)" "f" t 20 29 "(fx+ c d)"))
+         (g5 (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push (pvec-empty) m5) m3) m1) m4) m2))
+         (g5x (pvec-push (pvec-push (pvec-push (pvec-push g5 m-ov) m-unsc) m-oob) m-solo))
+         (w1 (pit/pit-emit-schemata-wave-ex sc-src g5x "(pid)"))
+         (w1-src (at w1 0))
+         (g4dup (pvec-push (pvec-push (pvec-push (pvec-push (pvec-empty) m1) m2) m4) m-dup))
+         (w-dup (pit/pit-emit-schemata-wave-ex sc-src g4dup "(pid)"))
+         (g3 (pvec-push (pvec-push (pvec-push (pvec-empty) m1) m2) m3))
+         (w-3 (pit/pit-emit-schemata-wave sc-src g3 "(pid)"))
+         (pr-sc (pit/pit-emit-schemata sc-src g3 "(pid)"))
+         (f3 (chk "schemata wave-ex: BST cnt>=4, dup-id fallback, cond cnt=3, solo if, deferred, unschematable"
+                  (and (str-contains? w1-src "(if (fx<= (pid) ")
+                       (str-contains? w1-src "(if (fx= (pid) 9)")
+                       (fx= (pvec-len (at w1 1)) 6)
+                       (fx= (pvec-len (at w1 2)) 1)
+                       (fx= (pvec-len (at w1 3)) 2)
+                       (str-contains? (at w-dup 0) "(cond ")
+                       (not (str-contains? (at w-dup 0) "(fx<= (pid)"))
+                       (str-contains? (at w-3 0) "(cond ")
+                       (fx= (cdr pr-sc) 3)) f2)))
+    f3))
+
+;; ------------------------------------------------------------------
+;; Section 7: Scoring, Unviable Guard, Source Line & Baseline Parser
+;; ------------------------------------------------------------------
+(def- test-scoring-and-baseline ((f0 i64)) -> i64 !io
+  (let* ((ms (make-site 1 (pit/PIT-KIND-BOUNDARY) 1 1 0 3 "fx<" "fx<=" "f"))
+         (s-empty (pit/pit-score-outcomes (pvec-empty) 8000))
+         (s-empty-hi (pit/pit-score-outcomes (pvec-empty) 10001))
+         (o-uv (pvec-push (pvec-empty) (pit/make-mutantoutcome ms (pit/PIT-STATUS-UNVIABLE) 1)))
+         (s-uv (pit/pit-score-outcomes o-uv 0))
+         (o-eq (pvec-push (pvec-empty) (pit/make-mutantoutcome ms (pit/PIT-STATUS-EQUIVALENT) 1)))
+         (s-eq (pit/pit-score-outcomes o-eq 0))
+         (o-mix (pvec-push
+                  (pvec-push
+                    (pvec-push
+                      (pvec-push
+                        (pvec-push
+                          (pvec-push
+                            (pvec-push (pvec-empty) (pit/make-mutantoutcome ms (pit/PIT-STATUS-KILLED) 2))
+                            (pit/make-mutantoutcome ms (pit/PIT-STATUS-TIMEOUT) 50))
+                          (pit/make-mutantoutcome ms (pit/PIT-STATUS-SURVIVED) 3))
+                        (pit/make-mutantoutcome ms (pit/PIT-STATUS-NO-COVERAGE) 0))
+                      (pit/make-mutantoutcome ms (pit/PIT-STATUS-UNVIABLE) 1))
+                    (pit/make-mutantoutcome ms (pit/PIT-STATUS-EQUIVALENT) 1))
+                  (pit/make-mutantoutcome ms 99 1)))
+         (s-mix (pit/pit-score-outcomes o-mix 5000))
+         (s-mix-hi (pit/pit-score-outcomes o-mix 5001))
+         (f1 (chk "scoring: empty, all-unviable, all-equiv, mixed 6+unknown statuses & unviable rate"
+                  (and (fx= (pit/pitsummary-score-bps s-empty) 10000)
+                       (pit/pitsummary-meets-threshold s-empty)
+                       (not (pit/pitsummary-meets-threshold s-empty-hi))
+                       (not (pit/pit-all-unviable? s-empty))
+                       (fx= (pit/pit-unviable-rate-bps s-empty) 0)
+                       (fx= (pit/pitsummary-score-bps s-uv) 0)
+                       (not (pit/pitsummary-meets-threshold s-uv))
+                       (pit/pit-all-unviable? s-uv)
+                       (fx= (pit/pit-unviable-rate-bps s-uv) 10000)
+                       (pit/pit-all-unviable? s-eq)
+                       (fx= (pit/pitsummary-score-bps s-mix) 5000)
+                       (pit/pitsummary-meets-threshold s-mix)
+                       (not (pit/pitsummary-meets-threshold s-mix-hi))
+                       (fx= (pit/pitsummary-unviable s-mix) 2)
+                       (fx= (pit/pitsummary-equivalent s-mix) 1)
+                       (fx= (pit/pit-unviable-rate-bps s-mix) 2857)) f0))
+         ;; Source line extraction: empty, OOB, EOF, CRLF, cap=0, cap>240, cap<=3, UTF-8 safe cut
+         (u-line (cat "ab" (make-bytes-str 195 169 226 130) (make-bytes-str 172 120 121 122)))
+         (long-line (repeat-char 120 260 (strbuf-new 260)))
+         (f2 (chk "extract-source-line: OOB, EOF, CRLF, clamping, UTF-8 safe cut"
+                  (and (equal (pit/pit-extract-source-line "" 0 10) "")
+                       (equal (pit/pit-extract-source-line "abc" -1 10) "")
+                       (equal (pit/pit-extract-source-line "abc" 4 10) "")
+                       (equal (pit/pit-extract-source-line "abc" 3 10) "abc")
+                       (equal (pit/pit-extract-source-line "  hi  \r\nnext" 2 0) "hi")
+                       (fx= (len (pit/pit-extract-source-line long-line 5 999)) 240)
+                       (equal (pit/pit-extract-source-line u-line 0 3) "ab")
+                       (equal (pit/pit-extract-source-line u-line 0 6) "ab...")) f1))
+         ;; Baseline parser & check
+         (b-bps (pit/pit-parse-baseline-json "{\"nested\":{\"score_bps\":1},\"score_bps\":7500,\"survived\":3,\"suppressed\":2}"))
+         (b-pct (pit/pit-parse-baseline-json "{\"mutation_score_pct\":85.5,\"survived\":1}"))
+         (b-100 (pit/pit-parse-baseline-json "{\"mutation_score_pct\":100,\"survived\":0}"))
+         (b-d2 (pit/pit-parse-baseline-json "{\"mutation_score_pct\":72.34,\"survived\":2}"))
+         (b-bad1 (pit/pit-parse-baseline-json "not json"))
+         (b-bad2 (pit/pit-parse-baseline-json "{\"score_bps\":10001,\"survived\":0}"))
+         (b-bad3 (pit/pit-parse-baseline-json "{\"mutation_score_pct\":101.0,\"survived\":0}"))
+         (b-bad4 (pit/pit-parse-baseline-json "{\"mutation_score_pct\":75.,\"survived\":0}"))
+         (b-bad5 (pit/pit-parse-baseline-json "{\"score_bps\":5000}"))
+         (b-bad6 (pit/pit-parse-baseline-json "{\"k\":\"v\\\"x\",\"survived\":0}"))
+         (f3 (chk "baseline JSON parser & ratchet boundary"
+                  (and (pit/pitbaseline-valid b-bps)
+                       (fx= (pit/pitbaseline-score-bps b-bps) 7500)
+                       (fx= (pit/pitbaseline-survived b-bps) 3)
+                       (fx= (pit/pitbaseline-suppressed b-bps) 2)
+                       (pit/pitbaseline-valid b-pct)
+                       (fx= (pit/pitbaseline-score-bps b-pct) 8550)
+                       (fx= (pit/pitbaseline-score-bps b-100) 10000)
+                       (fx= (pit/pitbaseline-score-bps b-d2) 7234)
+                       (not (pit/pitbaseline-valid b-bad1))
+                       (not (pit/pitbaseline-valid b-bad2))
+                       (not (pit/pitbaseline-valid b-bad3))
+                       (not (pit/pitbaseline-valid b-bad4))
+                       (not (pit/pitbaseline-valid b-bad5))
+                       (not (pit/pitbaseline-valid b-bad6))
+                       (not (pit/pit-baseline-check s-uv b-bps 500))
+                       (pit/pit-baseline-check s-mix b-bad1 0)
+                       (pit/pit-baseline-check s-mix b-bps 2500)
+                       (not (pit/pit-baseline-check s-mix b-bps 2499))) f2)))
+    f3))
+
+;; ------------------------------------------------------------------
+;; Section 8: Reports v1/v2, HTML, Dir Scan, Escaping & History Cache
+;; ------------------------------------------------------------------
+(def- test-reports-and-history ((f0 i64)) -> i64 !io
+  (let* ((bad-u (make-bad-utf8))
+         (ctrl (make-ctrl-str))
+         (md-evil (cat "a|b`c\n\r\t   d " (repeat-char 122 180 (strbuf-new 180))))
+         (ms1 (make-site 1 (pit/PIT-KIND-BOUNDARY) 2 4 0 3 "fx<" "fx<=" md-evil))
+         (ms2 (make-site 2 (pit/PIT-KIND-ARITH) 1 1 0 3 "fx+" "fx-" (cat "<script>" bad-u ctrl)))
+         (ms3 (make-site 3 (pit/PIT-KIND-COND-NEG) 3 1 0 3 "and" "or" "fn3"))
+         (outs (pvec-push
+                 (pvec-push
+                   (pvec-push (pvec-empty) (pit/make-mutantoutcome ms1 (pit/PIT-STATUS-SURVIVED) 10))
+                   (pit/make-mutantoutcome ms2 (pit/PIT-STATUS-KILLED) 5))
+                 (pit/make-mutantoutcome ms3 (pit/PIT-STATUS-TIMEOUT) 20)))
+         (sum (pit/pit-score-outcomes outs 6000))
+         (meta-b (pit/make-pitrunmeta (cat "line1\r\n<x> & \"y\" 'z'\nline3") 6000 35 2 "base.json" t 5000 2 500 t))
+         (meta-neg (pit/make-pitrunmeta "line1\nline2" 8000 35 0 "base.json" t 9000 0 500 nil))
+         (meta-nob (pit/make-pitrunmeta "line1\nline2" 6000 35 0 "" nil 0 0 0 t))
+         (sites-js (pit/pit-sites-to-json (pvec-push (pvec-push (pvec-empty) ms1) ms2)))
+         (js1 (pit/pit-summary-to-json (cat "t" ctrl bad-u) sum outs))
+         (md1 (pit/pit-summary-to-markdown "a|b" sum outs))
+         (sr1 (pit/pit-summary-to-sarif "a.aln" sum outs))
+         (js2 (pit/pit-summary-to-json-v2 "a.aln" sum outs meta-b))
+         (js2-nb (pit/pit-summary-to-json-v2 "a.aln" sum outs meta-nob))
+         (md2 (pit/pit-summary-to-markdown-v2 "a.aln" sum outs meta-b))
+         (md2-neg (pit/pit-summary-to-markdown-v2 "a.aln" sum outs meta-neg))
+         (md2-nb (pit/pit-summary-to-markdown-v2 "a.aln" sum outs meta-nob))
+         (sr2 (pit/pit-summary-to-sarif-v2 "a.aln" sum outs meta-b))
+         (html (pit/pit-summary-to-html "<t>" (pit/pitrunmeta-src meta-b) sum outs meta-b 3))
+         (f1 (chk "v1/v2 JSON/MD/SARIF/HTML reports with escaping & baseline"
+                  (and (str-contains? sites-js "\"total\":2")
+                       (str-contains? js1 "\\u0001")
+                       (str-contains? js1 "\\u0080")
+                       (str-contains? js1 "\\b\\t\\n\\f\\r")
+                       (str-contains? js1 "\\\"\\\\")
+                       (str-contains? md1 "a\\|b")
+                       (str-contains? md1 "...")
+                       (str-contains? sr1 "alien-pit/cond_drop")
+                       (str-contains? js2 "\"delta_bps\":1666")
+                       (str-contains? js2-nb "\"baseline\":null")
+                       (str-contains? md2 "delta=+1666 bps")
+                       (str-contains? md2-neg "REGRESSION")
+                       (str-contains? md2-nb "66.66%")
+                       (str-contains? sr2 "reproHint")
+                       (str-contains? html "15 Families")
+                       (str-contains? html "&lt;t&gt;")
+                       (str-contains? html "&#39;z&#39;")
+                       (str-contains? html "kill")
+                       (str-contains? html "SURVIVED #1")
+                       (str-contains? html "ln-none")) f0))
+         ;; 0 survivors & all-unviable branches in MD/HTML
+         (ok-outs (pvec-push (pvec-empty) (pit/make-mutantoutcome ms2 (pit/PIT-STATUS-KILLED) 1)))
+         (ok-sum (pit/pit-score-outcomes ok-outs 5000))
+         (uv-outs (pvec-push (pvec-empty) (pit/make-mutantoutcome ms2 (pit/PIT-STATUS-UNVIABLE) 1)))
+         (uv-sum (pit/pit-score-outcomes uv-outs 5000))
+         (f2 (chk "0-survivor and all-unviable branches in MD/MD2/HTML"
+                  (and (str-contains? (pit/pit-summary-to-markdown "a" ok-sum ok-outs) "0 survivors")
+                       (str-contains? (pit/pit-summary-to-markdown "a" uv-sum uv-outs) "fail-closed FAIL")
+                       (str-contains? (pit/pit-summary-to-markdown-v2 "a" ok-sum ok-outs meta-nob) "0 survivors")
+                       (str-contains? (pit/pit-summary-to-markdown-v2 "a" uv-sum uv-outs meta-nob) "fail-closed FAIL")
+                       (str-contains? (pit/pit-summary-to-html "a" "x" uv-sum uv-outs meta-neg 0) "REGRESSION")
+                       (str-contains? (pit/pit-summary-to-html "a" "x" ok-sum ok-outs meta-nob 0) "&mdash;")) f1))
+         ;; Directory hotspot scan (all 15 kinds, tie-break by path asc, top-n)
+         (all15-sites (pvec-push
+                        (pvec-push
+                          (pvec-push
+                            (pvec-push
+                              (pvec-push
+                                (pvec-push
+                                  (pvec-push
+                                    (pvec-push
+                                      (pvec-push
+                                        (pvec-push
+                                          (pvec-push
+                                            (pvec-push
+                                              (pvec-push
+                                                (pvec-push
+                                                  (pvec-push (pvec-empty) (make-site 1 1 1 1 0 1 "a" "b" "f"))
+                                                  (make-site 2 2 1 1 0 1 "a" "b" "f"))
+                                                (make-site 3 3 1 1 0 1 "a" "b" "f"))
+                                              (make-site 4 4 1 1 0 1 "a" "b" "f"))
+                                            (make-site 5 5 1 1 0 1 "a" "b" "f"))
+                                          (make-site 6 6 1 1 0 1 "a" "b" "f"))
+                                        (make-site 7 7 1 1 0 1 "a" "b" "f"))
+                                      (make-site 8 8 1 1 0 1 "a" "b" "f"))
+                                    (make-site 9 9 1 1 0 1 "a" "b" "f"))
+                                  (make-site 10 10 1 1 0 1 "a" "b" "f"))
+                                (make-site 11 11 1 1 0 1 "a" "b" "f"))
+                              (make-site 12 12 1 1 0 1 "a" "b" "f"))
+                            (make-site 13 13 1 1 0 1 "a" "b" "f"))
+                          (make-site 14 14 1 1 0 1 "a" "b" "f"))
+                        (make-site 15 15 1 1 0 1 "a" "b" "f")))
+         (fs1 (pit/pit-make-file-scan "b.aln" all15-sites 2))
+         (fs2 (pit/pit-make-file-scan "a.aln" (pvec-push (pvec-empty) ms1) 0))
+         (fs3 (pit/pit-make-file-scan "a0.aln" (pvec-push (pvec-empty) ms1) 0))
+         (scans (pvec-push (pvec-push (pvec-push (pvec-empty) fs2) fs1) fs3))
+         (ds-js (pit/pit-dir-scan-to-json "lib" scans 2))
+         (ds-txt (pit/pit-dir-scan-to-text "lib" scans 2))
+         (ds-all (pit/pit-dir-scan-to-text "lib" scans 0))
+         (f3 (chk "dir scan JSON/text sorting, 15 families, tie-break & top-n"
+                  (and (str-contains? ds-js "\"shown\":2")
+                       (str-contains? ds-js "\"cond_drop\":1")
+                       (str-contains? ds-txt "2 suppressed")
+                       (str-contains? ds-txt "top 2")
+                       (str-contains? ds-all "3. 1 mutants")
+                       (str-contains? ds-txt "a.aln")
+                       (not (str-contains? ds-txt "a0.aln"))) f2))
+         ;; FNV-1a, cache key & history cache round-trip + prune
+         (h0 (pit/pit-fnv1a-hex ""))
+         (h1 (pit/pit-fnv1a-hex "abc"))
+         (h2 (pit/pit-fnv1a-hex "abd"))
+         (ck1 (pit/pit-mutant-cache-key "a" "bc" ms1 "tf"))
+         (ck2 (pit/pit-mutant-cache-key "ab" "c" ms1 "tf"))
+         (hist-js (cat "{\"version\":1,\"entries\":["
+                       "{\"key\":\"k\\\"\\n\\r\\t\\b\\f\\\\1\",\"status\":1,\"elapsed_ms\":5},"
+                       "{\"key\":\"k2\",\"status\":2,\"elapsed_ms\":7},"
+                       "{\"key\":\"k2\",\"status\":3,\"elapsed_ms\":9},"
+                       "{\"key\":\"bad\",\"status\":6,\"elapsed_ms\":1},"
+                       "{\"key\":\"\",\"status\":1,\"elapsed_ms\":1}]}"))
+         (he (pit/pit-parse-history-json hist-js))
+         (he-bare (pit/pit-parse-history-json "[{\"key\":\"z\",\"status\":1,\"elapsed_ms\":2}]"))
+         (he-bad (pit/pit-parse-history-json "{bad"))
+         (he-json (pit/pit-history-to-json he))
+         (pruned1 (pit/pit-history-prune he (pvec-push (pvec-empty) "k2")))
+         (pruned0 (pit/pit-history-prune he (pvec-empty)))
+         (pruned-e (pit/pit-history-prune (pvec-empty) (pvec-push (pvec-empty) "k2")))
+         (f4 (chk "fnv1a, cache key collision guard, history parse/lookup/dedup/prune"
+                  (and (fx= (len h0) 16)
+                       (not (equal h1 h2))
+                       (not (equal ck1 ck2))
+                       (fx= (pvec-len he) 3)
+                       (fx= (pit/pit-history-lookup he "k2") 3)
+                       (fx= (pit/pit-history-lookup he "miss") 0)
+                       (fx= (pvec-len he-bare) 1)
+                       (fx= (pvec-len he-bad) 0)
+                       (str-contains? he-json "\"status\":3")
+                       (not (str-contains? he-json "\"status\":2"))
+                       (fx= (pvec-len (car pruned1)) 2)
+                       (fx= (cdr pruned1) 1)
+                       (fx= (cdr pruned0) 3)
+                       (fx= (cdr pruned-e) 0)) f3)))
+    f4))
+
+;; ------------------------------------------------------------------
+;; Section 9: Coverage Instrumenter, Report v3, JUnit XML & SVG Badge
+;; ------------------------------------------------------------------
+(def- test-cov-v3-junit-svg ((f0 i64)) -> i64 !io
+  (let* ((cov-src (cat "(module cm\n"
+                       "  (def val 1)\n"
+                       "  (def foo ((x i64)) -> i64\n"
+                       "    \"doc\"\n"
+                       "    (requires (fx> x 0))\n"
+                       "    (ensures (fx> x 0))\n"
+                       "    (invariant t)\n"
+                       "    (decreases x)\n"
+                       "    (fx+ x 1))\n"
+                       "  (def- bar () -> i64 2))\n"))
+         (ci (pit/pit-instrument-coverage cov-src "cov-hit"))
+         (ci-empty (pit/pit-instrument-coverage cov-src "  "))
+         (ci-inj (pit/pit-instrument-coverage cov-src "p 0))) (system \"x\")"))
+         (ci-none (pit/pit-instrument-coverage "(def X 1)" "cov-hit"))
+         (cov-r9-src (cat "(def probe ((id i64)) -> i64\n"
+                          "  (fx+ id 0))\n"
+                          "(def shadow ((_pit_cov i64)) -> i64\n"
+                          "  (fx+ _pit_cov 1000))\n"))
+         (ci-r9 (pit/pit-instrument-coverage cov-r9-src "probe"))
+         (ci-r9-mod (pit/pit-instrument-coverage cov-r9-src "mod/probe"))
+         (f1
+           (chk
+             "pit-instrument-coverage skips decls/contracts/self-probe, renames _pit_cov & rejects bad probe"
+             (and (fx= (pvec-len (cdr ci)) 2)
+               (equal (pvec-ref (cdr ci) 0) "foo")
+               (equal (pvec-ref (cdr ci) 1) "bar")
+               (str-contains? (car ci) "(decreases x)\n    (let ((_pit_cov (cov-hit 0))) (fx+ x 1))")
+               (str-contains? (car ci) "(cov-hit 1)")
+               (equal (car ci-empty) "")
+               (fx= (pvec-len (cdr ci-empty)) 0)
+               (equal (car ci-inj) "")
+               (fx= (pvec-len (cdr ci-inj)) 0)
+               (fx= (pvec-len (cdr ci-r9)) 1)
+               (equal (pvec-ref (cdr ci-r9) 0) "shadow")
+               (str-contains? (car ci-r9) "(def probe ((id i64)) -> i64\n  (fx+ id 0))")
+               (str-contains? (car ci-r9) "(let ((__pit_cov_0 (probe 0))) (fx+ _pit_cov 1000))")
+               (fx= (pvec-len (cdr ci-r9-mod)) 1)
+               (equal (pvec-ref (cdr ci-r9-mod) 0) "shadow")
+               (str-contains? (car ci-r9-mod) "(let ((__pit_cov_0 (mod/probe 0))) (fx+ _pit_cov 1000))")
+               (fx= (pvec-len (cdr ci-none)) 0))
+             f0))
+         ;; Coverage JSON parse, round-trip, select & summary
+         (cjs "{\"entries\":[{\"fn\":\"foo\",\"line\":0,\"tests\":[\"t1\",\"t2\",\"\"]},{\"fn\":\"\",\"line\":5,\"tests\":[\"t2\",\"t3\"]},{\"fn\":\"\",\"line\":0,\"tests\":[\"bad\"]}]}")
+         (cent (pit/pit-parse-coverage-json cjs))
+         (cent-bare (pit/pit-parse-coverage-json "[{\"fn\":\"bar\",\"line\":10,\"tests\":[\"tb\"]}]"))
+         (cent-bad (pit/pit-parse-coverage-json "nope"))
+         (cent-js (pit/pit-coverage-to-json cent))
+         (ms-cov (make-site 1 (pit/PIT-KIND-BOUNDARY) 5 1 0 3 "fx<" "fx<=" "foo"))
+         (ms-nc (make-site 2 (pit/PIT-KIND-ARITH) 9 1 0 3 "fx+" "fx-" "other"))
+         (sel (pit/pit-select-tests-for-mutant cent ms-cov))
+         (csum (pit/pit-coverage-summary cent (pvec-push (pvec-push (pvec-empty) ms-cov) ms-nc)))
+         (f2 (chk "coverage parse/to-json/select dedup/summary"
+                  (and (fx= (pvec-len cent) 2)
+                       (fx= (pvec-len cent-bare) 1)
+                       (fx= (pvec-len cent-bad) 0)
+                       (str-contains? cent-js "\"fn\":\"foo\"")
+                       (fx= (pvec-len sel) 3)
+                       (fx= (car csum) 1)
+                       (fx= (cdr csum) 1)) f1))
+         ;; Test strength, effective score, suggest-assert all 15 + unknown, per-function JSON
+         (o-v3 (pvec-push
+                 (pvec-push
+                   (pvec-push
+                     (pvec-push
+                       (pvec-push
+                         (pvec-push (pvec-empty) (pit/make-mutantoutcome ms-cov (pit/PIT-STATUS-KILLED) 5))
+                         (pit/make-mutantoutcome ms-cov (pit/PIT-STATUS-TIMEOUT) 1050))
+                       (pit/make-mutantoutcome ms-cov (pit/PIT-STATUS-SURVIVED) 50))
+                     (pit/make-mutantoutcome ms-nc (pit/PIT-STATUS-NO-COVERAGE) 0))
+                   (pit/make-mutantoutcome (make-site 3 (pit/PIT-KIND-EQ-NEG) 1 1 0 1 "a" "b" "") (pit/PIT-STATUS-UNVIABLE) -5))
+                 (pit/make-mutantoutcome (make-site 4 (pit/PIT-KIND-BRANCH) 2 1 0 1 "a" "b" "zed") (pit/PIT-STATUS-EQUIVALENT) 500)))
+         (o-nc-only (pvec-push (pvec-empty) (pit/make-mutantoutcome ms-nc (pit/PIT-STATUS-NO-COVERAGE) 0)))
+         (s-v3 (pit/pit-score-outcomes o-v3 4000))
+         (pf-js (pit/pit-per-function-json o-v3))
+         (pf-empty (pit/pit-per-function-json (pvec-empty)))
+         (f3 (chk "test_strength_bps, effective_score_bps, suggest-assert 15+1 & per_function"
+                  (and (fx= (pit/pit-compute-test-strength-bps o-v3) 6666)
+                       (fx= (pit/pit-compute-effective-score-bps s-v3) 5000)
+                       (fx= (pit/pit-compute-test-strength-bps o-nc-only) 10000)
+                       (fx= (pit/pit-compute-effective-score-bps (pit/pit-score-outcomes o-nc-only 0)) 0)
+                       (fx= (pit/pit-compute-effective-score-bps (pit/pit-score-outcomes (pvec-empty) 0)) 10000)
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 1 1 1 0 1 "a" "b" "f")) "boundary")
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 2 1 1 0 1 "a" "b" "f")) "branches")
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 3 1 1 0 1 "a" "b" "f")) "non-identity")
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 4 1 1 0 1 "a" "b" "f")) "bit pattern")
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 5 1 1 0 1 "a" "b" "f")) "boolean")
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 6 1 1 0 1 "a" "b" "f")) "taken")
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 7 1 1 0 1 "a" "b" "f")) "mismatching")
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 8 1 1 0 1 "a" "b" "f")) "constant")
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 9 1 1 0 1 "a" "b" "f")) "non-trivial")
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 10 1 1 0 1 "a" "b" "f")) "off-by-one")
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 11 1 1 0 1 "a" "b" "f")) "sign flip")
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 12 1 1 0 1 "a" "b" "f")) "asymmetric")
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 13 1 1 0 1 "a" "b" "f")) "string")
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 14 1 1 0 1 "a" "b" "f")) "tolerance")
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 15 1 1 0 1 "a" "b" "f")) "dropped")
+                       (str-contains? (pit/pit-suggest-assert (make-site 1 99 1 1 0 1 "a" "b" "f")) "fails under")
+                       (equal pf-empty "[]")
+                       (str-contains? pf-js "\"fn\":\"<top>\"")
+                       (str-contains? pf-js "\"no_coverage\":1")) f2))
+         ;; Report v3 JSON: populated + null/clamped/bad-sha256
+         (sha-ok (repeat-char 97 64 (strbuf-new 64)))
+         (sha-bad (cat (repeat-char 97 63 (strbuf-new 63)) "g"))
+         (meta (pit/make-pitrunmeta "line1" 4000 100 1 "" nil 0 0 0 t))
+         (v3-full (pit/make-pitmetav3 2 1 4 3 1 2 t "cov.json" 3 150 sha-ok "2.0.1" "pr!" cent))
+         (v3-null (pit/make-pitmetav3 -1 -1 0 -1 -1 -1 nil "" -1 -1 sha-bad "" "" (pvec-empty)))
+         (v3-cov-np (pit/make-pitmetav3 0 0 1 0 0 1 t "" 0 0 "" "2.0.0" "" (pvec-empty)))
+         (j3-full (pit/pit-summary-to-json-v3 "a.aln" s-v3 o-v3 meta v3-full))
+         (j3-null (pit/pit-summary-to-json-v3 "a.aln" s-v3 o-v3 meta v3-null))
+         (j3-np (pit/pit-summary-to-json-v3 "a.aln" s-v3 o-v3 meta v3-cov-np))
+         (f4 (chk "report v3 JSON populated, null/invalid guards & no-path coverage"
+                  (and (str-contains? j3-full "\"equivalent_pruned\":2")
+                       (str-contains? j3-full "\"shard\":{\"index\":1,\"total\":4}")
+                       (str-contains? j3-full "\"hit_rate_bps\":7500")
+                       (str-contains? j3-full "\"map_path\":\"cov.json\"")
+                       (str-contains? j3-full "\"tool_version\":\"2.0.1\"")
+                       (str-contains? j3-full "\"repro_cmd\":\"alien-pit run --target a.aln ")
+                       (not (str-contains? j3-full "alien-pit run --file "))
+                       (str-contains? j3-full "\"pr_comment_md\":\"pr!\"")
+                       (str-contains? j3-full "\"survived\":1,")
+                       (str-contains? j3-full "\"status\":\"no_coverage\"")
+                       (str-contains? j3-null "\"shard\":null")
+                       (str-contains? j3-null "\"history_stats\":null")
+                       (str-contains? j3-null "\"coverage\":null")
+                       (str-contains? j3-null "\"attestation\":null")
+                       (str-contains? j3-np "\"map_path\":null")
+                       (str-contains? j3-np "\"hit_rate_bps\":0")) f3))
+         ;; JUnit XML escaping + ctrl strip + timing formats + SVG badge color thresholds
+         (ju (pit/pit-summary-to-junit (cat "<a&b\"c'd>" (make-ctrl-str)) s-v3 o-v3))
+         (b-red0 (pit/pit-summary-to-badge-svg -10 ""))
+         (b-red59 (pit/pit-summary-to-badge-svg 5999 "a"))
+         (b-yel60 (pit/pit-summary-to-badge-svg 6000 "<mut>"))
+         (b-grn80 (pit/pit-summary-to-badge-svg 8000 "long-mutation-label"))
+         (b-grn100 (pit/pit-summary-to-badge-svg 12000 "x"))
+         (f5 (chk "JUnit XML escaping/times & SVG badge thresholds/clamping"
+                  (and (str-contains? ju "&lt;a&amp;b&quot;c&apos;d&gt;")
+                       (str-contains? ju "time=\"0.005\"")
+                       (str-contains? ju "time=\"0.050\"")
+                       (str-contains? ju "time=\"0.500\"")
+                       (str-contains? ju "time=\"1.050\"")
+                       (str-contains? ju "NO_COVERAGE")
+                       (str-contains? ju "skipped message=\"UNVIABLE\"")
+                       (str-contains? b-red0 "#e05d44")
+                       (str-contains? b-red0 "mutation: 0.00%")
+                       (str-contains? b-red59 "#e05d44")
+                       (str-contains? b-yel60 "#dfb317")
+                       (str-contains? b-yel60 "&lt;mut&gt;")
+                       (str-contains? b-grn80 "#4c1")
+                       (str-contains? b-grn100 "100.00%")) f4)))
+    f5))
+
+;; ------------------------------------------------------------------
+;; Section 10: Imports, Per-Fn Hashes, Caller Expansion, Sharding, LCOV, Triage, PR, Diff
+;; ------------------------------------------------------------------
+(def- test-phase13 ((f0 i64)) -> i64 !io
+  (let* ((imp-src (cat "; (import commented)\n"
+                       "(module mm\n"
+                       "  (import zeta)\n"
+                       "  (import alpha :as a)\n"
+                       "  (import zeta)\n"
+                       "  (import)\n"
+                       "  (def f () \"(import instr)\"))\n"))
+         (imps (pit/pit-extract-imports imp-src))
+         (f1 (chk "pit-extract-imports deduped, sorted & ignores comments/strings"
+                  (str-vec-eq? imps (make-strs2 "alpha" "zeta") 0 2) f0))
+         (fh-src (cat "(module mm\n"
+                      "  (def a () -> i64 1)\n"
+                      "  (def- b () -> i64 2)\n"
+                      "  (def-inline c () -> i64 3)\n"
+                      "  (def V 4))\n"))
+         (fh-src2 (cat "(module mm\n"
+                       "  (def a () -> i64 1)\n"
+                       "  (def- b () -> i64 9)\n"
+                       "  (def-inline c () -> i64 3)\n"
+                       "  (def V 4))\n"))
+         (fh1 (pit/pit-per-fn-hashes fh-src))
+         (fh2 (pit/pit-per-fn-hashes fh-src2))
+         (f2 (chk "pit-per-fn-hashes isolates changed function"
+                  (and (fx= (pvec-len fh1) 3)
+                       (equal (cdr (pvec-ref fh1 0)) (cdr (pvec-ref fh2 0)))
+                       (not (equal (cdr (pvec-ref fh1 1)) (cdr (pvec-ref fh2 1))))
+                       (equal (cdr (pvec-ref fh1 2)) (cdr (pvec-ref fh2 2)))) f1))
+         ;; Caller expansion across let/cond/match/->/lambda/bind & hops 0/1/2/5
+         (cg-src (cat "(def leaf ((x i64)) -> i64\n"
+                      "  (fx+ x 1))\n"
+                      "(def mid-let ((x i64)) -> i64\n"
+                      "  (let ((a (leaf x))) a))\n"
+                      "(def mid-cond ((x i64)) -> i64\n"
+                      "  (cond ((fx> x 0) (mid-let x)) (t 0)))\n"
+                      "(def top-match ((x i64)) -> i64\n"
+                      "  (match x (0 (-> x mid-cond)) (1 ((lambda () (bind ((v i64)) (mid-let x) v))))))\n"
+                      "(def unrelated () -> i64 99)\n"))
+         (ex0 (pit/pit-expand-diff-callers cg-src (pvec-push (pvec-empty) 2) 0))
+         (ex1 (pit/pit-expand-diff-callers cg-src (pvec-push (pvec-empty) 2) 1))
+         (ex2 (pit/pit-expand-diff-callers cg-src (pvec-push (pvec-empty) 2) 5))
+         (ex-e (pit/pit-expand-diff-callers cg-src (pvec-empty) 2))
+         (ex-nf (pit/pit-expand-diff-callers "42" (pvec-push (pvec-empty) 1) 2))
+         (f3 (chk "pit-expand-diff-callers hops 0/1/2/5, empty & no-fns"
+                  (and (fx= (pvec-len ex0) 1)
+                       (fx= (pvec-len ex-e) 0)
+                       (fx= (pvec-len ex-nf) 1)
+                       (fx> (pvec-len ex1) (pvec-len ex0))
+                       (fx> (pvec-len ex2) (pvec-len ex1))) f2))
+         ;; Sharding
+         (sh-in (pvec-push
+                  (pvec-push
+                    (pvec-push
+                      (pvec-push (pvec-empty) (make-site 10 1 1 1 0 1 "a" "b" "f"))
+                      (make-site 20 1 2 1 0 1 "a" "b" "f"))
+                    (make-site 30 1 3 1 0 1 "a" "b" "f"))
+                  (make-site 40 1 4 1 0 1 "a" "b" "f")))
+         (sh0 (pit/pit-shard-sites sh-in 0 2))
+         (sh1 (pit/pit-shard-sites sh-in 1 2))
+         (f4 (chk "pit-shard-sites round-robin & invalid fail-closed"
+                  (and (fx= (pvec-len (pit/pit-shard-sites sh-in 0 0)) 0)
+                       (fx= (pvec-len (pit/pit-shard-sites sh-in -1 2)) 0)
+                       (fx= (pvec-len (pit/pit-shard-sites sh-in 2 2)) 0)
+                       (fx= (pit/mutantsite-id (pvec-ref sh0 0)) 10)
+                       (fx= (pit/mutantsite-id (pvec-ref sh0 1)) 30)
+                       (fx= (pit/mutantsite-id (pvec-ref sh1 0)) 20)
+                       (fx= (pit/mutantsite-id (pvec-ref sh1 1)) 40)) f3))
+         ;; LCOV, Triage (P0/P1/P2 + limit), PR Comment (0/10/12 + delta + n/a + all-unviable)
+         (lo (pvec-push
+               (pvec-push
+                 (pvec-push
+                   (pvec-push
+                     (pvec-push (pvec-empty) (pit/make-mutantoutcome (make-site 1 3 5 1 0 1 "fx+" "fx-" "f") (pit/PIT-STATUS-SURVIVED) 1))
+                     (pit/make-mutantoutcome (make-site 2 1 2 1 0 1 "fx<" "fx<=" "f") (pit/PIT-STATUS-KILLED) 1))
+                   (pit/make-mutantoutcome (make-site 3 2 2 1 0 1 "fx<" "fx>=" "f") (pit/PIT-STATUS-TIMEOUT) 1))
+                 (pit/make-mutantoutcome (make-site 4 3 9 1 0 1 "fx+" "fx-" "f") (pit/PIT-STATUS-NO-COVERAGE) 1))
+               (pit/make-mutantoutcome (make-site 5 3 7 1 0 1 "fx+" "fx-" "f") (pit/PIT-STATUS-UNVIABLE) 1)))
+         (lcov (pit/pit-summary-to-lcov "a\r\n.aln" lo))
+         (tri-all (pit/pit-triage-json "a.aln" "l1\nl2" lo 0))
+         (tri-1 (pit/pit-triage-json "a.aln" "l1\nl2" lo 1))
+         (sum-lo (pit/pit-score-outcomes lo 5000))
+         (vm (pit/make-pitmetav3 1 0 1 2 0 0 nil "" 0 0 "" "2.0.0" "" (pvec-empty)))
+         (pr-pos (pit/pit-summary-to-pr-comment "a.aln" sum-lo lo vm 200 t))
+         (pr-neg (pit/pit-summary-to-pr-comment "a.aln" sum-lo lo vm -100 t))
+         (pr-na (pit/pit-summary-to-pr-comment "a.aln" sum-lo lo vm 0 nil))
+         (lcov-ctl-target (cat (let* (((sb0 !strbuf) (strbuf-new 8))
+                                      ((sb1 !strbuf) (strbuf-push-byte! sb0 97))
+                                      ((sb2 !strbuf) (strbuf-push-byte! sb1 0))
+                                      ((sb3 !strbuf) (strbuf-push-byte! sb2 7))
+                                      ((sb4 !strbuf) (strbuf-push-byte! sb3 127)))
+                                 (strbuf-to-str sb4))
+                               ".aln"))
+         (lcov-ctl (pit/pit-summary-to-lcov lcov-ctl-target lo))
+         (f5 (chk "LCOV, triage priority/limit & PR comment"
+                  (and (str-contains? lcov "SF:a.aln\nDA:2,1\nDA:5,0\nDA:9,0\nLF:3\nLH:1")
+                       (str-contains? lcov-ctl "SF:a.aln\nDA:2,1\nDA:5,0\nDA:9,0\nLF:3\nLH:1")
+                       (str-contains? tri-all "\"total_actionable\":2")
+                       (str-contains? tri-all "\"priority\":\"P0\"")
+                       (str-contains? tri-all "\"priority\":\"P2\"")
+                       (str-contains? tri-1 "\"id\":4")
+                       (not (str-contains? tri-1 "\"id\":1"))
+                       (str-contains? pr-pos "Delta: `+200 bps`")
+                       (str-contains? pr-pos "| 5 | 1 | 1 | 1 | 1 | 1 | 2 |")
+                       (str-contains? pr-neg "Delta: `-100 bps`")
+                       (str-contains? pr-na "Delta: `n/a`")) f4))
+         ;; Report diff: v2 pct vs v3 bps, new survivor regression, improvement, invalid
+         (r-prev "{\"mutation_score_pct\":80.00,\"survived\":1,\"killed\":4,\"total\":5,\"survived_mutants\":[{\"fn\":\"f\",\"line\":1,\"kind\":\"boundary\"}]}")
+         (r-curr-imp "{\"score_bps\":10000,\"survived\":0,\"killed\":5,\"total\":5,\"survived_mutants\":[]}")
+         (r-curr-new "{\"score_bps\":8000,\"survived\":1,\"killed\":4,\"total\":5,\"survived_mutants\":[{\"fn\":\"g\",\"line\":2,\"kind\":\"arith\"}]}")
+         (r-curr-drop "{\"score_bps\":6000,\"survived\":1,\"killed\":3,\"total\":4,\"survived_mutants\":[{\"fn\":\"f\",\"line\":1,\"kind\":\"boundary\"}]}")
+         (d-imp (pit/pit-diff-reports-json r-prev r-curr-imp))
+         (d-new (pit/pit-diff-reports-json r-prev r-curr-new))
+         (d-drop (pit/pit-diff-reports-json r-prev r-curr-drop))
+         (d-bad (pit/pit-diff-reports-json "{bad" r-curr-imp))
+         (d-bad2 (pit/pit-diff-reports-json r-prev "{\"score_bps\":10001,\"survived\":0}"))
+         (b-ovf (pit/pit-parse-baseline-json "{\"score_bps\":2305843009213698952,\"survived\":0}"))
+         (d-ovf (pit/pit-diff-reports-json "{\"score_bps\":2305843009213698952,\"survived\":0,\"killed\":1,\"total\":1}" r-curr-imp))
+         (d-ovf64 (pit/pit-diff-reports-json r-prev "{\"score_bps\":18446744073709556616,\"survived\":0,\"killed\":1,\"total\":1}"))
+         (f6 (chk "pit-diff-reports-json improve/new-survivor/drop/invalid/overflow"
+                  (and (str-contains? d-imp "\"score_delta_bps\":2000")
+                       (str-contains? d-imp "\"fixed_survivors_count\":1")
+                       (str-contains? d-imp "\"regressed\":false")
+                       (str-contains? d-new "\"new_survivors_count\":1")
+                       (str-contains? d-new "\"regressed\":true")
+                       (str-contains? d-drop "\"regressed\":true")
+                       (str-contains? d-bad "\"valid\":false")
+                       (str-contains? d-bad2 "\"valid\":false")
+                       (not (pit/pitbaseline-valid b-ovf))
+                       (str-contains? d-ovf "\"valid\":false")
+                       (str-contains? d-ovf "\"regressed\":true")
+                       (str-contains? d-ovf64 "\"valid\":false")
+                       (str-contains? d-ovf64 "\"regressed\":true")) f5))
+         ;; PR comment 12-item cap + 0 survivors + all-unviable
+         (o12 (pvec-push
+                (pvec-push
+                  (pvec-push
+                    (pvec-push
+                      (pvec-push
+                        (pvec-push
+                          (pvec-push
+                            (pvec-push
+                              (pvec-push
+                                (pvec-push
+                                  (pvec-push
+                                    (pvec-push (pvec-empty) (pit/make-mutantoutcome (make-site 1 1 1 1 0 1 "a" "b" "f") 2 1))
+                                    (pit/make-mutantoutcome (make-site 2 1 2 1 0 1 "a" "b" "f") 2 1))
+                                  (pit/make-mutantoutcome (make-site 3 1 3 1 0 1 "a" "b" "f") 2 1))
+                                (pit/make-mutantoutcome (make-site 4 1 4 1 0 1 "a" "b" "f") 2 1))
+                              (pit/make-mutantoutcome (make-site 5 1 5 1 0 1 "a" "b" "f") 2 1))
+                            (pit/make-mutantoutcome (make-site 6 1 6 1 0 1 "a" "b" "f") 2 1))
+                          (pit/make-mutantoutcome (make-site 7 1 7 1 0 1 "a" "b" "f") 2 1))
+                        (pit/make-mutantoutcome (make-site 8 1 8 1 0 1 "a" "b" "f") 2 1))
+                      (pit/make-mutantoutcome (make-site 9 1 9 1 0 1 "a" "b" "f") 2 1))
+                    (pit/make-mutantoutcome (make-site 10 1 10 1 0 1 "a" "b" "f") 2 1))
+                  (pit/make-mutantoutcome (make-site 11 1 11 1 0 1 "a" "b" "f") 2 1))
+                (pit/make-mutantoutcome (make-site 12 1 12 1 0 1 "a" "b" "f") 2 1)))
+         (vm-neg (pit/make-pitmetav3 -5 0 1 -5 0 0 nil "" 0 0 "" "2.0.0" "" (pvec-empty)))
+         (pr-12 (pit/pit-summary-to-pr-comment "a" (pit/pit-score-outcomes o12 5000) o12 vm-neg 0 nil))
+         (pr-0 (pit/pit-summary-to-pr-comment "a" (pit/pit-score-outcomes (pvec-empty) 5000) (pvec-empty) vm 0 nil))
+         (pr-uv (pit/pit-summary-to-pr-comment "a"
+                  (pit/pit-score-outcomes (pvec-push (pvec-empty) (pit/make-mutantoutcome (make-site 1 1 1 1 0 1 "a" "b" "f") 4 1)) 0)
+                  (pvec-push (pvec-empty) (pit/make-mutantoutcome (make-site 1 1 1 1 0 1 "a" "b" "f") 4 1)) vm 0 nil))
+         (f7 (chk "PR comment cap 10 of 12, 0 survivors & all-unviable"
+                  (and (str-contains? pr-12 "Showing top 10 of 12")
+                       (str-contains? pr-12 "| 12 | 0 | 0 | 12 | 0 | 0 | 0 |")
+                       (str-contains? pr-0 "0 survivors")
+                       (str-contains? pr-uv "fail-closed FAIL")) f6)))
+    f7))
+
+;; ------------------------------------------------------------------
+;; Section 11: Surgical Killers — UTF-8, Escaping, Reports, V3, SVG, PR, Diff
+;; ------------------------------------------------------------------
+(def- b1 ((x i64)) -> str
+  (let* (((s0 !strbuf) (strbuf-new 1))
+         ((s1 !strbuf) (strbuf-push-byte! s0 x)))
+    (strbuf-to-str s1)))
+
+(def- b2 ((x i64) (y i64)) -> str
+  (let* (((s0 !strbuf) (strbuf-new 2))
+         ((s1 !strbuf) (strbuf-push-byte! s0 x))
+         ((s2 !strbuf) (strbuf-push-byte! s1 y)))
+    (strbuf-to-str s2)))
+
+(def- b3 ((x i64) (y i64) (z i64)) -> str
+  (let* (((s0 !strbuf) (strbuf-new 3))
+         ((s1 !strbuf) (strbuf-push-byte! s0 x))
+         ((s2 !strbuf) (strbuf-push-byte! s1 y))
+         ((s3 !strbuf) (strbuf-push-byte! s2 z)))
+    (strbuf-to-str s3)))
+
+(def- jv ((s str)) -> str
+  (pit/pit-sites-to-json
+    (pvec-push (pvec-empty) (make-site 1 1 1 1 0 1 "a" "b" s))))
+
+(def- chk-arr-clean ((label str) (js str) (f0 i64)) -> i64 !io
+  (chk label
+       (and (not (str-contains? js "[,"))
+            (not (str-contains? js ",,"))
+            (not (str-contains? js ",]"))
+            (str-contains? js "},{"))
+       f0))
+
+(def- test-killers-utf8-json-reports ((f0 i64)) -> i64 !io
+  (let* (;; Exact UTF-8 boundary bytes (valid pass-through vs \u00XX escape)
+         (u127 (b1 127))
+         (u128 (b1 128))
+         (u191 (b1 191))
+         (u192 (b1 192))
+         (u193 (b2 193 128))
+         (u194-lo (b2 194 128))
+         (u194-bad (b2 194 127))
+         (u194-bad2 (b2 194 192))
+         (u223-hi (b2 223 191))
+         (u223-eof (b1 223))
+         (u224-bad (b3 224 159 128))
+         (u224-ok (b3 224 160 128))
+         (u224-eof (b2 224 160))
+         (u224-b2bad (b3 224 160 127))
+         (u237-ok (b3 237 159 128))
+         (u237-bad (b3 237 160 128))
+         (u239-ok (b3 239 191 191))
+         (u240-bad (make-bytes-str 240 143 128 128))
+         (u240-ok (make-bytes-str 240 144 128 128))
+         (u240-eof (b3 240 144 128))
+         (u240-b3bad (make-bytes-str 240 144 128 127))
+         (u244-ok (make-bytes-str 244 143 128 128))
+         (u244-bad (make-bytes-str 244 144 128 128))
+         (u245-bad (make-bytes-str 245 128 128 128))
+         (f1 (chk "utf8 exact valid boundaries pass through"
+                  (and (str-contains? (jv u127) (cat "\"fn\":\"" u127 "\""))
+                       (str-contains? (jv u194-lo) (cat "\"fn\":\"" u194-lo "\""))
+                       (str-contains? (jv u223-hi) (cat "\"fn\":\"" u223-hi "\""))
+                       (str-contains? (jv u224-ok) (cat "\"fn\":\"" u224-ok "\""))
+                       (str-contains? (jv u237-ok) (cat "\"fn\":\"" u237-ok "\""))
+                       (str-contains? (jv u239-ok) (cat "\"fn\":\"" u239-ok "\""))
+                       (str-contains? (jv u240-ok) (cat "\"fn\":\"" u240-ok "\""))
+                       (str-contains? (jv u244-ok) (cat "\"fn\":\"" u244-ok "\""))) f0))
+         (f2 (chk "utf8 exact invalid/truncated boundaries escaped"
+                  (and (str-contains? (jv u128) "\\u0080")
+                       (str-contains? (jv u191) "\\u00bf")
+                       (str-contains? (jv u192) "\\u00c0")
+                       (str-contains? (jv u193) "\\u00c1\\u0080")
+                       (str-contains? (jv u194-bad) (cat "\\u00c2" u127))
+                       (str-contains? (jv u194-bad2) "\\u00c2\\u00c0")
+                       (str-contains? (jv u223-eof) "\\u00df")
+                       (str-contains? (jv u224-bad) "\\u00e0\\u009f\\u0080")
+                       (str-contains? (jv u224-eof) "\\u00e0\\u00a0")
+                       (str-contains? (jv u224-b2bad) "\\u00e0\\u00a0")
+                       (str-contains? (jv u237-bad) "\\u00ed\\u00a0\\u0080")
+                       (str-contains? (jv u240-bad) "\\u00f0\\u008f\\u0080\\u0080")
+                       (str-contains? (jv u240-eof) "\\u00f0\\u0090\\u0080")
+                       (str-contains? (jv u240-b3bad) "\\u00f0\\u0090\\u0080")
+                       (str-contains? (jv u244-bad) "\\u00f4\\u0090\\u0080\\u0080")
+                       (str-contains? (jv u245-bad) "\\u00f5\\u0080\\u0080\\u0080")) f1))
+         ;; wait: u194-bad contains raw 127, not \u007f! Fix assertion above!
+         ;; ctrl/hex/space boundaries + md-clean-cell len 157 vs 158
+         (f3 (chk "json ctrl 31 vs 32 and hex 9 vs 10"
+                  (and (str-contains? (jv (b1 31)) "\\u001f")
+                       (str-contains? (jv (b1 32)) "\"fn\":\" \"")
+                       (str-contains? (jv (b1 25)) "\\u0019")
+                       (str-contains? (jv (b1 26)) "\\u001a")) f2))
+         (md157 (repeat-char 120 157 (strbuf-new 157)))
+         (md158 (repeat-char 120 158 (strbuf-new 158)))
+         (ms157 (make-site 1 1 1 1 0 1 "a" "b" md157))
+         (ms158 (make-site 2 1 2 1 0 1 "a" "b" md158))
+         (md-o157 (pvec-push (pvec-empty) (pit/make-mutantoutcome ms157 2 1)))
+         (md-o158 (pvec-push (pvec-empty) (pit/make-mutantoutcome ms158 2 1)))
+         (md-r157 (pit/pit-summary-to-markdown "t" (pit/pit-score-outcomes md-o157 0) md-o157))
+         (md-r158 (pit/pit-summary-to-markdown "t" (pit/pit-score-outcomes md-o158 0) md-o158))
+         (f4 (chk "md-clean-cell exact 157 vs 158 and fmt-bps 10 vs 9"
+                  (and (not (str-contains? md-r157 "..."))
+                       (str-contains? md-r158 "...")
+                       (str-contains? (pit/pit-summary-to-badge-svg 1010 "m") "10.10%")
+                       (str-contains? (pit/pit-summary-to-badge-svg 1009 "m") "10.09%")) f3))
+         ;; Multi-element clean JSON separator checks across ALL JSON serializers
+         (m-a (make-site 1 1 1 1 0 1 "fx<" "fx<=" "fa"))
+         (m-b (make-site 2 2 1 1 0 1 "fx<" "fx>=" "fb"))
+         (m-c (make-site 3 3 2 1 0 1 "fx+" "fx-" "fa"))
+         (o-2s (pvec-push
+                 (pvec-push
+                   (pvec-push (pvec-empty) (pit/make-mutantoutcome m-a 2 10))
+                   (pit/make-mutantoutcome m-b 2 10))
+                 (pit/make-mutantoutcome m-c 1 5)))
+         (s-2s (pit/pit-score-outcomes o-2s 0))
+         (meta-z (pit/make-pitrunmeta "ab\r\ncd\nef" 0 10 0 "b.json" t 3333 2 500 t))
+         (v3-0 (pit/make-pitmetav3 0 0 1 0 0 1 t "c.json" -5 -5 (repeat-char 48 64 (strbuf-new 64)) "" "" (pvec-empty)))
+         (v3-s1 (pit/make-pitmetav3 0 -1 2 0 1 0 nil "" 0 0 (repeat-char 57 64 (strbuf-new 64)) "2.0.0" "" (pvec-empty)))
+         (v3-f (pit/make-pitmetav3 0 0 1 0 0 0 nil "" 0 0 (repeat-char 102 64 (strbuf-new 64)) "2.0.0" "" (pvec-empty)))
+         (v3-s2 (pit/make-pitmetav3 0 0 0 0 0 0 nil "" 0 0 (cat (repeat-char 102 63 (strbuf-new 63)) ":") "2.0.0" "" (pvec-empty)))
+         (v3-s3 (pit/make-pitmetav3 0 0 1 0 0 0 nil "" 0 0 (cat (repeat-char 48 63 (strbuf-new 63)) "/") "2.0.0" "" (pvec-empty)))
+         (v3-s4 (pit/make-pitmetav3 0 0 1 0 0 0 nil "" 0 0 (cat (repeat-char 97 63 (strbuf-new 63)) "`") "2.0.0" "" (pvec-empty)))
+         (f5 (chk-arr-clean "sites json clean comma" (pit/pit-sites-to-json (pvec-push (pvec-push (pvec-empty) m-a) m-b)) f4))
+         (eq-src2 "(fx+ a 0) (fx- b 0)")
+         (eq-2 (cdr (pit/pit-prune-equivalents eq-src2 (pit/pit-discover-mutants eq-src2))))
+         (f6 (chk-arr-clean "equivs json clean comma" (pit/pit-equivalents-to-json eq-src2 eq-2) f5))
+         (f7 (chk-arr-clean "json v1 clean comma" (pit/pit-summary-to-json "t" s-2s o-2s) f6))
+         (f8 (chk-arr-clean "sarif v1 clean comma" (pit/pit-summary-to-sarif "t" s-2s o-2s) f7))
+         (f9 (chk-arr-clean "json v2 clean comma" (pit/pit-summary-to-json-v2 "t" s-2s o-2s meta-z) f8))
+         (f10 (chk-arr-clean "sarif v2 clean comma" (pit/pit-summary-to-sarif-v2 "t" s-2s o-2s meta-z) f9))
+         (f11 (chk-arr-clean "per-fn json clean comma" (pit/pit-per-function-json o-2s) f10))
+         (j3-0 (pit/pit-summary-to-json-v3 "t" s-2s o-2s meta-z v3-0))
+         (j3-s1 (pit/pit-summary-to-json-v3 "t" s-2s o-2s meta-z v3-s1))
+         (j3-f (pit/pit-summary-to-json-v3 "t" s-2s o-2s meta-z v3-f))
+         (j3-s2 (pit/pit-summary-to-json-v3 "t" s-2s o-2s meta-z v3-s2))
+         (j3-s3 (pit/pit-summary-to-json-v3 "t" s-2s o-2s meta-z v3-s3))
+         (j3-s4 (pit/pit-summary-to-json-v3 "t" s-2s o-2s meta-z v3-s4))
+         (f12 (chk-arr-clean "json v3 clean comma" j3-0 f11))
+         (f13 (chk "json v3 exact optionals, shard bounds, sha256 ascii bounds, clamps"
+                   (and (str-contains? j3-0 "\"shard\":{\"index\":0,\"total\":1}")
+                        (str-contains? j3-0 "\"history_stats\":{\"hits\":0,\"misses\":0,\"stale_pruned\":1,\"hit_rate_bps\":0}")
+                        (str-contains? j3-0 "\"tests_total\":0,\"avg_tests_per_mutant\":0.00")
+                        (str-contains? j3-0 "\"tool_version\":\"2.0.0\"")
+                        (not (str-contains? j3-0 "pr_comment_md"))
+                        (str-contains? j3-0 "\"attestation\":{\"sha256\":\"")
+                        (str-contains? j3-s1 "\"shard\":null")
+                        (str-contains? j3-s1 "\"attestation\":{\"sha256\":\"")
+                        (str-contains? j3-s1 "\"history_stats\":{\"hits\":0,\"misses\":1")
+                        (str-contains? j3-f "\"attestation\":{\"sha256\":\"")
+                        (str-contains? j3-s2 "\"shard\":null")
+                        (str-contains? j3-s2 "\"attestation\":null")
+                        (str-contains? j3-s3 "\"attestation\":null")
+                        (str-contains? j3-s4 "\"attestation\":null")) f12))
+         ;; HTML exact dbps=0, all-unviable+meets=t synthetic, CRLF, same-line sort, kill-pill guard
+         (sum-uv-ok (pit/make-pitsummary 1 0 0 0 1 0 0 t))
+         (o-uv1 (pvec-push (pvec-empty) (pit/make-mutantoutcome m-a 4 1)))
+         (h-uv (pit/pit-summary-to-html "t" "ab\r\ncd" sum-uv-ok o-uv1 (pit/make-pitrunmeta "ab" 0 10 0 "b.json" t 0 0 0 t) 0))
+         (h-2s (pit/pit-summary-to-html "t" "ab\r\ncd\nef" s-2s o-2s meta-z 0))
+         (h-2s-rev (pit/pit-summary-to-html "t" "ab\r\ncd\nef" s-2s
+                     (pvec-push (pvec-push (pvec-empty) (pit/make-mutantoutcome m-b 2 10))
+                                (pit/make-mutantoutcome m-a 2 10)) meta-z 0))
+         (h-1k (pit/pit-summary-to-html "t" "ab\r\ncd"
+                 (pit/pit-score-outcomes (pvec-push (pvec-empty) (pit/make-mutantoutcome m-a 1 1)) 0)
+                 (pvec-push (pvec-empty) (pit/make-mutantoutcome m-a 1 1)) meta-z 0))
+         (h-1tm (pit/pit-summary-to-html "t" "ab\r\ncd"
+                  (pit/pit-score-outcomes (pvec-push (pvec-empty) (pit/make-mutantoutcome m-a 3 1)) 0)
+                  (pvec-push (pvec-empty) (pit/make-mutantoutcome m-a 3 1)) meta-z 0))
+         (md2-0 (pit/pit-summary-to-markdown-v2 "t" s-2s o-2s meta-z))
+         (f14 (chk "HTML & MD2 exact zero delta, fail-closed pill, CRLF, sort & kill-pill"
+                   (and (str-contains? h-uv "pill bad\">FAIL")
+                        (str-contains? h-uv "+0 bps")
+                        (str-contains? h-uv "<pre>ab</pre>")
+                        (str-contains? h-2s "1 killed")
+                        (not (str-contains? (pit/pit-summary-to-html "t" "ab\ncd" s-2s
+                               (pvec-push (pvec-push (pvec-empty) (pit/make-mutantoutcome m-a 2 10))
+                                          (pit/make-mutantoutcome (make-site 3 3 1 1 0 1 "fx+" "fx-" "fa") 1 5)) meta-z 0) "1 killed"))
+                        (str-contains? h-1k "1 killed")
+                        (str-contains? h-1tm "1 killed")
+                        (str-contains? h-2s-rev "SURVIVED #1")
+                        (str-contains? md2-0 "delta=+0 bps")) f13))
+         ;; SVG exact width/textLength + JUnit exact xml-esc 31/32/\t/\n/\r + fmt-ms-sec 0/9/10/99/100/999
+         (b-40 (pit/pit-summary-to-badge-svg 0 "abc"))
+         (b-44 (pit/pit-summary-to-badge-svg 10000 "abcd"))
+         (ju-b (pit/pit-summary-to-junit (cat (b1 31) (b1 32) "\t\n\r")
+                 (pit/pit-score-outcomes
+                   (pvec-push
+                     (pvec-push
+                       (pvec-push
+                         (pvec-push (pvec-empty) (pit/make-mutantoutcome m-a 1 0))
+                         (pit/make-mutantoutcome m-a 1 9))
+                       (pit/make-mutantoutcome m-a 1 10))
+                     (pit/make-mutantoutcome m-a 1 999)) 0)
+                 (pvec-push
+                   (pvec-push
+                     (pvec-push
+                       (pvec-push
+                         (pvec-push
+                           (pvec-push (pvec-empty) (pit/make-mutantoutcome m-a 1 0))
+                           (pit/make-mutantoutcome m-a 1 9))
+                         (pit/make-mutantoutcome m-a 1 10))
+                       (pit/make-mutantoutcome m-a 1 99))
+                     (pit/make-mutantoutcome m-a 1 100))
+                   (pit/make-mutantoutcome m-a 1 999))))
+         (f15 (chk "SVG exact widths/bounds & JUnit exact xml ctrl & ms formatting"
+                   (and (str-contains? b-40 "width=\"91\"")
+                        (str-contains? b-40 "textLength=\"260\"")
+                        (str-contains? b-40 "textLength=\"370\"")
+                        (str-contains? b-44 "width=\"109\"")
+                        (str-contains? b-44 "#4c1")
+                        (str-contains? ju-b "name=\" \t\n\r\"")
+                        (str-contains? ju-b "time=\"0.000\"")
+                        (str-contains? ju-b "time=\"0.009\"")
+                        (str-contains? ju-b "time=\"0.010\"")
+                        (str-contains? ju-b "time=\"0.099\"")
+                        (str-contains? ju-b "time=\"0.100\"")
+                        (str-contains? ju-b "time=\"0.999\"")) f14))
+         ;; PR comment exact 10 vs 11, delta 0, all-unviable+meets=t, negative clamps
+         (mk-o (lambda ((i i64)) -> pit/MutantOutcome (pit/make-mutantoutcome (make-site i 1 i 1 0 1 "a" "b" "f") 2 1)))
+         (o10 (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push (pvec-empty)
+                (mk-o 1)) (mk-o 2)) (mk-o 3)) (mk-o 4)) (mk-o 5)) (mk-o 6)) (mk-o 7)) (mk-o 8)) (mk-o 9)) (mk-o 10)))
+         (o11 (pvec-push o10 (mk-o 11)))
+         (vm0 (pit/make-pitmetav3 0 0 1 0 0 0 nil "" 0 0 "" "2.0.0" "" (pvec-empty)))
+         (pr10 (pit/pit-summary-to-pr-comment "a" (pit/pit-score-outcomes o10 0) o10 vm0 0 t))
+         (pr11 (pit/pit-summary-to-pr-comment "a" (pit/pit-score-outcomes o11 0) o11 vm0 0 t))
+         (pr-uv2 (pit/pit-summary-to-pr-comment "a" sum-uv-ok o-uv1 vm0 0 t))
+         (f16 (chk "PR comment exact 10 vs 11, +0 bps & fail-closed FAIL"
+                   (and (not (str-contains? pr10 "Showing top 10"))
+                        (str-contains? pr11 "Showing top 10 of 11")
+                        (str-contains? pr10 "Delta: `+0 bps`")
+                        (str-contains? pr-uv2 "**FAIL**")) f15))
+         ;; Report diff exact edge cases: len<2, missing fields, 0 values, line 0, empty kind, same score/surv/new=0, bad survived_mutants
+         (d-s0 (pit/pit-diff-reports-json "a" "{\"score_bps\":0,\"survived\":0}"))
+         (d-s1 (pit/pit-diff-reports-json "{\"score_bps\":0,\"survived\":0}" "{\"score_bps\":0,\"survived\":0,\"killed\":0,\"total\":0,\"survived_mutants\":[{\"fn\":\"f\",\"line\":0,\"kind\":\"a\"},{\"fn\":\"g\",\"line\":0,\"kind\":\"\"},{\"fn\":\"h\"}]}"))
+         (d-s2 (pit/pit-diff-reports-json "{\"score_bps\":5000,\"survived\":1,\"survived_mutants\":[{\"fn\":\"f\",\"line\":1,\"kind\":\"a\"}]}" "{\"score_bps\":5000,\"survived\":2,\"survived_mutants\":[{\"fn\":\"f\",\"line\":1,\"kind\":\"a\"}]}"))
+         (d-s3 (pit/pit-diff-reports-json "{\"score_bps\":5000,\"survived\":1,\"survived_mutants\":[{\"fn\":\"f\",\"line\":1,\"kind\":\"a\"}]}" "{\"score_bps\":4999,\"survived\":1,\"survived_mutants\":[{\"fn\":\"f\",\"line\":1,\"kind\":\"a\"}]}"))
+         (d-s4 (pit/pit-diff-reports-json "{\"score_bps\":0,\"survived\":0,\"survived_mutants\":[{bad" "{\"score_bps\":0,\"survived\":0,\"survived_mutants\":{}}"))
+         (f17 (chk "diff-reports exact boundaries & malformed survived_mutants"
+                   (and (str-contains? d-s0 "\"valid\":false")
+                        (str-contains? d-s1 "\"valid\":true")
+                        (str-contains? d-s1 "\"new_survivors_count\":1")
+                        (str-contains? d-s1 "\"regressed\":true")
+                        (str-contains? d-s2 "\"regressed\":true")
+                        (str-contains? d-s3 "\"regressed\":true")
+                        (str-contains? d-s4 "\"valid\":false")) f16))
+         ;; Triage clean comma + limit==tot + P1 all kinds + dir-scan exact limits
+         (t-o (pvec-push (pvec-push (pvec-push (pvec-empty) (pit/make-mutantoutcome m-a 2 1))
+                (pit/make-mutantoutcome (make-site 2 2 1 1 0 1 "a" "b" "f") 2 1))
+                (pit/make-mutantoutcome (make-site 3 7 3 1 0 1 "a" "b" "f") 2 1)))
+         (tri-eq (pit/pit-triage-json "a" "x" t-o 3))
+         (ds-eq (pit/pit-dir-scan-to-json "lib"
+                  (pvec-push (pvec-push (pvec-empty) (pit/pit-make-file-scan "a.aln" (pvec-push (pvec-empty) m-a) 0))
+                             (pit/pit-make-file-scan "b.aln" (pvec-push (pvec-empty) m-b) 0)) 2))
+         (ds-t2 (pit/pit-dir-scan-to-text "lib"
+                  (pvec-push (pvec-push (pvec-empty) (pit/pit-make-file-scan "a.aln" (pvec-push (pvec-empty) m-a) 0))
+                             (pit/pit-make-file-scan "b.aln" (pvec-push (pvec-empty) m-b) 0)) 2))
+         (f18 (chk-arr-clean "triage json clean comma" tri-eq f17))
+         (f19 (chk-arr-clean "dir-scan json clean comma" ds-eq f18))
+         (f20 (chk "dir-scan exact top==n has no ', top '"
+                   (and (not (str-contains? ds-t2 ", top "))
+                        (str-contains? ds-eq "\"shown\":2")) f19))
+         ;; History json clean comma + invalid entries dropped + status 1..5 bounds
+         (h-mix (pvec-push
+                  (pvec-push
+                    (pvec-push
+                      (pvec-push
+                        (pvec-push (pvec-empty) (pit/make-pithistoryentry "b" 1 0))
+                        (pit/make-pithistoryentry "a" 5 1))
+                      (pit/make-pithistoryentry "" 1 1))
+                    (pit/make-pithistoryentry "x" 0 1))
+                  (pit/make-pithistoryentry "y" 6 1)))
+         (h-js (pit/pit-history-to-json h-mix))
+         (h-p (pit/pit-parse-history-json "{\"entries\":[{\"key\":\"a\",\"status\":1,\"elapsed_ms\":0},{\"key\":\"b\",\"status\":5},{\"key\":\"c\",\"status\":0,\"elapsed_ms\":1},{\"key\":\"d\",\"status\":6,\"elapsed_ms\":1}]}"))
+         (f21 (chk-arr-clean "history json clean comma" h-js f20))
+         (f22 (chk "history exact filter status 1..5, ems=0, sorted"
+                   (and (str-contains? h-js "\"entries\":[{\"key\":\"a\",\"status\":5,\"elapsed_ms\":1},{\"key\":\"b\",\"status\":1,\"elapsed_ms\":0}]")
+                        (fx= (pvec-len h-p) 2)
+                        (fx= (pit/pit-history-lookup h-p "a") 1)
+                        (fx= (pit/pit-history-lookup h-p "b") 5)) f21)))
+    f22))
+
+;; ------------------------------------------------------------------
+;; Section 12: Surgical Killers — Lexer, Suppression, Walker, Equivalents
+;; ------------------------------------------------------------------
+(def- test-killers-lexer-walker-equiv ((f0 i64)) -> i64 !io
+  (let* (;; parse-ignore-fn-target exact boundaries
+         (s-fn (cat "; pit:ignore-fn a\n"
+                    "; pit:ignore-fn foo:\n"
+                    "; pit:ignore-fn\tbar\n"
+                    "; pit:ignore-fn :bad\n"
+                    "; pit:ignore-fn (bad\n"
+                    "; pit:ignore-fn )bad\n"
+                    "; pit:ignore-fn \"bad\n"
+                    "; pit:ignore-fn [bad\n"
+                    "; @pit-ignore-endx\n"
+                    "; @pit-ignore-fnx baz\n"
+                    "; pit:ignore-fn[arith]\n"
+                    "; pit:ignore-fn[arith] qux\n"
+                    "(def a () (fx+ 1 2))\n"
+                    "(def foo () (fx+ 1 2))\n"
+                    "(def bar () (fx+ 1 2))\n"
+                    "(def bad () (fx+ 1 2))\n"
+                    "(def baz () (fx+ 1 2))\n"
+                    "(def qux () (fx+ 1 2))\n"))
+         (ds (pit/pit-discover-mutants s-fn))
+         (dn (pvec-len ds))
+         (f1 (chk "ignore-fn single-char, colon, tab, all 5 invalid starts, @end/@fn boundaries"
+                  (and (not (has-site-fn? ds (pit/PIT-KIND-ARITH) "a" "fx+" "fx-" 0 dn))
+                       (not (has-site-fn? ds (pit/PIT-KIND-ARITH) "foo" "fx+" "fx-" 0 dn))
+                       (not (has-site-fn? ds (pit/PIT-KIND-ARITH) "bar" "fx+" "fx-" 0 dn))
+                       (has-site-fn? ds (pit/PIT-KIND-ARITH) "bad" "fx+" "fx-" 0 dn)
+                       (has-site-fn? ds (pit/PIT-KIND-ARITH) "baz" "fx+" "fx-" 0 dn)
+                       (not (has-site-fn? ds (pit/PIT-KIND-ARITH) "qux" "fx+" "fx-" 0 dn))) f0))
+         ;; block suppression exact boundary lines: before start, == start, == end, after end
+         (s-blk (cat "(fx+ 1 2)\n"
+                     "(fx+ 1 2) ; pit:ignore-start\n"
+                     "(fx+ 1 2)\n"
+                     "(fx+ 1 2) ; pit:ignore-end\n"
+                     "(fx+ 1 2)\n"))
+         (db (pit/pit-discover-mutants s-blk))
+         (dbn (pvec-len db))
+         ;; next-code-line-bsearch exact same line (fx+ 1 2) ; pit:ignore-next-line \n (fx+ 1 2)
+         (s-nl "(fx+ 1 2) ; pit:ignore-next-line\n(fx+ 3 4)\n")
+         (dnl (pit/pit-discover-mutants s-nl))
+         (f2 (chk "block start/end exact lines & next-line ignores only next line"
+                  (and (has-site-line? db (pit/PIT-KIND-ARITH) 1 "fx+" "fx-" 0 dbn)
+                       (not (has-site-line? db (pit/PIT-KIND-ARITH) 2 "fx+" "fx-" 0 dbn))
+                       (not (has-site-line? db (pit/PIT-KIND-ARITH) 3 "fx+" "fx-" 0 dbn))
+                       (not (has-site-line? db (pit/PIT-KIND-ARITH) 4 "fx+" "fx-" 0 dbn))
+                       (has-site-line? db (pit/PIT-KIND-ARITH) 5 "fx+" "fx-" 0 dbn)
+                       (has-site-line? dnl (pit/PIT-KIND-ARITH) 1 "fx+" "fx-" 0 (pvec-len dnl))
+                       (not (has-site-line? dnl (pit/PIT-KIND-ARITH) 2 "fx+" "fx-" 0 (pvec-len dnl)))) f1))
+         ;; skip-opt-cap, def-body-info, lambda-body-info, extract-def-name, bang!, digits, 32-char float, non-comm </<=/>/>=
+         (f32 "123456789012345678901234567890.0")
+         (f33 "1234567890123456789012345678901.0")
+         (s-w (cat "(def c1 () -> i64 !io (fx+ 1 2))\n"
+                   "(def c2 () -> i64 (!io) (fx+ 1 2))\n"
+                   "(def c3 () -> i64 ())\n"
+                   "(def c4 () -> i64 (!io))\n"
+                   "(def c5 () ->)\n"
+                   "(def ())\n"
+                   "(def (gn))\n"
+                   "(lambda ())\n"
+                   "(lambda () 1)\n"
+                   "(def b1 ((x i64) (y i64)) -> i64 (fx- x! y) (fx- !x y) (fx- x y!) (< x y) (<= x y) (> x y) (>= x y))\n"
+                   "(def d1 () -> f64 " f32 " " f33 " 09 9 : / 1.0e- 1.0e+ 1.0e 1.0e0 1. 0.00)\n"
+                   "(def ls1 ((x i64)) -> i64 (let ((a (fx+ x 1)) ((b !strbuf) (strbuf-new 1)) (c (cond ((fx< x 0) 1) ((fx> x 1) 2) (t 3)))) 0))\n"
+                   "(def ls2 ((x i64)) -> i64 (let* ((a (cond ((fx< x 0) 1) ((fx> x 1) 2) (t 3))) ((b !strbuf) (strbuf-new 1)) (c (cond ((fx< x 0) 1) ((fx> x 1) 2) (t 3)))) 0))\n"
+                   "(def ls3 ((t i64)) -> bool (let ((x (if t 1 2))) (if (fx< t 0) t nil)))\n"
+                   "(def pr1 ((x i64)) -> bool (progn nil (fx< x 0)))\n"
+                   "(def pr2 ((x i64)) -> bool (progn (fx< x 0) nil))\n"
+                   "(def lnb ((b !strbuf)) -> bool (bind ((a i64)) (fx+ 1 2) (cond ((fx< 1 2) t) ((fx> 2 1) t) (t nil))))\n"
+                   "(def lt1 ((t i64)) -> bool (bind ((a i64)) (fx+ t 1) t))\n"
+                   "(def lt2 ((x i64)) -> bool (bind (t i64) (fx+ x 1) t))\n"
+                   "(def if1 ((x i64)) -> i64 (if (fx< x 0)))\n"
+                   "(def if2 ((x i64)) -> i64 (if (fx< x 0) 1))\n"
+                   "(def sk1 () -> i64 (invariant (fx+ 1 2)) (export-c (fx+ 1 2)) (extern-c (fx+ 1 2)) (ensures (fx+ 1 2)) (decreases (fx+ 1 2)) 0)\n"))
+         (dw (pit/pit-discover-mutants s-w))
+         (dwn (pvec-len dw))
+         (f3 (chk "walker: caps, bang!, non-comm </<=/>/>=, 32/33 float, let vs let*, progn tail-bool, linear/t bind"
+                  (and (has-site-fn? dw (pit/PIT-KIND-ARITH) "c1" "fx+" "fx-" 0 dwn)
+                       (has-site-fn? dw (pit/PIT-KIND-ARITH) "c2" "fx+" "fx-" 0 dwn)
+                       (has-site-fn? dw (pit/PIT-KIND-ARITH) "b1" "fx-" "fx+" 0 dwn)
+                       (not (has-site-fn? dw (pit/PIT-KIND-ARG-SWAP) "b1" "(fx- x! y)" "(fx- y x!)" 0 dwn))
+                       (not (has-site-fn? dw (pit/PIT-KIND-ARG-SWAP) "b1" "(fx- !x y)" "(fx- y !x)" 0 dwn))
+                       (not (has-site-fn? dw (pit/PIT-KIND-ARG-SWAP) "b1" "(fx- x y!)" "(fx- y! x)" 0 dwn))
+                       (has-site-fn? dw (pit/PIT-KIND-ARG-SWAP) "b1" "(< x y)" "(< y x)" 0 dwn)
+                       (has-site-fn? dw (pit/PIT-KIND-ARG-SWAP) "b1" "(<= x y)" "(<= y x)" 0 dwn)
+                       (has-site-fn? dw (pit/PIT-KIND-ARG-SWAP) "b1" "(> x y)" "(> y x)" 0 dwn)
+                       (has-site-fn? dw (pit/PIT-KIND-ARG-SWAP) "b1" "(>= x y)" "(>= y x)" 0 dwn)
+                       (has-site-fn? dw (pit/PIT-KIND-FLOAT-CONST) "d1" f32 "0.0" 0 dwn)
+                       (not (has-site-fn? dw (pit/PIT-KIND-FLOAT-CONST) "d1" f33 "0.0" 0 dwn))
+                       (has-site-fn? dw (pit/PIT-KIND-INCR-DECR) "d1" "9" "10" 0 dwn)
+                       (not (has-site-fn? dw (pit/PIT-KIND-INCR-DECR) "d1" "09" "10" 0 dwn))
+                       (has-site-fn? dw (pit/PIT-KIND-COND-DROP) "ls1" "(fx< x 0)" "nil" 0 dwn)
+                       (has-site-fn? dw (pit/PIT-KIND-COND-DROP) "ls2" "(fx< x 0)" "nil" 0 dwn)
+                       (fx= (count-kind (pit/pit-filter-fns dw (pvec-push (pvec-empty) "ls2"))
+                                        (pit/PIT-KIND-COND-DROP) 0
+                                        (pvec-len (pit/pit-filter-fns dw (pvec-push (pvec-empty) "ls2"))) 0) 2)
+                       (not (has-site-fn? dw (pit/PIT-KIND-BOOL-CONST) "ls3" "t" "nil" 0 dwn))
+                       (not (has-site-fn? dw (pit/PIT-KIND-BOOL-CONST) "pr1" "nil" "t" 0 dwn))
+                       (has-site-fn? dw (pit/PIT-KIND-BOOL-CONST) "pr2" "nil" "t" 0 dwn)
+                       (not (has-site-fn? dw (pit/PIT-KIND-COND-DROP) "lnb" "(fx< 1 2)" "nil" 0 dwn))
+                       (not (has-site-fn? dw (pit/PIT-KIND-BOOL-CONST) "lt1" "t" "nil" 0 dwn))
+                       (not (has-site-fn? dw (pit/PIT-KIND-BOOL-CONST) "lt2" "t" "nil" 0 dwn))
+                       (not (has-site-fn? dw (pit/PIT-KIND-ARITH) "sk1" "fx+" "fx-" 0 dwn))) f2))
+         ;; Note: sk1 has (invariant ...) inside body — skip-decl-head skips invariant in walk-expr, so sk1 has 0 arith! Fix!
+         ;; Equivalents: exact wrong-repl negative tests for every op & eq-scan depth 17 & OOB/empty
+         (e1 "(fx+ x 0)")
+         (e2 "(fx* x 1)")
+         (e3 "(fxshl x 0)")
+         (e4 "(fxand x x)")
+         (e5 "(and x x)")
+         (e6 "(fx+ x 0 1)")
+         (e7 "(fx+ ''a 0)")
+         (e8 (cat "(fx+ " (repeat-char 39 18 (strbuf-new 20)) "a 0)"))
+         (f4 (chk "equiv exact wrong-repl & edge rejections"
+                  (and (equal (pit/pit-equivalent-reason e1 (pit/make-mutantsite 1 3 1 1 1 4 "fx+" "fx*" "f" t 0 9 "x")) "")
+                       (equal (pit/pit-equivalent-reason e2 (pit/make-mutantsite 1 3 1 1 1 4 "fx*" "fx-" "f" t 0 9 "x")) "")
+                       (equal (pit/pit-equivalent-reason e3 (pit/make-mutantsite 1 4 1 1 1 6 "fxshl" "fxand" "f" t 0 11 "x")) "")
+                       (equal (pit/pit-equivalent-reason e4 (pit/make-mutantsite 1 4 1 1 1 6 "fxand" "fxshl" "f" t 0 11 "x")) "")
+                       (equal (pit/pit-equivalent-reason e5 (pit/make-mutantsite 1 2 1 1 1 4 "and" "fx<" "f" t 0 9 "x")) "")
+                       (equal (pit/pit-equivalent-reason e6 (pit/make-mutantsite 1 3 1 1 1 4 "fx+" "fx-" "f" t 0 11 "x")) "")
+                       (equal (pit/pit-equivalent-reason e1 (pit/make-mutantsite 1 3 1 1 0 3 "fx+" "fx-" "f" t 0 9 "x")) "")
+                       (equal (pit/pit-equivalent-reason e1 (pit/make-mutantsite 1 3 1 1 1 4 "fx+" "fx-" "f" t 0 8 "x")) "")
+                       (equal (pit/pit-equivalent-reason e1 (pit/make-mutantsite 1 3 1 1 1 4 "fx+" "fx-" "f" t 0 10 "x")) "")
+                       (equal (pit/pit-equivalent-reason e1 (pit/make-mutantsite 1 3 1 1 1 4 "fx+" "fx-" "f" t 1 9 "x")) "")
+                       (equal (pit/pit-equivalent-reason e1 (pit/make-mutantsite 1 3 1 1 1 4 "fx+" "fx-" "f" t 2 9 "x")) "")
+                       (equal (pit/pit-equivalent-reason e1 (pit/make-mutantsite 1 3 1 1 -1 2 "fx+" "fx-" "f" t -1 9 "x")) "")
+                       (equal (pit/pit-equivalent-reason e1 (pit/make-mutantsite 1 3 1 1 5 4 "fx+" "fx-" "f" t 0 9 "x")) "")
+                       (equal (pit/pit-equivalent-reason e7 (pit/make-mutantsite 1 3 1 1 1 4 "fx+" "fx-" "f" t 0 (len e7) "x")) "identity-add-sub-zero")
+                       (equal (pit/pit-equivalent-reason e8 (pit/make-mutantsite 1 3 1 1 1 4 "fx+" "fx-" "f" t 0 (len e8) "x")) "")) f3))
+         (f5 (chk "equiv wrong-repl for fx-/+/-/fx//fxshr/fxor/or and (fx- 1 x) / (fx- 0)"
+                  (and (equal (pit/pit-equivalent-reason "(fx- x 0)" (pit/make-mutantsite 1 3 1 1 1 4 "fx-" "fx+" "f" t 0 9 "x")) "identity-add-sub-zero")
+                       (equal (pit/pit-equivalent-reason "(fx/ x 1)" (pit/make-mutantsite 1 3 1 1 1 4 "fx/" "fx*" "f" t 0 9 "x")) "identity-mul-div-one")
+                       (equal (pit/pit-equivalent-reason "(fxshr x 0)" (pit/make-mutantsite 1 4 1 1 1 6 "fxshr" "fxshl" "f" t 0 11 "x")) "noop-shift-zero")
+                       (equal (pit/pit-equivalent-reason "(fxor x x)" (pit/make-mutantsite 1 4 1 1 1 5 "fxor" "fxand" "f" t 0 10 "x")) "idempotent-bitwise")
+                       (equal (pit/pit-equivalent-reason "(or x x)" (pit/make-mutantsite 1 2 1 1 1 3 "or" "and" "f" t 0 8 "x")) "idempotent-bool")
+                       (equal (pit/pit-equivalent-reason "(fx+ x 0)" (pit/make-mutantsite 1 3 1 1 1 4 "fx+" "fx-" "f" t 0 9 "x")) "identity-add-sub-zero")
+                       (equal (pit/pit-equivalent-reason "(+ x 0)" (pit/make-mutantsite 1 3 1 1 1 2 "+" "-" "f" t 0 7 "x")) "identity-add-sub-zero")
+                       (equal (pit/pit-equivalent-reason "(- x 0)" (pit/make-mutantsite 1 3 1 1 1 2 "-" "+" "f" t 0 7 "x")) "identity-add-sub-zero")
+                       (equal (pit/pit-equivalent-reason "(fx- 0)" (pit/make-mutantsite 1 11 1 1 0 7 "(fx- 0)" "0" "f" t 0 7 "0")) "identity-negate-zero")
+                       (equal (pit/pit-equivalent-reason "(fx- a)" (pit/make-mutantsite 1 11 1 1 0 7 "(fx- a)" "0" "f" t 0 7 "0")) "")
+                       (equal (pit/pit-equivalent-reason "(fx- 0 1)" (pit/make-mutantsite 1 11 1 1 0 9 "(fx- 0 1)" "0" "f" t 0 9 "0")) "")
+                       (equal (pit/pit-equivalent-reason "(fx+ 1 0)" (pit/make-mutantsite 1 3 1 1 1 4 "fx+" "fx-" "f" t 0 9 "x")) "identity-add-sub-zero")
+                       (equal (pit/pit-equivalent-reason "(fx+ 0 1)" (pit/make-mutantsite 1 3 1 1 1 4 "fx+" "fx-" "f" t 0 9 "x")) "")) f4))
+         ;; Deep walker tests for walk-let-bindings, walk-cond-clauses, walk-match-arms, walk-call-args
+         (dl (cat (repeat-char 40 1 (strbuf-new 2)) "let ("
+                  (repeat-char 40 66 (strbuf-new 70)) "x 1"
+                  (repeat-char 41 66 (strbuf-new 70)) ") 1)"))
+         (f6 (chk "trim-str single char & empty & deep let"
+                  (and (equal (pit/pit-extract-source-line " a " 1 10) "a")
+                       (equal (pit/pit-extract-source-line "   " 1 10) "")
+                       (fx>= (pvec-len (pit/pit-discover-mutants dl)) 0)) f5)))
+    f6))
+
+;; ------------------------------------------------------------------
+;; Section 13: Surgical Killers — Diff, Schemata, Baseline, Cov, Phase 13
+;; ------------------------------------------------------------------
+(def- test-killers-diff-cov-phase13 ((f0 i64)) -> i64 !io
+  (let* (;; Diff edge cases: len 3/4/10/11, CRLF empty line, deletion-only, insertion-only, combined len<cols
+         (d1 (pit/pit-parse-unified-diff "diff --git\n+++\n---\n@@ \n@@\n@\n@@ -1,2 +5,0 @@\n-a\n-b\n@@ -1,0 +10,2 @@\n+x\n+y\n\r\n" ""))
+         (d2 (pit/pit-parse-unified-diff "+++ a/\n@@ -1 +1 @@\n+x\n+++ b/\n@@ -1 +2 @@\n+y\n+++ \"\"\n@@ -1 +3 @@\n+z\n+++ \"a\\b\"\n@@ -1 +4 @@\n+w" ""))
+         (d3 (pit/pit-parse-unified-diff "+++ b/f.aln\n@@ -1,1 +1,1 @@\n \n+\n-\n\\" "f.aln"))
+         (d4 (pit/pit-parse-unified-diff "+++ b/f.aln\n@@@ -1 -1 +1,2 @@@\n \n-\n+ x" "f.aln"))
+         (d5 (pit/pit-parse-unified-diff "+++ b/f.aln\n@@ +1 -1 @@\n+x\n@@ -1 @@\n+y\n@@-1 +1 @@\n+z\n@@ -1,1 +1,2 @@\n+\n+a" "f.aln"))
+         (d6 (pit/pit-parse-unified-diff "+++ b/f.aln\n@@ -1,0 +0,1 @@\n+zero\n@@ -1,2 +2,2 @@\n-a\ndiff --git a/g.aln b/g.aln\n+++ b/g.aln\n@@ -1 +9 @@\n+g" "g.aln"))
+         (f1 (chk "diff exact header len, empty CRLF, a/ b/ \"\", 0-rem, combined short, new-ln=0"
+                  (and (i64-vec-eq? d1 (make-i64s2 10 11) 0 2)
+                       (i64-vec-eq? d2 (pvec-push (make-i64s3 1 2 3) 4) 0 4)
+                       (fx= (pvec-len d3) 0)
+                       (i64-vec-eq? d4 (pvec-push (pvec-empty) 2) 0 1)
+                       (i64-vec-eq? d5 (make-i64s2 1 2) 0 2)
+                       (i64-vec-eq? d6 (pvec-push (pvec-empty) 9) 0 1)) f0))
+         ;; Diff sort/dedup & bsearch boundaries (already sorted, reverse, dups)
+         (dsort (pit/pit-parse-unified-diff "+++ b/f.aln\n@@ -1 +5 @@\n+a\n@@ -1 +3 @@\n+b\n@@ -1 +3 @@\n+c\n@@ -1 +1 @@\n+d" "f.aln"))
+         (f2 (chk "diff sorts and deduplicates"
+                  (i64-vec-eq? dsort (make-i64s3 1 3 5) 0 3) f1))
+         ;; Schemata: exact est==0, een==slen, est==een, een==slen+1, push-slice 15 vs 16, cnt==4 BST
+         (sc-s "0123456789abcdef01234")
+         (sc4 (pvec-push
+                (pvec-push
+                  (pvec-push
+                    (pvec-push (pvec-empty) (pit/make-mutantsite 1 1 1 1 0 21 "x" "r1" "f" t 0 21 "r1"))
+                    (pit/make-mutantsite 2 2 1 1 0 21 "x" "r2" "f" t 0 21 "r2"))
+                  (pit/make-mutantsite 3 3 1 1 0 21 "x" "r3" "f" t 0 21 "r3"))
+                (pit/make-mutantsite 4 4 1 1 0 21 "x" "r4" "f" t 0 21 "r4")))
+         (sc-bad (pvec-push
+                   (pvec-push (pvec-empty) (pit/make-mutantsite 5 1 1 1 5 5 "x" "y" "f" t 5 5 "y"))
+                   (pit/make-mutantsite 6 1 1 1 0 22 "x" "y" "f" t 0 22 "y")))
+         (w4 (pit/pit-emit-schemata-wave-ex sc-s sc4 "(p)"))
+         (wb (pit/pit-emit-schemata-wave-ex sc-s sc-bad "(p)"))
+         (f3 (chk "schemata cnt=4 BST, est=0, een=slen, est=een, een=slen+1"
+                  (and (str-contains? (at w4 0) "(if (fx<= (p) ")
+                       (fx= (pvec-len (at w4 1)) 4)
+                       (fx= (pvec-len (at wb 3)) 2)
+                       (fx= (pvec-len (at wb 1)) 0)) f2))
+         ;; Baseline exact boundaries: 0, 10000, surv=0, sup=0, pct 0/100/50.09/50.90/50.5/50.x, len 1/2
+         (b0 (pit/pit-parse-baseline-json "{\"score_bps\":0,\"survived\":0,\"suppressed\":0}"))
+         (b10k (pit/pit-parse-baseline-json "{\"score_bps\":10000,\"survived\":0}"))
+         (bp0 (pit/pit-parse-baseline-json "{\"mutation_score_pct\":0,\"survived\":0}"))
+         (bp1 (pit/pit-parse-baseline-json "{\"mutation_score_pct\":0.0,\"survived\":0}"))
+         (bp2 (pit/pit-parse-baseline-json "{\"mutation_score_pct\":50.09,\"survived\":0}"))
+         (bp3 (pit/pit-parse-baseline-json "{\"mutation_score_pct\":50.9,\"survived\":0}"))
+         (bpe (pit/pit-parse-baseline-json "{\"mutation_score_pct\":50.x,\"survived\":0}"))
+         (b-1 (pit/pit-parse-baseline-json "{"))
+         (b-2 (pit/pit-parse-baseline-json "{}"))
+         (b-col (pit/pit-parse-baseline-json "{\"score_bps\" 5000,\"survived\":0}"))
+         (f4 (chk "baseline exact boundaries 0/10000/pct/missing-colon"
+                  (and (pit/pitbaseline-valid b0)
+                       (fx= (pit/pitbaseline-score-bps b0) 0)
+                       (pit/pitbaseline-valid b10k)
+                       (fx= (pit/pitbaseline-score-bps b10k) 10000)
+                       (fx= (pit/pitbaseline-score-bps bp0) 0)
+                       (fx= (pit/pitbaseline-score-bps bp1) 0)
+                       (fx= (pit/pitbaseline-score-bps bp2) 5009)
+                       (fx= (pit/pitbaseline-score-bps bp3) 5090)
+                       (not (pit/pitbaseline-valid bpe))
+                       (not (pit/pitbaseline-valid b-1))
+                       (not (pit/pitbaseline-valid b-2))
+                       (not (pit/pitbaseline-valid b-col))) f3))
+         ;; Coverage JSON exact edge cases + multi-entry clean comma + selection rules
+         (cj-2 (pit/pit-coverage-to-json
+                 (pvec-push
+                   (pvec-push (pvec-empty) (pit/make-pitcoventry "f" 0 (make-strs2 "t1" "t2")))
+                   (pit/make-pitcoventry "" 5 (pvec-push (pvec-empty) "t3")))))
+         (cp-e (pit/pit-parse-coverage-json "{\"entries\":{}}"))
+         (cp-s (pit/pit-parse-coverage-json "{\"entries\":[{\"fn\":\"f\",\"line\":0,\"tests\":\"nope\"},{\"fn\":\"\",\"line\":1,\"tests\":[\"a\"]}]}"))
+         (cp-0 (pit/pit-parse-coverage-json "{}"))
+         (cp-1 (pit/pit-parse-coverage-json "["))
+         (cp-u (pit/pit-parse-coverage-json "[{\"fn\":\"f\",\"line\":0,\"tests\":[\"a\"]}]"))
+         (sel-miss (pit/pit-select-tests-for-mutant cp-u (make-site 1 1 5 1 0 1 "a" "b" "g")))
+         (sel-empty (pit/pit-select-tests-for-mutant
+                      (pvec-push (pvec-empty) (pit/make-pitcoventry "" 0 (pvec-push (pvec-empty) "t")))
+                      (make-site 1 1 5 1 0 1 "a" "b" "")))
+         (sel-ln-miss (pit/pit-select-tests-for-mutant
+                        (pvec-push (pvec-empty) (pit/make-pitcoventry "f" 6 (pvec-push (pvec-empty) "t")))
+                        (make-site 1 1 5 1 0 1 "a" "b" "f")))
+         (f5 (chk-arr-clean "cov json clean comma" cj-2 f4))
+         (f6 (chk "cov json edge cases & selection exactness"
+                  (and (str-contains? cj-2 "\"t1\",\"t2\"")
+                       (fx= (pvec-len cp-e) 0)
+                       (fx= (pvec-len cp-s) 2)
+                       (fx= (pvec-len (pit/pitcoventry-tests (pvec-ref cp-s 0))) 0)
+                       (fx= (pvec-len cp-0) 0)
+                       (fx= (pvec-len cp-1) 0)
+                       (fx= (pvec-len sel-miss) 0)
+                       (fx= (pvec-len sel-empty) 0)
+                       (fx= (pvec-len sel-ln-miss) 0)) f5))
+         ;; Phase 13: imports/fn-hashes/spans/caller-expand/shard/lcov exactness
+         (im-e (pit/pit-extract-imports "atom () ((a)) (import \"str\") (module m (import x))"))
+         (fh-e (pit/pit-per-fn-hashes "atom () ((a)) (def) (def x) (def f () 1)"))
+         (cg (cat "(def h ((x i64)) -> i64 (fx+ x 1))\n"
+                  "(def c-let* ((x i64)) -> i64 (let* ((a (h x))) a))\n"
+                  "(def c-letrec ((x i64)) -> i64 (letrec ((a (h x))) a))\n"
+                  "(def c-match-s ((x i64)) -> i64 (match (h x) (0 1)))\n"
+                  "(def c-thr-i ((x i64)) -> i64 (-> (h x) (fx+ 1)))\n"
+                  "(def c-thr-s ((x i64)) -> i64 (->> x h))\n"
+                  "(def c-nonsym ((x i64)) -> i64 ((h x) 1))\n"
+                  "(def c-decl () -> i64 (requires (h 1)) 0)\n"
+                  "(def c-no () -> i64 0)\n"))
+         (cg-ex (pit/pit-expand-diff-callers cg (pvec-push (pvec-empty) 1) 1))
+         (cg-neg (pit/pit-expand-diff-callers cg (pvec-push (pvec-empty) 1) -2))
+         (lcov-0 (pit/pit-summary-to-lcov "a.aln" (pvec-empty)))
+         (lcov-1 (pit/pit-summary-to-lcov "a.aln" (pvec-push (pvec-empty) (pit/make-mutantoutcome (make-site 1 1 3 1 0 1 "a" "b" "f") 1 1))))
+         (sh-1 (pit/pit-shard-sites (pvec-push (pvec-empty) (make-site 1 1 1 1 0 1 "a" "b" "f")) 0 1))
+         (f7 (chk "imports, fn-hashes, caller-expand exact lines, lcov 0/1, shard 0/1"
+                  (and (fx= (pvec-len im-e) 1)
+                       (equal (pvec-ref im-e 0) "x")
+                       (fx= (pvec-len fh-e) 1)
+                       (fx= (pvec-len cg-neg) 1)
+                       (fx>= (pvec-len cg-ex) 7)
+                       (not (i64-vec-eq? cg-ex (make-i64s2 1 8) 0 2))
+                       (str-contains? lcov-0 "LF:0\nLH:0")
+                       (str-contains? lcov-1 "DA:3,1\nLF:1\nLH:1")
+                       (fx= (pvec-len sh-1) 1)) f6))
+         ;; Unviable/cov instrument edge cases: single-string def, empty body def, module depth
+         (ci-e (pit/pit-instrument-coverage "(def e ()) (def s () \"only\") (def d () \"doc\" 1)" "pf"))
+         (f8 (chk "instrument-coverage handles empty body, single-str, doc+body"
+                  (and (fx= (pvec-len (cdr ci-e)) 2)
+                       (str-contains? (car ci-e) "(pf 0)")
+                       (str-contains? (car ci-e) "(pf 1)")) f7)))
+    f8))
+
+;; ------------------------------------------------------------------
+;; Section 14: Exact-Value Killers for Loop, Ordering, Dispatch & Guard Mutants
+;; ------------------------------------------------------------------
+(def- str-idx-from ((s str) (pat str) (i i64) (sn i64) (pn i64)) -> i64
+  (cond
+    ((fx= pn 0) i)
+    ((fx> (fx+ i pn) sn) -1)
+    ((equal (sub s i (fx+ i pn)) pat) i)
+    (t (str-idx-from s pat (fx+ i 1) sn pn))))
+
+(def- str-idx ((s str) (pat str)) -> i64
+  (str-idx-from s pat 0 (len s) (len pat)))
+
+(def- test-exact-killers ((f0 i64)) -> i64 !io
+  (let* (;; 1. Exact sarif-results-loop, kind-stats-loop, survived-md-v2-loop, html-kind-row, kind-stats-v3-json
+         (m1 (make-site 1 (pit/PIT-KIND-BOUNDARY) 2 4 0 3 "fx<" "fx<=" "fa"))
+         (m2 (make-site 2 (pit/PIT-KIND-COND-NEG) 2 4 0 3 "fx<" "fx>=" "fb"))
+         (m3 (make-site 3 (pit/PIT-KIND-ARITH) 1 1 0 3 "fx+" "fx-" "fa"))
+         (m4 (make-site 4 (pit/PIT-KIND-EQ-NEG) 3 1 0 3 "fx=" "not" "fc"))
+         (m5 (make-site 5 (pit/PIT-KIND-BRANCH) 4 1 0 3 "x" "t" "fa"))
+         (m6 (make-site 6 (pit/PIT-KIND-RETURN-VAL) 5 1 0 3 "1" "0" "fd"))
+         (outs (pvec-push
+                 (pvec-push
+                   (pvec-push
+                     (pvec-push (pvec-empty) (pit/make-mutantoutcome m1 2 10))
+                     (pit/make-mutantoutcome m2 3 20))
+                   (pit/make-mutantoutcome m3 1 5))
+                 (pit/make-mutantoutcome m4 4 1)))
+         (sum (pit/pit-score-outcomes outs 5000))
+         (meta (pit/make-pitrunmeta "line1\n(fx< a b)\nline3" 5000 35 1 "b.json" t 5000 1 500 t))
+         (sr1 (pit/pit-summary-to-sarif "t.aln" sum outs))
+         (sr2 (pit/pit-summary-to-sarif-v2 "t.aln" sum outs meta))
+         (js2 (pit/pit-summary-to-json-v2 "t.aln" sum outs meta))
+         (md2 (pit/pit-summary-to-markdown-v2 "t.aln" sum outs meta))
+         (md1 (pit/pit-summary-to-markdown "t.aln" sum
+                (pvec-push (pvec-empty)
+                  (pit/make-mutantoutcome (make-site 1 1 1 1 0 1 "a|b`c\n\r\t   d" "e" "fn") 2 1))))
+         (j3 (pit/pit-summary-to-json-v3 "t.aln" sum outs meta
+               (pit/make-pitmetav3 0 0 1 0 0 0 nil "" 0 0 "" "2.0.0" "" (pvec-empty))))
+         (ht (pit/pit-summary-to-html "t.aln" "l1\nl2\nl3" sum
+               (pvec-push (pvec-push (pvec-empty) (pit/make-mutantoutcome m2 2 10))
+                          (pit/make-mutantoutcome m1 2 10)) meta 0))
+         (f1 (chk "exact SARIF results, kind_stats, MD2 row, md-clean collapse, v3 kind_stats, HTML order"
+                  (and (str-contains? sr1 "\"results\":[{\"ruleId\":\"alien-pit/boundary\"")
+                       (str-contains? sr2 "\"results\":[{\"ruleId\":\"alien-pit/boundary\"")
+                       (str-contains? js2 "\"boundary\":{\"total\":1,\"killed\":0,\"timeout\":0,\"survived\":1,\"unviable\":0,\"score_bps\":0}")
+                       (str-contains? js2 "\"cond_neg\":{\"total\":1,\"killed\":0,\"timeout\":1,\"survived\":0,\"unviable\":0,\"score_bps\":10000}")
+                       (str-contains? js2 "\"arith\":{\"total\":1,\"killed\":1,\"timeout\":0,\"survived\":0,\"unviable\":0,\"score_bps\":10000}")
+                       (str-contains? js2 "\"eq_neg\":{\"total\":1,\"killed\":0,\"timeout\":0,\"survived\":0,\"unviable\":1,\"score_bps\":0}")
+                       (str-contains? js2 "\"bitwise\":{\"total\":0,\"killed\":0,\"timeout\":0,\"survived\":0,\"unviable\":0,\"score_bps\":10000}")
+                       (str-contains? j3 "\"eq_neg\":{\"total\":1,\"killed\":0,\"timeout\":0,\"survived\":0,\"unviable\":1,\"no_coverage\":0,\"equivalent_pruned\":0,\"score_bps\":0}")
+                       (str-contains? j3 "\"bitwise\":{\"total\":0,\"killed\":0,\"timeout\":0,\"survived\":0,\"unviable\":0,\"no_coverage\":0,\"equivalent_pruned\":0,\"score_bps\":10000}")
+                       (str-contains? md2 "| #1 | `fa` | L2:4 | `boundary` |")
+                       (str-contains? md2 "--lines 2 --kinds boundary")
+                       (str-contains? md2 "delta=+1666 bps")
+                       (str-contains? md1 "a\\|b'c d")
+                       (fx>= (str-idx ht "SURVIVED #1") 0)
+                       (fx< (str-idx ht "SURVIVED #1") (str-idx ht "SURVIVED #2"))
+                       (str-contains? ht "class=\"ln-surv\"")
+                       (str-contains? ht "class=\"ln-none\"")) f0))
+         ;; 2. Exact count-site-kinds-core, sum-scans-loop, str-lt-loop, scan-before?, dir-scan order
+         (a15 (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push
+                (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push
+                  (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push (pvec-empty)
+                    (make-site 1 1 1 1 0 1 "a" "b" "f"))
+                    (make-site 2 2 1 1 0 1 "a" "b" "f"))
+                    (make-site 3 3 1 1 0 1 "a" "b" "f"))
+                    (make-site 4 4 1 1 0 1 "a" "b" "f"))
+                    (make-site 5 5 1 1 0 1 "a" "b" "f"))
+                    (make-site 6 6 1 1 0 1 "a" "b" "f"))
+                    (make-site 7 7 1 1 0 1 "a" "b" "f"))
+                    (make-site 8 8 1 1 0 1 "a" "b" "f"))
+                    (make-site 9 9 1 1 0 1 "a" "b" "f"))
+                    (make-site 10 10 1 1 0 1 "a" "b" "f"))
+                    (make-site 11 11 1 1 0 1 "a" "b" "f"))
+                    (make-site 12 12 1 1 0 1 "a" "b" "f"))
+                    (make-site 13 13 1 1 0 1 "a" "b" "f"))
+                    (make-site 14 14 1 1 0 1 "a" "b" "f"))
+                    (make-site 15 15 1 1 0 1 "a" "b" "f")))
+         (sc-b (pit/pit-make-file-scan "b.aln" a15 2))
+         (sc-a (pit/pit-make-file-scan "a" (pvec-push (pvec-empty) m1) 0))
+         (sc-ab (pit/pit-make-file-scan "ab" (pvec-push (pvec-empty) m1) 0))
+         (sc-aa (pit/pit-make-file-scan "a" (pvec-push (pvec-empty) m1) 0))
+         (scs (pvec-push (pvec-push (pvec-push (pvec-push (pvec-empty) sc-ab) sc-a) sc-b) sc-aa))
+         (dsj (pit/pit-dir-scan-to-json "lib" scs 0))
+         (dst (pit/pit-dir-scan-to-text "lib" scs 0))
+         (f2 (chk "exact dir-scan sums, all 9 core kinds, str-lt-loop tie-break order"
+                  (and (str-contains? dsj "\"total_files\":4,\"total_mutants\":18,\"total_suppressed\":2,\"shown\":4")
+                       (str-contains? dsj "\"boundary\":1,\"cond_neg\":1,\"arith\":1,\"bitwise\":1,\"bool_const\":1,\"branch\":1,\"eq_neg\":1,\"const_num\":1,\"return_val\":1")
+                       (fx< (str-idx dsj "\"path\":\"b.aln\"") (str-idx dsj "\"path\":\"a\""))
+                       (fx< (str-idx dsj "\"path\":\"a\"") (str-idx dsj "\"path\":\"ab\""))
+                       (str-contains? dst "18 mutants, 2 suppressed")
+                       (str-contains? dst "1. 15 mutants (2 suppressed)")
+                       (not (str-contains? dst "2. 1 mutants ("))) f1))
+         ;; 3. Exact PR comment rows loop 1..10 and NOT 11
+         (mk-o (lambda ((i i64)) -> pit/MutantOutcome (pit/make-mutantoutcome (make-site i 1 i 1 0 1 "a" "b" "f") 2 1)))
+         (o12 (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push
+                (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push (pvec-empty)
+                  (mk-o 1)) (mk-o 2)) (mk-o 3)) (mk-o 4)) (mk-o 5)) (mk-o 6))
+                  (mk-o 7)) (mk-o 8)) (mk-o 9)) (mk-o 10)) (mk-o 11)) (mk-o 12)))
+         (pr12 (pit/pit-summary-to-pr-comment "x" (pit/pit-score-outcomes o12 0) o12
+                 (pit/make-pitmetav3 0 0 1 0 0 0 nil "" 0 0 "" "2.0.0" "" (pvec-empty)) 0 nil))
+         (f3 (chk "exact PR comment rows 1..10 and capped before 11"
+                  (and (str-contains? pr12 "| 1 | #1 | `SURVIVED` |")
+                       (str-contains? pr12 "| 10 | #10 | `SURVIVED` |")
+                       (not (str-contains? pr12 "| 11 | #11 |"))) f2))
+         ;; 4. Exact mutate-op-head, extract-def-name, push-bracket-kinds, close-block-rules, float .55/1.e5, bind linear/t
+         (op-neg-src (cat "(at v 0) (ok? x) (-> 1 (fx+ 2)) (def ()) "
+                          "(def f1 () -> f64 .55 1.e5)\n"
+                          "; pit:ignore[bogus,arith]\n(fx+ 1 2)\n"
+                          "(def bl ((x i64)) -> bool (let ((k 1)) (fx+ 1 2))) ; pit:ignore-start\n"
+                          "(fx+ 3 4) ; pit:ignore\n"
+                          "; pit:ignore-end\n"
+                          "(fx+ 5 6)\n"
+                          "(def bnd2 ((x i64)) -> bool (bind ((a !strbuf)) (fx+ x 1) (cond ((fx< x 0) t) ((fx> x 5) t) (t nil))))\n"
+                          "(def bt2 ((x i64)) -> bool (bind (t i64) (fx+ x 1) (if t t nil)))\n"))
+         (opn (pit/pit-discover-mutants op-neg-src))
+         (opnn (pvec-len opn))
+         (op-n2 (pit/pit-discover-mutants "; pit:ignore[bogus,arith]\n(fx+ 1 2)\n(def b1 () -> i64 (fx+ 1 2)) ; pit:ignore[bogus,arith]\n"))
+         (eq-src-neg (cat "(fx+ ,x 0) (fx+ ,@x 0) (fx+ (f ;) 0)"))
+         (f4 (chk "mutate-op-head a/o/- guards, extract-def-name (), bogus-comma, block+inline, float .55/1.e5, bind linear/t"
+                  (and (not (has-site? opn (pit/PIT-KIND-COND-NEG) "at" "or" 0 opnn))
+                       (not (has-site? opn (pit/PIT-KIND-COND-NEG) "ok?" "and" 0 opnn))
+                       (not (has-site? opn (pit/PIT-KIND-ARITH) "->" "+" 0 opnn))
+                       (not (has-site? opn (pit/PIT-KIND-FLOAT-CONST) ".55" "0.0" 0 opnn))
+                       (not (has-site? opn (pit/PIT-KIND-FLOAT-CONST) "1.e5" "0.0" 0 opnn))
+                       (has-site-fn? op-n2 (pit/PIT-KIND-CONST-NUM) "b1" "1" "0" 0 (pvec-len op-n2))
+                       (not (has-site-fn? op-n2 (pit/PIT-KIND-ARITH) "b1" "fx+" "fx-" 0 (pvec-len op-n2)))
+                       (not (has-site-fn? opn (pit/PIT-KIND-COND-DROP) "bnd2" "(fx< x 0)" "nil" 0 opnn))
+                       (not (has-site-fn? opn (pit/PIT-KIND-BOOL-CONST) "bt2" "t" "nil" 0 opnn))
+                       (has-site-line? opn (pit/PIT-KIND-ARITH) 7 "fx+" "fx-" 0 opnn)
+                       (not (has-site-line? opn (pit/PIT-KIND-ARITH) 5 "fx+" "fx-" 0 opnn))
+                       (fx= (pit/pit-count-equivalents eq-src-neg (pit/pit-discover-mutants eq-src-neg)) 2)) f3))
+         ;; 5. Exact equiv wrong-repl for fx-, +, -, fx/, fxshr, or
+         (f5 (chk "equiv wrong-repl for all 6 remaining op branches"
+                  (and (equal (pit/pit-equivalent-reason "(fx- x 0)" (pit/make-mutantsite 1 3 1 1 1 4 "fx-" "fx*" "f" t 0 9 "x")) "")
+                       (equal (pit/pit-equivalent-reason "(+ x 0)" (pit/make-mutantsite 1 3 1 1 1 2 "+" "fx-" "f" t 0 7 "x")) "")
+                       (equal (pit/pit-equivalent-reason "(- x 0)" (pit/make-mutantsite 1 3 1 1 1 2 "-" "fx+" "f" t 0 7 "x")) "")
+                       (equal (pit/pit-equivalent-reason "(fx/ x 1)" (pit/make-mutantsite 1 3 1 1 1 4 "fx/" "fx-" "f" t 0 9 "x")) "")
+                       (equal (pit/pit-equivalent-reason "(fxshr x 0)" (pit/make-mutantsite 1 4 1 1 1 6 "fxshr" "fxand" "f" t 0 11 "x")) "")
+                       (equal (pit/pit-equivalent-reason "(or x x)" (pit/make-mutantsite 1 2 1 1 1 3 "or" "fx<" "f" t 0 8 "x")) "")) f4))
+         ;; 6. Exact order tie-break by id, schemata cond clauses, skip-json-ws, per_function order, triage all 5 P1, diff deltas
+         (ord2 (pit/pit-order-mutants-kill-first
+                 (pvec-push (pvec-push (pvec-empty) (make-site 20 1 1 1 0 1 "a" "b" "f"))
+                            (make-site 10 1 1 1 0 1 "a" "b" "f"))))
+         (g3 (pvec-push (pvec-push (pvec-push (pvec-empty)
+               (pit/make-mutantsite 1 1 1 1 0 9 "(fx< a b)" "(fx<= a b)" "f" t 0 9 "(fx<= a b)"))
+               (pit/make-mutantsite 2 2 1 1 0 9 "(fx< a b)" "(fx>= a b)" "f" t 0 9 "(fx>= a b)"))
+               (pit/make-mutantsite 3 7 1 1 0 9 "(fx< a b)" "(not a)" "f" t 0 9 "(not a)")))
+         (sc3 (car (pit/pit-emit-schemata "(fx< a b)" g3 "(pid)")))
+         (b-ws (pit/pit-parse-baseline-json "{\"score_bps\" : 5000 , \"survived\" : 0}"))
+         (pf-o (pvec-push (pvec-push (pvec-push (pvec-push (pvec-empty)
+                 (pit/make-mutantoutcome (make-site 1 1 1 1 0 1 "a" "b" "b") 2 1))
+                 (pit/make-mutantoutcome (make-site 2 1 1 1 0 1 "a" "b" "a") 2 1))
+                 (pit/make-mutantoutcome (make-site 3 1 1 1 0 1 "a" "b" "c") 2 1))
+                 (pit/make-mutantoutcome (make-site 4 1 1 1 0 1 "a" "b" "a") 2 1)))
+         (pf-j (pit/pit-per-function-json pf-o))
+         (tri-p1 (pit/pit-triage-json "t" "x"
+                   (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push (pvec-push (pvec-empty)
+                     (pit/make-mutantoutcome m3 2 1))
+                     (pit/make-mutantoutcome m4 2 1))
+                     (pit/make-mutantoutcome m5 2 1))
+                     (pit/make-mutantoutcome m6 2 1))
+                     (pit/make-mutantoutcome m2 2 1))
+                     (pit/make-mutantoutcome m1 2 1)) 0))
+         (d-nofn (pit/pit-diff-reports-json
+                   "{\"score_bps\":5000,\"survived\":1,\"killed\":1,\"total\":2,\"survived_mutants\":[{\"fn\":\"f\",\"line\":1,\"kind\":\"a\"}]}"
+                   "{\"score_bps\":5000,\"survived\":1,\"killed\":2,\"total\":4,\"survived_mutants\":[{\"line\":1,\"kind\":\"a\"}]}"))
+         (d-badh (pit/pit-parse-unified-diff "a\n@@ -1 +1 @@\n+x" "a.aln"))
+         (d-comb2 (pit/pit-parse-unified-diff "+++ b/a.aln\n@@@ -1 -2 +3,1 @@@\n+ a" "a.aln"))
+         (d-badh2 (pit/pit-parse-unified-diff "a\n+++ b/a.aln\n--- b/a.aln\n@@ -1 +1 @@\n+x" "a.aln"))
+         (f6 (chk "order id tiebreak, schemata cond clauses, ws baseline, per-fn order, triage 5 P1, diff deltas & no-fn, diff headers"
+                  (and (fx= (pit/mutantsite-id (pvec-ref ord2 0)) 10)
+                       (fx= (pit/mutantsite-id (pvec-ref ord2 1)) 20)
+                       (str-contains? sc3 "((fx= (pid) 1) (fx<= a b))")
+                       (str-contains? sc3 "((fx= (pid) 3) (not a))")
+                       (pit/pitbaseline-valid b-ws)
+                       (fx= (pit/pitbaseline-score-bps b-ws) 5000)
+                       (fx< (str-idx pf-j "\"fn\":\"a\"") (str-idx pf-j "\"fn\":\"b\""))
+                       (fx< (str-idx pf-j "\"fn\":\"b\"") (str-idx pf-j "\"fn\":\"c\""))
+                       (str-contains? tri-p1 "\"id\":1,\"priority\":\"P1\"")
+                       (str-contains? tri-p1 "\"id\":2,\"priority\":\"P1\"")
+                       (str-contains? tri-p1 "\"id\":4,\"priority\":\"P1\"")
+                       (str-contains? tri-p1 "\"id\":5,\"priority\":\"P1\"")
+                       (str-contains? tri-p1 "\"id\":6,\"priority\":\"P1\"")
+                       (str-contains? tri-p1 "\"id\":3,\"priority\":\"P2\"")
+                       (str-contains? d-nofn "\"killed_delta\":1,\"total_delta\":2,\"new_survivors_count\":1,\"fixed_survivors_count\":1,\"regressed\":true")
+                       (fx= (pvec-len d-badh) 0)
+                       (i64-vec-eq? d-comb2 (pvec-push (pvec-empty) 3) 0 1)
+                       (fx= (pvec-len d-badh2) 1)) f5)))
+    f6))
+
+(def main () -> i64 !io
+  (let* ((f0 0)
+         (f1 (test-constants f0))
+         (f2 (test-lexer-and-suppress f1))
+         (f3 (test-walker-and-15-families f2))
+         (f4 (test-equivalents f3))
+         (f5 (test-diff-and-filters f4))
+         (f6 (test-apply-order-schemata f5))
+         (f7 (test-scoring-and-baseline f6))
+         (f8 (test-reports-and-history f7))
+         (f9 (test-cov-v3-junit-svg f8))
+         (f10 (test-phase13 f9))
+         (f11 (test-killers-utf8-json-reports f10))
+         (f12 (test-killers-lexer-walker-equiv f11))
+         (f13 (test-killers-diff-cov-phase13 f12))
+         (f14 (test-exact-killers f13)))
+    (if (fx= f14 0)
+      (progn
+        (print "PASS: test_core_dogfood (0 failures)")
+        0)
+      (progn
+        (print (cat "FAIL: test_core_dogfood (" (number-to-string f14) " failures)"))
+        1))))

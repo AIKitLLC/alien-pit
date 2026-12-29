@@ -3,21 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>alien-pit v1.1.0 — Agent-First Mutation Testing Engine &amp; Zero-Import WASM Lab</title>
-  <meta name="description" content="Pure-Alien PITest-style mutation testing engine (9 mutator families), pure-Alien native binary MCP (4.86 ms median), zero-import 75.64 KiB WebAssembly runtime, C99 C-ABI v2, and zero-dependency WASM MCP server.">
+  <title>alien-pit v2.0.0 — Agent-First Mutation Testing Engine &amp; Zero-Import WASM v3 Lab</title>
+  <meta name="description" content="Pure-Alien PITest-style mutation testing engine (15 mutator families), equivalent-mutant pruning, coverage selection, CI sharding, Merkle history, zero-import 113.97 KiB WASM v3 (12 exports), C99 C-ABI v3 (13 symbols), and 12-tool dual MCP servers.">
   <link rel="canonical" href="https://aikitllc.github.io/alien-pit/">
   <link rel="alternate" type="text/plain" title="llms.txt" href="llms.txt">
   <link rel="alternate" type="text/plain" title="llms-full.txt" href="llms-full.txt">
   <link rel="alternate" type="application/json" title="Agent Card" href=".well-known/agent.json">
+  <link rel="alternate" type="application/json" title="MCP Discovery" href=".well-known/mcp.json">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "alien-pit",
-    "softwareVersion": "1.1.0",
+    "softwareVersion": "2.0.0",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "macOS, Linux, WebAssembly",
-    "description": "Agent-first, pure-Alien PITest-style mutation testing engine (9 mutator families), pure-Alien native binary MCP server, zero-import WebAssembly runtime, C99 C-ABI v2 library, and zero-dependency WASM MCP server.",
+    "description": "Agent-first, pure-Alien PITest-style mutation testing engine (15 mutator families), equivalent pruning, coverage selection, CI sharding, zero-import WASM v3 runtime (12 exports), C99 C-ABI v3 library (13 symbols), and 12-tool dual MCP servers.",
     "license": "https://opensource.org/licenses/MIT",
     "url": "https://aikitllc.github.io/alien-pit/",
     "codeRepository": "https://github.com/AIKitLLC/alien-pit",
@@ -60,7 +61,7 @@
     code, pre, textarea, input, select { font-family: var(--mono); }
 
     .container {
-      max-width: 1220px;
+      max-width: 1240px;
       margin: 0 auto;
       padding: 16px 20px 48px;
     }
@@ -73,7 +74,7 @@
       font-size: 12px;
     }
     .endpoints-inner {
-      max-width: 1220px;
+      max-width: 1240px;
       margin: 0 auto;
       display: flex;
       flex-wrap: wrap;
@@ -133,7 +134,7 @@
     .hero-sub {
       margin: 6px 0 0;
       color: var(--muted);
-      max-width: 720px;
+      max-width: 760px;
     }
     .badges {
       display: flex;
@@ -156,6 +157,7 @@
     .badge.ok { border-color: #1d6f53; background: #0f2922; color: var(--accent-2); }
     .badge.info { border-color: #1d5575; background: #0e2433; color: var(--accent); }
     .badge.warn { border-color: #785a19; background: #2b210d; color: var(--warn); }
+    .badge.danger { border-color: #7f2a2a; background: #2b1315; color: var(--danger); }
 
     /* Tabs */
     .tabs {
@@ -191,7 +193,7 @@
       grid-template-columns: 1fr 1fr;
       gap: 16px;
     }
-    @media (max-width: 900px) {
+    @media (max-width: 920px) {
       .grid-2 { grid-template-columns: 1fr; }
     }
     .card {
@@ -221,17 +223,17 @@
     .toolbar {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: 5px;
       align-items: center;
     }
     button.btn {
       background: var(--surface-2);
       border: 1px solid var(--border);
       color: var(--text);
-      padding: 5px 11px;
+      padding: 4px 10px;
       border-radius: 6px;
       cursor: pointer;
-      font-size: 12px;
+      font-size: 11.5px;
       font-family: var(--mono);
     }
     button.btn:hover { border-color: var(--accent); color: var(--accent); }
@@ -261,8 +263,9 @@
       outline: none;
       border-color: var(--accent);
     }
-    .code-input { min-height: 330px; }
+    .code-input { min-height: 360px; }
     .diff-input { min-height: 185px; }
+    .rep-input { min-height: 120px; }
 
     /* Mutant list */
     .mutant-list {
@@ -274,7 +277,7 @@
     }
     .mutant-row {
       display: grid;
-      grid-template-columns: 44px 86px 64px 1fr;
+      grid-template-columns: 44px 102px 62px 1fr;
       gap: 8px;
       align-items: center;
       padding: 7px 10px;
@@ -293,15 +296,32 @@
       text-align: center;
       font-weight: 600;
     }
-    .k-boundary   { background: #1e293b; color: #38bdf8; }
-    .k-cond_neg   { background: #2e1d3b; color: #c084fc; }
-    .k-arith      { background: #2e2412; color: #fbbf24; }
-    .k-bitwise    { background: #102a27; color: #2dd4bf; }
-    .k-bool_const { background: #331922; color: #fb7185; }
-    .k-branch     { background: #162a1d; color: #4ade80; }
-    .k-eq_neg     { background: #291d3a; color: #e879f9; }
-    .k-const_num  { background: #2b2213; color: #fb923c; }
-    .k-return_val { background: #182538; color: #93c5fd; }
+    .equiv-tag {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 0 5px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      font-weight: 700;
+      background: #2b210d;
+      color: var(--warn);
+      border: 1px solid #785a19;
+    }
+    .k-boundary     { background: #1e293b; color: #38bdf8; }
+    .k-cond_neg     { background: #2e1d3b; color: #c084fc; }
+    .k-arith        { background: #2e2412; color: #fbbf24; }
+    .k-bitwise      { background: #102a27; color: #2dd4bf; }
+    .k-bool_const   { background: #331922; color: #fb7185; }
+    .k-branch       { background: #162a1d; color: #4ade80; }
+    .k-eq_neg       { background: #291d3a; color: #e879f9; }
+    .k-const_num    { background: #2b2213; color: #fb923c; }
+    .k-return_val   { background: #182538; color: #93c5fd; }
+    .k-incr_decr    { background: #222914; color: #bef264; }
+    .k-negate_arith { background: #2e1e26; color: #f9a8d4; }
+    .k-arg_swap     { background: #142836; color: #67e8f9; }
+    .k-str_const    { background: #2e211b; color: #fdba74; }
+    .k-float_const  { background: #1a243b; color: #a5b4fc; }
+    .k-cond_drop    { background: #311a1a; color: #fca5a5; }
 
     /* Diff & Output boxes */
     pre.output {
@@ -320,6 +340,32 @@
     .diff-add { display: block; background: rgba(52, 211, 153, 0.16); color: #6ee7b7; }
     .diff-ctx { display: block; color: var(--muted); }
     .diff-hdr { display: block; color: var(--accent); font-weight: 700; }
+
+    /* Shard bars */
+    .shard-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .shard-row {
+      display: grid;
+      grid-template-columns: 78px 1fr 64px;
+      gap: 10px;
+      align-items: center;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    .shard-track {
+      height: 14px;
+      background: #0a0e13;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .shard-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #0ea5e9, #34d399);
+    }
 
     /* Tables */
     .table-wrap { overflow-x: auto; }
@@ -343,6 +389,7 @@
     }
     td.num, th.num { text-align: right; font-family: var(--mono); }
     .status-pass { color: var(--accent-2); font-weight: 700; font-family: var(--mono); }
+    .status-warn { color: var(--warn); font-weight: 700; font-family: var(--mono); }
     .muted { color: var(--muted); }
     .meta-strip {
       display: flex;
@@ -394,8 +441,8 @@
         <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/llms.txt">copy</button>
       </span>
       <span class="ep-chip">
-        <a href="llms-full.txt">llms-full.txt</a>
-        <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/llms-full.txt">copy</button>
+        <a href=".well-known/mcp.json">.well-known/mcp.json</a>
+        <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/.well-known/mcp.json">copy</button>
       </span>
       <span class="ep-chip">
         <a href=".well-known/agent.json">.well-known/agent.json</a>
@@ -406,15 +453,15 @@
         <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/SKILL.md">copy</button>
       </span>
       <span class="ep-chip">
-        <a href="schema/report-v2.schema.json">schema/report-v2.schema.json</a>
-        <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/schema/report-v2.schema.json">copy</button>
+        <a href="schema/report-v3.schema.json">report-v3.schema.json</a>
+        <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/schema/report-v3.schema.json">copy</button>
       </span>
       <span class="ep-chip">
         <a href="alien-pit.wasm">alien-pit.wasm</a>
         <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/alien-pit.wasm">copy</button>
       </span>
       <span class="ep-chip">
-        <a href="benchmarks/mutation_matrix_24axes.json">mutation_matrix_24axes.json</a>
+        <a href="benchmarks/mutation_matrix_24axes.json">matrix_24axes.json</a>
         <button class="copy-mini" data-copy="https://aikitllc.github.io/alien-pit/benchmarks/mutation_matrix_24axes.json">copy</button>
       </span>
     </div>
@@ -423,17 +470,20 @@
   <main class="container">
     <header class="hero">
       <div>
-        <h1><span>alien-pit</span> v1.1.0 — Zero-Import WASM Mutation Lab</h1>
+        <h1><span>alien-pit</span> v2.0.0 — Zero-Import WASM v3 Mutation Lab</h1>
         <p class="hero-sub">
-          Agent-first, pure-Alien PITest-style mutation testing engine (<strong>9 mutator families</strong>, <code>lib/pit_core.aln</code>),
-          pure-Alien native binary MCP (<code>alien-pit mcp</code>, <code>4.86 ms</code> median), C99 C-ABI v2, and offline zero-CDN WebAssembly runtime.
+          Agent-first, pure-Alien PITest-style mutation testing engine: <strong>15 mutator families</strong>, static equivalent-mutant pruning,
+          coverage selection (<code>NO_COVERAGE</code>), CI sharding (<code>K/N</code>), Merkle incremental history,
+          <strong>12 MCP tools</strong> (native binary &amp; zero-import WASM v3), and C99 <strong>C-ABI v3</strong> (13 symbols).
         </p>
       </div>
       <div class="badges" id="wasm-badges">
         <span class="badge info" id="badge-status">Loading alien-pit.wasm…</span>
-        <span class="badge ok" id="badge-size">77,457 B (75.64 KiB · 32,752 B gz9)</span>
+        <span class="badge ok" id="badge-size">116,709 B (113.97 KiB · 46,500 B gz9)</span>
         <span class="badge ok" id="badge-imports">0 host imports</span>
+        <span class="badge ok" id="badge-exports">12 WASM exports</span>
         <span class="badge ok" id="badge-mem">0 KiB growth</span>
+        <span class="badge warn" id="badge-equiv">— equiv</span>
         <span class="badge info" id="badge-time">— ms</span>
       </div>
     </header>
@@ -441,8 +491,9 @@
     <div class="tabs" role="tablist">
       <button class="tab-btn active" data-tab="scan" role="tab" aria-selected="true">1. Scan &amp; Patch</button>
       <button class="tab-btn" data-tab="diff" role="tab" aria-selected="false">2. Unified Diff Filter</button>
-      <button class="tab-btn" data-tab="schemata" role="tab" aria-selected="false">3. 1-Compile Schemata</button>
-      <button class="tab-btn" data-tab="agent" role="tab" aria-selected="false">4. Agent Integration &amp; Benchmarks</button>
+      <button class="tab-btn" data-tab="schemata" role="tab" aria-selected="false">3. Balanced O(log K) Schemata</button>
+      <button class="tab-btn" data-tab="equivcov" role="tab" aria-selected="false">4. Equivalents &amp; Coverage Lab</button>
+      <button class="tab-btn" data-tab="agent" role="tab" aria-selected="false">5. Agent ADE &amp; 10-Round Matrix</button>
     </div>
 
     <!-- TAB 1: SCAN & PATCH -->
@@ -459,19 +510,21 @@
           <textarea id="src-input" class="code-input" spellcheck="false"></textarea>
           <div class="meta-strip" id="scan-meta">
             <span>Mutants: <strong id="meta-total">0</strong></span>
+            <span>Equivalent: <strong id="meta-equiv" class="status-warn">0</strong></span>
             <span>Shown: <strong id="meta-shown">0</strong></span>
             <span>Scan time: <strong id="meta-scan-ms">—</strong></span>
-            <span>Reusable buffers: <strong>0 KiB delta</strong></span>
+            <span>Scratch buffers: <strong>0 KiB delta</strong></span>
           </div>
         </div>
 
         <div class="card">
           <div class="card-header">
-            <span class="card-title">Discovered Mutants (Click to Patch)</span>
+            <span class="card-title">Discovered Mutants (15 Families — Click to Patch)</span>
             <div class="toolbar" id="kind-filters">
-              <button class="btn active-chip" data-kind="all">all (9)</button>
-              <button class="btn" data-kind="fast">fast (2)</button>
+              <button class="btn active-chip" data-kind="all">all (15)</button>
+              <button class="btn" data-kind="strong">strong (9)</button>
               <button class="btn" data-kind="standard">standard (6)</button>
+              <button class="btn" data-kind="fast">fast (2)</button>
               <button class="btn" data-kind="boundary">boundary</button>
               <button class="btn" data-kind="cond_neg">cond_neg</button>
               <button class="btn" data-kind="arith">arith</button>
@@ -481,6 +534,12 @@
               <button class="btn" data-kind="eq_neg">eq_neg</button>
               <button class="btn" data-kind="const_num">const_num</button>
               <button class="btn" data-kind="return_val">return_val</button>
+              <button class="btn" data-kind="incr_decr">incr_decr</button>
+              <button class="btn" data-kind="negate_arith">negate_arith</button>
+              <button class="btn" data-kind="arg_swap">arg_swap</button>
+              <button class="btn" data-kind="str_const">str_const</button>
+              <button class="btn" data-kind="float_const">float_const</button>
+              <button class="btn" data-kind="cond_drop">cond_drop</button>
             </div>
           </div>
           <div class="mutant-list" id="mutant-list"></div>
@@ -530,11 +589,11 @@
       </div>
     </section>
 
-    <!-- TAB 3: 1-COMPILE SCHEMATA -->
+    <!-- TAB 3: BALANCED O(log K) SCHEMATA -->
     <section id="tab-schemata" class="tab-panel">
       <div class="card">
         <div class="card-header">
-          <span class="card-title">1-Compile Full-Call Mutant Schemata (<code>pit_wasm_emit_schemata</code>)</span>
+          <span class="card-title">1-Compile Balanced O(log K) Full-Call Mutant Schemata (<code>pit_wasm_emit_schemata</code>)</span>
           <div class="toolbar">
             <label class="field-label" for="id-expr-input" style="margin:0;">--id-expr:</label>
             <input type="text" id="id-expr-input" value="(pit-active-id)" style="width:190px;padding:5px 8px;">
@@ -546,81 +605,187 @@
           <span>Input bytes: <strong id="sc-in-bytes">0</strong></span>
           <span>Schemata bytes: <strong id="sc-out-bytes">0</strong></span>
           <span>Elapsed: <strong id="sc-ms">—</strong></span>
-          <span>Real-corpus wave-1 compile rate: <strong class="status-pass">63/63 (100.0%)</strong></span>
+          <span>71-file corpus (15 families): <strong class="status-pass">71/71 (100.0%) · 497/497 compiles</strong></span>
         </div>
         <pre class="output" id="schemata-output" style="max-height:460px;"></pre>
       </div>
     </section>
 
-    <!-- TAB 4: AGENT INTEGRATION & BENCHMARKS -->
-    <section id="tab-agent" class="tab-panel">
+    <!-- TAB 4: EQUIVALENTS & COVERAGE LAB -->
+    <section id="tab-equivcov" class="tab-panel">
       <div class="grid-2" style="margin-bottom:16px;">
         <div class="card">
           <div class="card-header">
-            <span class="card-title">Dual MCP Servers: Pure-Alien Native Binary &amp; Zero-Import WASM</span>
-            <button class="copy-mini" data-copy-el="mcp-snippet">copy</button>
+            <span class="card-title">Static Equivalent-Mutant Pruning (<code>pit_wasm_equivalents_json</code>)</span>
+            <button class="btn primary" id="btn-run-equiv">Detect Equivalents</button>
           </div>
-          <pre class="output" id="mcp-snippet"># 1. Pure-Alien Native Binary MCP (4.86 ms median · 0 Node.js · 0 WASM)
-claude mcp add alien-pit -- ./build/alien-pit mcp
-# Or JSON config: { "command": "alien-pit", "args": ["mcp"] }
-
-# 2. Cross-Platform Zero-Import WASM MCP (0 npm deps · Node &gt;= 20)
-claude mcp add alien-pit -- node mcp/server.mjs
-{
-  "mcpServers": {
-    "alien-pit": {
-      "command": "npx",
-      "args": ["-y", "@aikitllc/alien-pit"]
-    }
-  }
-}
-
-# 3. Agent Skill &amp; 5-ADE Configs:
-# skills/alien-pit/SKILL.md · docs/mcp-configs.json</pre>
+          <div class="meta-strip">
+            <span>Provably equivalent: <strong id="eq-total" class="status-warn">0</strong></span>
+            <span>Elapsed: <strong id="eq-ms">—</strong></span>
+          </div>
+          <div class="table-wrap" style="max-height:260px;overflow-y:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th class="num">ID</th>
+                  <th>Line</th>
+                  <th>Kind</th>
+                  <th>Fn</th>
+                  <th>Mutation</th>
+                  <th>Proof Reason</th>
+                </tr>
+              </thead>
+              <tbody id="equiv-tbody"></tbody>
+            </table>
+          </div>
         </div>
 
         <div class="card">
           <div class="card-header">
-            <span class="card-title">7-Step Agent Closed Loop CLI + Live Score Calculator</span>
-            <button class="copy-mini" data-copy-el="cli-snippet">copy</button>
+            <span class="card-title">Round-Robin CI Shard Plan (<code>pit_wasm_shard_count</code>)</span>
+            <div class="toolbar">
+              <label class="field-label" for="shard-total-input" style="margin:0;">shards (N):</label>
+              <input type="number" id="shard-total-input" value="4" min="1" max="16" style="width:70px;padding:4px 8px;">
+              <button class="btn primary" id="btn-run-shards">Compute Shards</button>
+            </div>
           </div>
-          <pre class="output" id="cli-snippet"># Discover hotspots -&gt; 9-family sweep + 133x history cache + XSS-safe HTML + ratchet
-./build/alien-pit scan src --json --top 10
-./build/alien-pit run --target lib/ac_shape.aln \
+          <div class="meta-strip">
+            <span>Total mutants: <strong id="shard-sum">0</strong></span>
+            <span>Shard sum parity: <strong id="shard-parity" class="status-pass">—</strong></span>
+            <span>Elapsed: <strong id="shard-ms">—</strong></span>
+          </div>
+          <div class="shard-grid" id="shard-bars"></div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">Coverage Probe Instrumentation (<code>pit_wasm_instrument_cov</code>)</span>
+            <div class="toolbar">
+              <label class="field-label" for="probe-fn-input" style="margin:0;">probe:</label>
+              <input type="text" id="probe-fn-input" value="pit-cov-hit" style="width:140px;padding:4px 8px;">
+              <button class="btn primary" id="btn-run-cov">Instrument</button>
+              <button class="copy-mini" id="btn-copy-cov">copy</button>
+            </div>
+          </div>
+          <div class="meta-strip">
+            <span>Lines before/after: <strong id="cov-lines">—</strong></span>
+            <span>Bytes: <strong id="cov-bytes">0</strong></span>
+            <span>Elapsed: <strong id="cov-ms">—</strong></span>
+          </div>
+          <pre class="output" id="cov-output" style="max-height:300px;"></pre>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">Report Regression Diff (<code>pit_wasm_diff_reports_json</code>)</span>
+            <button class="btn primary" id="btn-run-repdiff">Diff Reports</button>
+          </div>
+          <div class="grid-2" style="gap:8px;">
+            <div>
+              <label class="field-label" for="rep-prev">prev.json</label>
+              <textarea id="rep-prev" class="rep-input" spellcheck="false"></textarea>
+            </div>
+            <div>
+              <label class="field-label" for="rep-curr">curr.json</label>
+              <textarea id="rep-curr" class="rep-input" spellcheck="false"></textarea>
+            </div>
+          </div>
+          <div class="meta-strip">
+            <span>Status: <span id="repdiff-badge" class="badge info">—</span></span>
+          </div>
+          <pre class="output" id="repdiff-output" style="max-height:145px;"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: AGENT ADE & 10-ROUND MATRIX -->
+    <section id="tab-agent" class="tab-panel">
+      <div class="grid-2" style="margin-bottom:16px;">
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">Dual 12-Tool MCP Servers (Native Binary &amp; Zero-Import WASM v3)</span>
+            <button class="copy-mini" data-copy-el="mcp-snippet">copy</button>
+          </div>
+          <pre class="output" id="mcp-snippet"># 1. Pure-Alien Native Binary MCP (0 Node.js · 0 WASM · 12 tools)
+claude mcp add alien-pit -- ./build/alien-pit mcp
+# Config: { "command": "alien-pit", "args": ["mcp"] }
+
+# 2. Zero-Import WASM v3 MCP (0 npm deps · 12 tools · 5 resources · 3 prompts)
+claude mcp add alien-pit -- npx -y @aikitllc/alien-pit
+{
+  "mcpServers": {
+    "alien-pit": { "command": "npx", "args": ["-y", "@aikitllc/alien-pit"] }
+  }
+}
+
+# Local: node mcp/server.mjs · Configs: docs/mcp-configs.json · server.json</pre>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">GitHub Action (<code>action.yml</code>) &amp; Rust Crate (C-ABI v3)</span>
+            <button class="copy-mini" data-copy-el="eco-snippet">copy</button>
+          </div>
+          <pre class="output" id="eco-snippet"># GitHub Action (action.yml — scan | diff | run, SHA-256 verified)
+- uses: AIKitLLC/alien-pit@v2.0.0
+  with:
+    mode: run
+    target: lib/ac_shape.aln
+    kinds: all
+    diff-base: origin/main
+    min-score-bps: "8000"
+    sarif-file: build/pit.sarif
+    html-file: build/pit.html
+    junit-file: build/pit-junit.xml
+
+# Safe Zero-Dep Rust Crate (bindings/rust — C-ABI v3, 13 symbols)
+[dependencies]
+alien-pit = "2.0.0"</pre>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-header">
+          <span class="card-title">Live v2.0.0 CLI Gate + Score Calculator (<code>pit_wasm_score_bps</code>)</span>
+          <button class="copy-mini" data-copy-el="cli-snippet">copy</button>
+        </div>
+        <pre class="output" id="cli-snippet">./build/alien-pit run --target lib/ac_shape.aln \
   --build-cmd 'alien -O1 --lib-dir lib --file tests/ac_test.aln --link-exe test_shape' \
-  --test-cmd './test_shape' --jobs 8 --stage-dir . \
-  --diff-base origin/main --kinds fast \
-  --history-file .pit-history.json --test-file tests/ac_test.aln \
-  --min-score 8000 --baseline .pit-baseline.json --max-drop-bps 0 \
-  --json-stdout --sarif report.sarif --html build/pit-report.html</pre>
-          <div class="score-grid">
-            <div>
-              <label class="field-label" for="sc-killed">killed</label>
-              <input type="number" id="sc-killed" value="20" min="0">
-            </div>
-            <div>
-              <label class="field-label" for="sc-timeout">timeout</label>
-              <input type="number" id="sc-timeout" value="1" min="0">
-            </div>
-            <div>
-              <label class="field-label" for="sc-survived">survived</label>
-              <input type="number" id="sc-survived" value="3" min="0">
-            </div>
-            <div>
-              <span class="field-label">pit_wasm_score_bps</span>
-              <div class="badge ok" id="score-out" style="width:100%;justify-content:center;">8750 bps (87.50%)</div>
-            </div>
+  --test-cmd './test_shape' --jobs 8 --stage-dir . --kinds all \
+  --diff-base origin/main --prune-equivalents --coverage-map cov.json --shard 0/4 \
+  --history-file .pit-history.json --history-stats --test-file tests/ac_test.aln \
+  --min-score 8000 --min-test-strength 8500 --baseline .pit-baseline.json --max-drop-bps 0 \
+  --report-v3 --json-stdout --sarif pit.sarif --html pit.html \
+  --junit pit.xml --lcov pit.info --badge pit.svg --pr-comment pit-pr.md</pre>
+        <div class="score-grid">
+          <div>
+            <label class="field-label" for="sc-killed">killed</label>
+            <input type="number" id="sc-killed" value="20" min="0">
+          </div>
+          <div>
+            <label class="field-label" for="sc-timeout">timeout</label>
+            <input type="number" id="sc-timeout" value="1" min="0">
+          </div>
+          <div>
+            <label class="field-label" for="sc-survived">survived</label>
+            <input type="number" id="sc-survived" value="3" min="0">
+          </div>
+          <div>
+            <span class="field-label">pit_wasm_score_bps</span>
+            <div class="badge ok" id="score-out" style="width:100%;justify-content:center;">8750 bps (87.50%)</div>
           </div>
         </div>
       </div>
 
       <div class="card" style="margin-bottom:16px;">
         <div class="card-header">
-          <span class="card-title">Honest 24-Axis &times; 11-Framework Multi-Level Benchmark Matrix (4 Profiles &middot; /100)</span>
+          <span class="card-title">Published 24-Axis &times; 11-Framework Matrix (v1.1.0 Baseline &middot; 4 Profiles &middot; /100)</span>
           <a href="benchmarks/mutation_matrix_24axes.json" style="font-family:var(--mono);font-size:12px;">benchmarks/mutation_matrix_24axes.json</a>
         </div>
         <div class="meta-strip">
-          <span>Provenance (264 cells): <strong>M=14</strong> locally measured &middot; <strong>S=10</strong> repo/spec verified (alien-pit) &middot; <strong>R=240</strong> publicly documented external tools (not local competitor runs)</span>
+          <span>Note: Published scores below reflect the audited <strong>v1.1.0 baseline</strong> (<code>M=14</code> locally measured &middot; <code>S=10</code> source verified &middot; <code>R=240</code> publicly documented external tools). Re-scoring for v2.0.0 runs after the final release gate.</span>
         </div>
         <div class="table-wrap">
           <table>
@@ -659,7 +824,7 @@ claude mcp add alien-pit -- node mcp/server.mjs
                 <td class="num">#4</td>
                 <td>PITest 1.17+ (71.89)</td>
                 <td>PITest 1.17+ (61.88)</td>
-                <td><strong style="color:var(--warn);">alien-pit v1.1.0 (76.25)</strong></td>
+                <td class="status-warn">alien-pit v1.1.0 (76.25)</td>
                 <td>PITest 1.17+ (62.25)</td>
               </tr>
               <tr>
@@ -715,168 +880,49 @@ claude mcp add alien-pit -- node mcp/server.mjs
           </table>
         </div>
         <div class="meta-strip">
-          <span>Honest Enterprise CI deficits (#4 at 76.25): Ecosystem Maturity (A24: 38 vs 96/92), Per-Test Coverage Selection (A11: 68 vs 96/94), Advanced Mutators (A02: 82 vs 92/94), Interactive SPA Reports (A23: 82 vs 86/96), Single-Load Schemata (A07: 88 vs 97/95).</span>
-        </div>
-      </div>
-
-      <div class="card" style="margin-bottom:16px;">
-        <div class="card-header">
-          <span class="card-title">Verified Red-Team Hardening &amp; v1.1.0 Benchmarks (Apple Silicon aarch64-apple-darwin)</span>
-          <a href="benchmarks/redteam_hardening_vitals.json" style="font-family:var(--mono);font-size:12px;">benchmarks/redteam_hardening_vitals.json</a>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Category / Metric</th>
-                <th class="num">Before (v0.2.0 / Cold)</th>
-                <th class="num">After (v1.1.0)</th>
-                <th>Verified Impact</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Real-Corpus Schemata Wave-1 Compile (9 Families)</td>
-                <td class="num">15 / 64 (23.44%)</td>
-                <td class="num status-pass">63 / 63 (100.0%)</td>
-                <td>alien-pit 4/4, dllm-alien 23/23, alien-candle 36/36 (43,346 sites, 252/252 compiles)</td>
-              </tr>
-              <tr>
-                <td>Pure-Alien Native Binary MCP (<code>alien-pit mcp</code>)</td>
-                <td class="num">Node.js + WASM bridge</td>
-                <td class="num status-pass">4.86 ms median</td>
-                <td>0 Node.js, 0 WASM (<code>initialize</code>+<code>tools/list</code>+<code>pit_scan</code>); 12.47 ms warm <code>pit_run</code></td>
-              </tr>
-              <tr>
-                <td>History Cache (<code>--history-file</code> + <code>--test-file</code>)</td>
-                <td class="num">5,468 ms cold (0/11)</td>
-                <td class="num status-pass">41 ms wall / 1 ms int (11/11)</td>
-                <td><strong>133x warm speedup</strong>, 100% parity, partial 1-line invalidation (8/11 hits)</td>
-              </tr>
-              <tr>
-                <td>In-Process Schemata (<code>--schemata --in-process</code> <code>{IDS}</code>)</td>
-                <td class="num">5,493 ms sequential</td>
-                <td class="num status-pass">2,053 ms (1 proc/wave)</td>
-                <td><strong>2.68x faster</strong>, 100% parity (total=12, score_bps=7500)</td>
-              </tr>
-              <tr>
-                <td>Nested <code>if</code> AST Scan (D=8,000)</td>
-                <td class="num">3,544.3 ms</td>
-                <td class="num status-pass">8.0 ms</td>
-                <td><strong>443x faster</strong> (O(N) precomputed paren table)</td>
-              </tr>
-              <tr>
-                <td>Deep Parens Stress (D=40,000)</td>
-                <td class="num">&gt;15,000 ms TIMEOUT</td>
-                <td class="num status-pass">12.0 ms</td>
-                <td><strong>&gt;1,250x faster</strong></td>
-              </tr>
-              <tr>
-                <td>Unified Diff Parser (L=8,000)</td>
-                <td class="num">318.6 ms</td>
-                <td class="num status-pass">4.0 ms</td>
-                <td><strong>80x faster</strong> (O(L log L)) + in-hunk <code>+++</code> &amp; <code>/</code> boundary guards</td>
-              </tr>
-              <tr>
-                <td>Line Filter (M=9,000 x L=8,000)</td>
-                <td class="num">738.9 ms</td>
-                <td class="num status-pass">5.0 ms</td>
-                <td><strong>148x faster</strong> (O((L+M) log L)) + fail-closed empty filter</td>
-              </tr>
-              <tr>
-                <td>Zero-Import WASM (<code>alien-pit.wasm</code>)</td>
-                <td class="num">56,857 B (trapped at D=500)</td>
-                <td class="num status-pass">77,457 B raw / 32,752 B gz9</td>
-                <td>0 host imports, 0 traps (D=500..20,000), 0 KiB 500x reuse delta, 92/92 checks</td>
-              </tr>
-              <tr>
-                <td>Full-Call Schemata (<code>math_mod.aln</code>, 22 mutants)</td>
-                <td class="num">7,266 ms (22 compiles)</td>
-                <td class="num status-pass">1,226 ms (2 compiles)</td>
-                <td><strong>5.93x speedup</strong>, 90.90% exact <code>diff -u</code> parity + SARIF 2.1.0</td>
-              </tr>
-              <tr>
-                <td>Staging Exclude (<code>alien-candle</code>, 16 mutants)</td>
-                <td class="num">18,427 ms seq (12,164 ms unexcl.)</td>
-                <td class="num status-pass">6,397 ms</td>
-                <td><strong>2.88x vs seq</strong> (1.90x faster staging), 81.25% parity</td>
-              </tr>
-              <tr>
-                <td>Self-Mutation Dogfooding (<code>lib/pit_core.aln</code>)</td>
-                <td class="num">—</td>
-                <td class="num status-pass">54.13% (702 mutants)</td>
-                <td>370 KILLED, 10 TIMEOUT, 322 SURVIVED, 0 UNVIABLE (137,795 ms)</td>
-              </tr>
-              <tr>
-                <td>Fail-Closed Repro Gate (<code>./tools/repro.sh</code>)</td>
-                <td class="num">Unit 17 / Aggr 28 / C-ABI 22</td>
-                <td class="num status-pass">41 / 41 PASS</td>
-                <td>Unit 31, Aggr 52, C-ABI 84 (+ASan), WASM 92, MCP 134, 0 Python, 0 path leaks</td>
-              </tr>
-            </tbody>
-          </table>
+          <span>Honest v1.1.0 Enterprise CI deficits closed in v2.0.0 targets: A01/A02 (9 -&gt; 15 families), A04 (linear-! + t-shadow safety), A07 (Balanced O(log K) Schemata), A10 (Merkle history), A11 (coverage selection &amp; NO_COVERAGE), A22/A23 (JUnit/LCOV/SVG/PR comment/interactive HTML).</span>
         </div>
       </div>
 
       <div class="card">
         <div class="card-header">
-          <span class="card-title">Live Production Rollout Across 4 Alien Repositories</span>
-          <span class="muted" style="font-family:var(--mono);font-size:12px;">--kinds fast · --jobs 8 --stage-dir . · 0 UNVIABLE · all ratchets PASS</span>
+          <span class="card-title">v2.0.0 Verified Engineering Progression (Baseline &rarr; Round 7)</span>
+          <span class="muted" style="font-family:var(--mono);font-size:12px;">Apple Silicon aarch64-apple-darwin · Zero Python · Zero External Deps</span>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Repository</th>
-                <th>Target Module</th>
-                <th class="num">Mutation Score</th>
-                <th class="num">Killed / Total</th>
-                <th class="num">Unviable</th>
-                <th class="num">Wall Time</th>
-                <th class="num">Hotspots Scanned</th>
-                <th>Ratchet</th>
+                <th>Round / Artifact</th>
+                <th>Key Capability Landed</th>
+                <th>Verified Measure</th>
+                <th>Status</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td><code>tuannx/dllm-alien</code> (<code>44a8d87</code>)</td>
-                <td><code>src/dllm/verify_contracts.aln</code></td>
-                <td class="num"><strong>65.21%</strong> (6521 bps)</td>
-                <td class="num">15 / 23</td>
-                <td class="num status-pass">0</td>
-                <td class="num">20,993 ms</td>
-                <td class="num">24 files / 8,664</td>
-                <td class="status-pass">PASS (delta=0)</td>
+                <td><code>Round 0</code> (<code>v1.1.0</code>)</td>
+                <td>9 mutator families, history cache, 24-axis baseline</td>
+                <td>63/63 schemata, 77,457 B WASM (0 imports), 84/84 C-ABI</td>
+                <td class="status-pass">BASELINE</td>
               </tr>
               <tr>
-                <td><code>tuannx/liteca-alien</code> (<code>a1d1127</code>)</td>
-                <td><code>src/liteca/mat.aln</code></td>
-                <td class="num"><strong>80.55%</strong> (8055 bps)</td>
-                <td class="num">29 / 36</td>
-                <td class="num status-pass">0</td>
-                <td class="num">8,141 ms</td>
-                <td class="num">22 files / 8,548</td>
-                <td class="status-pass">PASS (delta=0)</td>
+                <td><code>Round 1</code> (<code>A01/A02/A04</code>)</td>
+                <td>15 mutator families (+6 new), linear-<code>!</code> &amp; <code>t</code>-shadow safety, ecosystem manifests</td>
+                <td><strong>71/71 corpus (497/497 compiles)</strong>, 71,366 sites, 87,801 B WASM</td>
+                <td class="status-pass">PASS</td>
               </tr>
               <tr>
-                <td><code>AIKitLLC/alien-candle</code> (<code>f953b80</code>)</td>
-                <td><code>lib/ac_shape.aln</code></td>
-                <td class="num"><strong>47.82%</strong> (4782 bps)</td>
-                <td class="num">11 / 23</td>
-                <td class="num status-pass">0</td>
-                <td class="num">26,698 ms</td>
-                <td class="num">24 files / 9,182</td>
-                <td class="status-pass">PASS (delta=0)</td>
+                <td><code>Round 7</code> (<code>C-ABI v3 &amp; WASM v3</code>)</td>
+                <td>13 C-ABI symbols (<code>pit_version_str</code>, equiv, cov, diff-report, shard), 12 WASM exports</td>
+                <td><strong>116,709 B raw / 46,500 B gz9</strong> (R7: 114,105 B), 0 imports, 0 traps, 168/168 C-ABI (+ASan), 205 WASM checks, 10/10 Rust tests</td>
+                <td class="status-pass">PASS</td>
               </tr>
               <tr>
-                <td><code>AIKitLLC/alien-dllm</code> (<code>752dd4f</code>)</td>
-                <td><code>lib/dllm_types.aln</code></td>
-                <td class="num"><strong>46.15%</strong> (4615 bps)</td>
-                <td class="num">24 / 52</td>
-                <td class="num status-pass">0</td>
-                <td class="num">17,744 ms</td>
-                <td class="num">11 files / 6,031</td>
-                <td class="status-pass">PASS (delta=0)</td>
+                <td><code>Round 7</code> (<code>MCP v2 &amp; Pages</code>)</td>
+                <td>12-tool zero-dep WASM v3 MCP, 5 resources (<code>report-v3</code>), 3 prompts, Zero-XSS 5-tab lab</td>
+                <td>0 npm deps, 0 <code>innerHTML</code>, 0 external CDNs, 0 host path leaks</td>
+                <td class="status-pass">PASS</td>
               </tr>
             </tbody>
           </table>
@@ -885,29 +931,31 @@ claude mcp add alien-pit -- node mcp/server.mjs
     </section>
 
     <footer class="footer">
-      <span>alien-pit v1.1.0 · Dual-licensed MIT OR Apache-2.0 · Zero CDN · Zero Python · Zero WASM Host Imports</span>
-      <span><a href="https://github.com/AIKitLLC/alien-pit">GitHub</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a> · <a href="llms-full.txt">llms-full.txt</a></span>
+      <span>alien-pit v2.0.0 · Dual-licensed MIT OR Apache-2.0 · Zero CDN · Zero innerHTML · Zero Python · Zero WASM Host Imports</span>
+      <span><a href="https://github.com/AIKitLLC/alien-pit">GitHub</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a> · <a href="schema/report-v3.schema.json">Schema v3</a></span>
     </footer>
   </main>
 
   <script type="module">
-    const SAMPLE_SOURCE = `;; alien-pit v1.1.0 live demo: all 9 mutator families + Lean contracts + ; pit:ignore
+    const SAMPLE_SOURCE = `;; alien-pit v2.0.0 live demo: all 15 mutator families + contracts + equiv + ; pit:ignore
 (module sample
-  (export clamp-and-mask)
+  (export clamp-and-eval)
 
   ;; Lean contract clauses (requires / ensures) are NEVER mutated
-  (def clamp-and-mask ((x i64) (lo i64) (hi i64) (mask i64)) -> i64
+  (def clamp-and-eval ((x i64) (lo i64) (hi i64) (mask i64) (z f64)) -> i64
     (requires (fx<= lo hi))
     (ensures (fx>= result 0))
-    (let* ((clamped (if (fx< x lo)
-                      lo
-                      (if (fx> x hi) hi x)))
-           (scaled  (fx+ (fx* clamped 2) 1))
-           (safe    (fx- scaled 0)) ; pit:ignore equivalent: identity offset
-           (masked  (fxand safe mask)))
+    (let* ((clamped (cond
+                      ((fx< x lo) lo)
+                      ((fx> x hi) hi)
+                      ((f64< z 0.0) (fx- x))
+                      (t (fx- x lo))))
+           (shifted (fx+ clamped 0))
+           (scaled  (fx+ (fx* shifted 10) 1))
+           (masked  (fxand scaled mask)))
       (if (and (fx>= masked 0) (fx< masked 1024)) ; pit:ignore[boundary]
         (fxshl masked 1)
-        0)))
+        (len "ok"))))
 
   (def in-range? ((v i64) (limit i64)) -> bool
     (if (or (fx= v 0) (fx>= v limit))
@@ -917,26 +965,56 @@ claude mcp add alien-pit -- node mcp/server.mjs
 
     const SAMPLE_DIFF_OK = `--- a/lib/sample.aln
 +++ b/lib/sample.aln
-@@ -9,6 +9,6 @@
--    (let* ((clamped (if (fx<= x lo)
-+    (let* ((clamped (if (fx< x lo)
-                       lo
-                       (if (fx> x hi) hi x)))
--           (scaled  (fx+ clamped 1))
-+           (scaled  (fx+ (fx* clamped 2) 1))
+@@ -10,6 +10,6 @@
+-                      ((fx<= x lo) lo)
++                      ((fx< x lo) lo)
+                       ((fx> x hi) hi)
+                       ((f64< z 0.0) (fx- x))
+-                      (t (fx+ x lo))))
++                      (t (fx- x lo))))
 `;
 
     const SAMPLE_DIFF_COLLISION = `--- a/lib/bar_sample.aln
 +++ b/lib/bar_sample.aln
-@@ -9,6 +9,6 @@
-+    (let* ((clamped (if (fx< x lo)
-+           (scaled  (fx+ (fx* clamped 2) 1))
+@@ -10,6 +10,6 @@
++                      ((fx< x lo) lo)
++                      (t (fx- x lo))))
 `;
+
+    const SAMPLE_REP_PREV = JSON.stringify({
+      score_bps: 8200,
+      total: 10,
+      killed: 8,
+      survived: 2,
+      survived_mutants: [
+        { fn: "clamp-and-eval", line: 10, kind: "boundary" },
+        { fn: "in-range?", line: 22, kind: "eq_neg" },
+      ],
+    }, null, 2);
+
+    const SAMPLE_REP_CURR = JSON.stringify({
+      score_bps: 7500,
+      total: 12,
+      killed: 9,
+      survived: 3,
+      survived_mutants: [
+        { fn: "clamp-and-eval", line: 10, kind: "boundary" },
+        { fn: "clamp-and-eval", line: 15, kind: "incr_decr" },
+        { fn: "in-range?", line: 22, kind: "eq_neg" },
+      ],
+    }, null, 2);
+
+    const STANDARD_KINDS = new Set([
+      "boundary", "cond_neg", "arith", "bitwise", "bool_const", "branch",
+    ]);
+    const STRONG_KINDS = new Set([
+      ...STANDARD_KINDS, "eq_neg", "const_num", "return_val",
+    ]);
 
     const enc = new TextEncoder();
     const dec = new TextDecoder("utf-8", { fatal: true });
 
-    // Fixed scratch buffer capacities (allocated ONCE -> 0 KiB steady-state memory growth)
+    // Fixed scratch capacities allocated ONCE -> 0 KiB steady-state memory growth
     const IN_CAP = 131072;
     const DIFF_CAP = 65536;
     const SFX_CAP = 1024;
@@ -947,13 +1025,17 @@ claude mcp add alien-pit -- node mcp/server.mjs
     let inPtr = 0, diffPtr = 0, sfxPtr = 0, idPtr = 0, outPtr = 0;
     let baselineMemBytes = 0;
     let lastScan = { total: 0, mutants: [] };
+    let lastEquivMap = new Map();
     let activeKind = "all";
     let selectedMutantId = null;
 
     const $ = (id) => document.getElementById(id);
 
-    function escHtml(s) {
-      return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
     }
 
     function writeBuf(ptr, cap, str) {
@@ -978,26 +1060,32 @@ claude mcp add alien-pit -- node mcp/server.mjs
       }
     }
 
-    function renderLineDiff(origSrc, patchedSrc, mutant) {
+    function renderLineDiffDom(container, origSrc, patchedSrc, mutant) {
       const a = origSrc.split("\n");
       const b = patchedSrc.split("\n");
       const targetIdx = Math.max(0, (mutant.line || 1) - 1);
       const start = Math.max(0, targetIdx - 2);
       const end = Math.min(Math.max(a.length, b.length), targetIdx + 3);
-      const out = [];
-      out.push(`<span class="diff-hdr">@@ mutant #${mutant.id} [${escHtml(mutant.kind)}] fn=${escHtml(mutant.fn)} L${mutant.line}:C${mutant.col} (${escHtml(mutant.orig)} -&gt; ${escHtml(mutant.repl)}) @@</span>`);
+      const frag = document.createDocumentFragment();
+      frag.appendChild(
+        el(
+          "span",
+          "diff-hdr",
+          `@@ mutant #${mutant.id} [${mutant.kind}] fn=${mutant.fn} L${mutant.line}:C${mutant.col} (${mutant.orig} -> ${mutant.repl}) @@`
+        )
+      );
       for (let i = start; i < end; i++) {
         const ln = String(i + 1).padStart(3, " ");
         const la = a[i] ?? "";
         const lb = b[i] ?? "";
         if (la !== lb) {
-          out.push(`<span class="diff-del">- ${ln} | ${escHtml(la)}</span>`);
-          out.push(`<span class="diff-add">+ ${ln} | ${escHtml(lb)}</span>`);
+          frag.appendChild(el("span", "diff-del", `- ${ln} | ${la}`));
+          frag.appendChild(el("span", "diff-add", `+ ${ln} | ${lb}`));
         } else {
-          out.push(`<span class="diff-ctx">  ${ln} | ${escHtml(la)}</span>`);
+          frag.appendChild(el("span", "diff-ctx", `  ${ln} | ${la}`));
         }
       }
-      return out.join("");
+      container.replaceChildren(frag);
     }
 
     function applyMutant(m) {
@@ -1014,47 +1102,67 @@ claude mcp add alien-pit -- node mcp/server.mjs
         return;
       }
       const patched = readBuf(outPtr, outLen);
-      $("patch-label").textContent = `#${m.id} ${m.kind} L${m.line}:${m.col}`;
+      const eqReason = lastEquivMap.get(m.id);
+      $("patch-label").textContent = eqReason
+        ? `#${m.id} ${m.kind} L${m.line}:${m.col} [equiv: ${eqReason}]`
+        : `#${m.id} ${m.kind} L${m.line}:${m.col}`;
       const hint = `--lines ${m.line} --kinds ${m.kind}`;
       $("patch-repro-hint").textContent = hint;
       const copyBtn = $("btn-copy-hint");
       copyBtn.style.display = "inline-block";
       copyBtn.dataset.copy = hint;
-      $("patch-diff").innerHTML = renderLineDiff(src, patched, m);
+      renderLineDiffDom($("patch-diff"), src, patched, m);
 
-      for (const el of $("mutant-list").querySelectorAll(".mutant-row")) {
-        el.classList.toggle("selected", Number(el.dataset.id) === m.id);
+      for (const node of $("mutant-list").querySelectorAll(".mutant-row")) {
+        node.classList.toggle("selected", Number(node.dataset.id) === m.id);
       }
     }
 
     function renderMutantList() {
       const list = $("mutant-list");
-      const STANDARD_KINDS = new Set(["boundary", "cond_neg", "arith", "bitwise", "bool_const", "branch"]);
       const filtered = lastScan.mutants.filter((m) => {
         if (activeKind === "all") return true;
         if (activeKind === "fast") return m.kind === "boundary" || m.kind === "cond_neg";
         if (activeKind === "standard") return STANDARD_KINDS.has(m.kind);
+        if (activeKind === "strong") return STRONG_KINDS.has(m.kind);
         return m.kind === activeKind;
       });
       $("meta-total").textContent = String(lastScan.total);
       $("meta-shown").textContent = String(filtered.length);
-      list.innerHTML = "";
+
       if (filtered.length === 0) {
-        list.innerHTML = `<div style="padding:12px;color:var(--muted);font-family:var(--mono);">No mutants matched filter "${escHtml(activeKind)}".</div>`;
+        const empty = el("div", "", `No mutants matched filter "${activeKind}".`);
+        empty.style.padding = "12px";
+        empty.style.color = "var(--muted)";
+        empty.style.fontFamily = "var(--mono)";
+        list.replaceChildren(empty);
         return;
       }
+
+      const frag = document.createDocumentFragment();
       for (const m of filtered) {
-        const row = document.createElement("div");
-        row.className = "mutant-row" + (m.id === selectedMutantId ? " selected" : "");
+        const row = el("div", "mutant-row" + (m.id === selectedMutantId ? " selected" : ""));
         row.dataset.id = String(m.id);
-        row.innerHTML =
-          `<span class="muted">#${m.id}</span>` +
-          `<span class="kind-pill k-${escHtml(m.kind)}">${escHtml(m.kind)}</span>` +
-          `<span class="muted">L${m.line}:${m.col}</span>` +
-          `<span><strong>${escHtml(m.fn)}</strong>: <code>${escHtml(m.orig)}</code> → <code>${escHtml(m.repl)}</code></span>`;
+        row.appendChild(el("span", "muted", `#${m.id}`));
+        row.appendChild(el("span", `kind-pill k-${m.kind}`, m.kind));
+        row.appendChild(el("span", "muted", `L${m.line}:${m.col}`));
+
+        const detail = el("span");
+        detail.appendChild(el("strong", "", m.fn));
+        detail.appendChild(document.createTextNode(": "));
+        detail.appendChild(el("code", "", m.orig));
+        detail.appendChild(document.createTextNode(" → "));
+        detail.appendChild(el("code", "", m.repl));
+        const eqReason = lastEquivMap.get(m.id);
+        if (eqReason) {
+          detail.appendChild(el("span", "equiv-tag", `equiv: ${eqReason}`));
+        }
+        row.appendChild(detail);
+
         row.addEventListener("click", () => applyMutant(m));
-        list.appendChild(row);
+        frag.appendChild(row);
       }
+      list.replaceChildren(frag);
       if (!filtered.some((m) => m.id === selectedMutantId)) {
         applyMutant(filtered[0]);
       }
@@ -1066,13 +1174,32 @@ claude mcp add alien-pit -- node mcp/server.mjs
       const t0 = performance.now();
       const srcLen = writeBuf(inPtr, IN_CAP, src);
       const outLen = ex.pit_wasm_scan_json(inPtr, srcLen, outPtr, OUT_CAP);
-      const dt = performance.now() - t0;
-      updateMemBadge(dt);
       if (outLen < 0) {
         $("patch-diff").textContent = `pit_wasm_scan_json error code: ${outLen}`;
         return;
       }
       lastScan = JSON.parse(readBuf(outPtr, outLen));
+
+      // Live equivalent-mutant badge & inline row tags via WASM v3
+      let eqCount = 0;
+      lastEquivMap = new Map();
+      if (typeof ex.pit_wasm_count_equivalents === "function") {
+        eqCount = ex.pit_wasm_count_equivalents(inPtr, srcLen);
+      }
+      if (typeof ex.pit_wasm_equivalents_json === "function") {
+        const eqLen = ex.pit_wasm_equivalents_json(inPtr, srcLen, outPtr, OUT_CAP);
+        if (eqLen >= 0) {
+          const eqParsed = JSON.parse(readBuf(outPtr, eqLen));
+          for (const e of eqParsed.equivalents) {
+            lastEquivMap.set(e.id, e.reason);
+          }
+          eqCount = eqParsed.total;
+        }
+      }
+      const dt = performance.now() - t0;
+      updateMemBadge(dt);
+      $("meta-equiv").textContent = String(eqCount);
+      $("badge-equiv").textContent = `${eqCount} equiv`;
       $("meta-scan-ms").textContent = `${dt.toFixed(2)} ms`;
       renderMutantList();
     }
@@ -1127,6 +1254,138 @@ claude mcp add alien-pit -- node mcp/server.mjs
       $("schemata-output").textContent = readBuf(outPtr, outLen);
     }
 
+    function runEquivalents() {
+      if (!ex) return;
+      const src = $("src-input").value;
+      const t0 = performance.now();
+      const srcLen = writeBuf(inPtr, IN_CAP, src);
+      const outLen = ex.pit_wasm_equivalents_json(inPtr, srcLen, outPtr, OUT_CAP);
+      const dt = performance.now() - t0;
+      updateMemBadge(dt);
+      $("eq-ms").textContent = `${dt.toFixed(2)} ms`;
+      const tbody = $("equiv-tbody");
+      if (outLen < 0) {
+        const tr = el("tr");
+        const td = el("td", "status-warn", `pit_wasm_equivalents_json error: ${outLen}`);
+        td.colSpan = 6;
+        tr.appendChild(td);
+        tbody.replaceChildren(tr);
+        return;
+      }
+      const parsed = JSON.parse(readBuf(outPtr, outLen));
+      $("eq-total").textContent = String(parsed.total);
+      if (parsed.equivalents.length === 0) {
+        const tr = el("tr");
+        const td = el("td", "muted", "No provably equivalent mutants detected in current source.");
+        td.colSpan = 6;
+        tr.appendChild(td);
+        tbody.replaceChildren(tr);
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      for (const e of parsed.equivalents) {
+        const tr = el("tr");
+        tr.appendChild(el("td", "num muted", `#${e.id}`));
+        tr.appendChild(el("td", "muted", `L${e.line}`));
+        const kTd = el("td");
+        kTd.appendChild(el("span", `kind-pill k-${e.kind}`, e.kind));
+        tr.appendChild(kTd);
+        tr.appendChild(el("td", "", e.fn));
+        const mTd = el("td");
+        mTd.appendChild(el("code", "", `${e.orig} -> ${e.repl}`));
+        tr.appendChild(mTd);
+        tr.appendChild(el("td", "status-warn", e.reason));
+        frag.appendChild(tr);
+      }
+      tbody.replaceChildren(frag);
+    }
+
+    function runCoverage() {
+      if (!ex) return;
+      const src = $("src-input").value;
+      const probe = $("probe-fn-input").value.trim() || "pit-cov-hit";
+      const t0 = performance.now();
+      const srcLen = writeBuf(inPtr, IN_CAP, src);
+      const probeLen = writeBuf(idPtr, ID_CAP, probe);
+      const outLen = ex.pit_wasm_instrument_cov(inPtr, srcLen, idPtr, probeLen, outPtr, OUT_CAP);
+      const dt = performance.now() - t0;
+      updateMemBadge(dt);
+      $("cov-ms").textContent = `${dt.toFixed(2)} ms`;
+      if (outLen < 0) {
+        $("cov-output").textContent = `pit_wasm_instrument_cov error code: ${outLen}`;
+        return;
+      }
+      const instSrc = readBuf(outPtr, outLen);
+      const inLines = src.split("\n").length;
+      const outLines = instSrc.split("\n").length;
+      $("cov-lines").textContent = `${inLines} / ${outLines} (${inLines === outLines ? "preserved" : "changed"})`;
+      $("cov-bytes").textContent = `${outLen.toLocaleString()} B`;
+      $("cov-output").textContent = instSrc;
+    }
+
+    function runShards() {
+      if (!ex) return;
+      const src = $("src-input").value;
+      const totalN = Math.max(1, Math.min(16, Number($("shard-total-input").value) || 4));
+      $("shard-total-input").value = String(totalN);
+      const t0 = performance.now();
+      const srcLen = writeBuf(inPtr, IN_CAP, src);
+      const fullCount = ex.pit_wasm_count_mutants(inPtr, srcLen);
+      const counts = [];
+      let sum = 0;
+      for (let i = 0; i < totalN; i++) {
+        const c = ex.pit_wasm_shard_count(inPtr, srcLen, i, totalN);
+        counts.push(c);
+        if (c >= 0) sum += c;
+      }
+      const dt = performance.now() - t0;
+      updateMemBadge(dt);
+      $("shard-ms").textContent = `${dt.toFixed(2)} ms`;
+      $("shard-sum").textContent = String(fullCount);
+      $("shard-parity").textContent = sum === fullCount ? `${sum} == ${fullCount} OK` : `${sum} != ${fullCount}`;
+
+      const maxC = Math.max(1, ...counts);
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < totalN; i++) {
+        const row = el("div", "shard-row");
+        row.appendChild(el("span", "muted", `shard ${i}/${totalN}`));
+        const track = el("div", "shard-track");
+        const fill = el("div", "shard-fill");
+        fill.style.width = `${Math.round((Math.max(0, counts[i]) / maxC) * 100)}%`;
+        track.appendChild(fill);
+        row.appendChild(track);
+        row.appendChild(el("span", "", `${counts[i]} sites`));
+        frag.appendChild(row);
+      }
+      $("shard-bars").replaceChildren(frag);
+    }
+
+    function runReportDiff() {
+      if (!ex) return;
+      const prev = $("rep-prev").value;
+      const curr = $("rep-curr").value;
+      const prevLen = writeBuf(inPtr, IN_CAP, prev);
+      const currLen = writeBuf(diffPtr, DIFF_CAP, curr);
+      const outLen = ex.pit_wasm_diff_reports_json(inPtr, prevLen, diffPtr, currLen, outPtr, OUT_CAP);
+      if (outLen < 0) {
+        $("repdiff-output").textContent = `pit_wasm_diff_reports_json error code: ${outLen}`;
+        return;
+      }
+      const parsed = JSON.parse(readBuf(outPtr, outLen));
+      const badge = $("repdiff-badge");
+      if (!parsed.valid) {
+        badge.className = "badge danger";
+        badge.textContent = "INVALID (fail-closed regressed=true)";
+      } else if (parsed.regressed) {
+        badge.className = "badge danger";
+        badge.textContent = `REGRESSED (${parsed.score_delta_bps} bps, +${parsed.new_survivors_count} new)`;
+      } else {
+        badge.className = "badge ok";
+        badge.textContent = `OK (${parsed.score_delta_bps >= 0 ? "+" : ""}${parsed.score_delta_bps} bps, -${parsed.fixed_survivors_count} fixed)`;
+      }
+      $("repdiff-output").textContent = JSON.stringify(parsed, null, 2);
+    }
+
     function updateScoreCalc() {
       if (!ex) return;
       const k = Number($("sc-killed").value) || 0;
@@ -1152,6 +1411,12 @@ claude mcp add alien-pit -- node mcp/server.mjs
         }
         if (name === "diff") runDiffScan();
         if (name === "schemata") runSchemata();
+        if (name === "equivcov") {
+          runEquivalents();
+          runCoverage();
+          runShards();
+          runReportDiff();
+        }
       });
     }
 
@@ -1183,6 +1448,10 @@ claude mcp add alien-pit -- node mcp/server.mjs
       runDiffScan();
     });
     $("btn-run-schemata").addEventListener("click", runSchemata);
+    $("btn-run-equiv").addEventListener("click", runEquivalents);
+    $("btn-run-cov").addEventListener("click", runCoverage);
+    $("btn-run-shards").addEventListener("click", runShards);
+    $("btn-run-repdiff").addEventListener("click", runReportDiff);
     for (const id of ["sc-killed", "sc-timeout", "sc-survived"]) {
       $(id).addEventListener("input", updateScoreCalc);
     }
@@ -1209,12 +1478,15 @@ claude mcp add alien-pit -- node mcp/server.mjs
     $("btn-copy-hint").addEventListener("click", () => copyText($("btn-copy-hint"), $("btn-copy-hint").dataset.copy || ""));
     $("btn-copy-diff-json").addEventListener("click", () => copyText($("btn-copy-diff-json"), $("diff-output").textContent));
     $("btn-copy-schemata").addEventListener("click", () => copyText($("btn-copy-schemata"), $("schemata-output").textContent));
+    $("btn-copy-cov").addEventListener("click", () => copyText($("btn-copy-cov"), $("cov-output").textContent));
 
     // Preload samples immediately
     $("src-input").value = SAMPLE_SOURCE;
     $("diff-input").value = SAMPLE_DIFF_OK;
+    $("rep-prev").value = SAMPLE_REP_PREV;
+    $("rep-curr").value = SAMPLE_REP_CURR;
 
-    // Load zero-import alien-pit.wasm and allocate fixed scratch buffers ONCE
+    // Load zero-import alien-pit.wasm v3 and allocate fixed scratch buffers ONCE
     async function bootWasm() {
       try {
         const t0 = performance.now();
@@ -1223,6 +1495,7 @@ claude mcp add alien-pit -- node mcp/server.mjs
         const buf = await resp.arrayBuffer();
         const mod = await WebAssembly.compile(buf);
         const imports = WebAssembly.Module.imports(mod);
+        const exportsList = WebAssembly.Module.exports(mod).filter((e) => e.name.startsWith("pit_wasm_"));
         const inst = await WebAssembly.instantiate(mod, {});
         ex = inst.exports;
 
@@ -1232,7 +1505,6 @@ claude mcp add alien-pit -- node mcp/server.mjs
         idPtr = ex.alien_wasm_alloc(ID_CAP);
         outPtr = ex.alien_wasm_alloc(OUT_CAP);
 
-        // Warm up once, then snapshot linear memory size for steady-state growth tracking
         const warmLen = writeBuf(inPtr, IN_CAP, SAMPLE_SOURCE);
         ex.pit_wasm_scan_json(inPtr, warmLen, outPtr, OUT_CAP);
         baselineMemBytes = ex.memory.buffer.byteLength;
@@ -1244,14 +1516,19 @@ claude mcp add alien-pit -- node mcp/server.mjs
         $("badge-status").className = "badge ok";
         $("badge-size").textContent = `${buf.byteLength.toLocaleString()} B (${kib} KiB)`;
         $("badge-imports").textContent = `${imports.length} host imports`;
+        $("badge-exports").textContent = `${exportsList.length} WASM exports`;
         updateMemBadge(bootMs);
 
         runScan();
         runDiffScan();
         runSchemata();
+        runEquivalents();
+        runCoverage();
+        runShards();
+        runReportDiff();
         updateScoreCalc();
       } catch (err) {
-        $("badge-status").textContent = `WASM Error`;
+        $("badge-status").textContent = "WASM Error";
         $("badge-status").className = "badge warn";
         $("patch-diff").textContent = `Failed to load ./alien-pit.wasm: ${err.message}\nServe site/ over HTTP (e.g. npx serve site or GitHub Pages).`;
       }

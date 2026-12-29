@@ -1,0 +1,294 @@
+{
+  "schema_version": "1.0",
+  "registry_name": "io.github.aikitllc/alien-pit",
+  "registry_manifest": "https://raw.githubusercontent.com/AIKitLLC/alien-pit/main/server.json",
+  "name": "alien-pit",
+  "version": "2.0.0",
+  "license": "MIT OR Apache-2.0",
+  "description": "Machine-readable MCP discovery card for alien-pit v2.0.0: dual stdio JSON-RPC 2.0 servers (zero-import WASM v3 npm package @aikitllc/alien-pit and pure-Alien native binary alien-pit mcp) with 12 tools, 5 resources, 3 prompts, 15 mutator families, WASM v3 (116,709 B, 12 exports), and C-ABI v3 (13 symbols).",
+  "repository": "https://github.com/AIKitLLC/alien-pit",
+  "homepage": "https://aikitllc.github.io/alien-pit/",
+  "protocol_version": "2024-11-05",
+  "c_abi": {
+    "version": 3,
+    "symbol_count": 13,
+    "header": "include/alien_pit.h"
+  },
+  "transports": {
+    "npm_wasm_stdio": {
+      "server_name": "alien-pit-mcp",
+      "version": "2.0.0",
+      "package": "@aikitllc/alien-pit",
+      "bin": "alien-pit-mcp",
+      "entry": "mcp/server.mjs",
+      "command": "npx",
+      "args": ["-y", "@aikitllc/alien-pit"],
+      "transport": "stdio",
+      "framing": ["ndjson-jsonrpc-2.0", "content-length"],
+      "node_min": ">=20",
+      "runtime_dependencies": 0,
+      "wasm_url": "https://aikitllc.github.io/alien-pit/alien-pit.wasm",
+      "wasm_abi_version": 3,
+      "wasm_export_count": 12,
+      "wasm_raw_bytes": 116709,
+      "wasm_gzip9_bytes": 46500,
+      "wasm_host_imports": 0,
+      "wasm_reuse_delta_kib": 0,
+      "tool_count": 12,
+      "resource_count": 3,
+      "prompt_count": 3
+    },
+    "native_binary_stdio": {
+      "server_name": "alien-pit-native-mcp",
+      "version": "2.0.0",
+      "command": "alien-pit",
+      "args": ["mcp"],
+      "transport": "stdio",
+      "framing": ["ndjson-jsonrpc-2.0"],
+      "node_required": false,
+      "wasm_required": false,
+      "runtime_dependencies": 0,
+      "tool_count": 12,
+      "resource_count": 3,
+      "prompt_count": 3
+    }
+  },
+  "tools": [
+    {
+      "name": "pit_scan",
+      "backend": "wasm|native",
+      "description": "Scan Alien (.aln) source across 15 mutator families with token-saving kinds, limit, and fields projection.",
+      "required_args": [],
+      "optional_args": ["source", "file_path", "kinds", "limit", "fields"]
+    },
+    {
+      "name": "pit_scan_diff",
+      "backend": "wasm|native",
+      "description": "Scan Alien (.aln) source restricted to lines added or modified in a unified diff with strict path-suffix boundary matching.",
+      "required_args": ["diff"],
+      "optional_args": ["source", "file_path", "target_suffix", "kinds", "limit", "fields"]
+    },
+    {
+      "name": "pit_apply_mutant",
+      "backend": "wasm|native",
+      "description": "Apply a 1-based mutant_id to Alien source and return the exact patched source.",
+      "required_args": ["mutant_id"],
+      "optional_args": ["source", "file_path"]
+    },
+    {
+      "name": "pit_emit_schemata",
+      "backend": "wasm|native",
+      "description": "Emit 1-compile Balanced O(log K) Full-Call Mutant Schemata wrapping eligible mutants.",
+      "required_args": [],
+      "optional_args": ["source", "file_path", "id_expr"]
+    },
+    {
+      "name": "pit_score",
+      "backend": "wasm|native",
+      "description": "Compute PITest mutation score in basis points (0..10000; timeout counts as killed) and threshold status.",
+      "required_args": ["killed", "survived"],
+      "optional_args": ["timeout", "min_score_bps"]
+    },
+    {
+      "name": "pit_equivalents",
+      "backend": "wasm|native",
+      "description": "Detect provably equivalent mutants with static proof reason tags via WASM v3.",
+      "required_args": [],
+      "optional_args": ["source", "file_path", "kinds", "limit", "fields"]
+    },
+    {
+      "name": "pit_coverage",
+      "backend": "wasm|native",
+      "description": "Instrument every executable def/def- body with coverage probe calls preserving line numbers via WASM v3.",
+      "required_args": [],
+      "optional_args": ["source", "file_path", "probe_fn"]
+    },
+    {
+      "name": "pit_triage",
+      "backend": "wasm|native",
+      "description": "Rank surviving and NO_COVERAGE mutants by remediation priority (P0/P1/P2) with limit and fields projection.",
+      "required_args": [],
+      "optional_args": ["report", "report_path", "limit", "fields"]
+    },
+    {
+      "name": "pit_diff_report",
+      "backend": "wasm|native",
+      "description": "Compare two JSON v2/v3 mutation reports for score deltas, survivor churn, and fail-closed regression status via WASM v3.",
+      "required_args": [],
+      "optional_args": ["prev_report", "prev_path", "curr_report", "curr_path"]
+    },
+    {
+      "name": "pit_shard_plan",
+      "backend": "wasm|native",
+      "description": "Compute deterministic round-robin CI shard counts (K/N) over discovered mutation sites via WASM v3.",
+      "required_args": ["shard_total"],
+      "optional_args": ["source", "file_path", "shard_index", "kinds"]
+    },
+    {
+      "name": "pit_scan_dir",
+      "backend": "cli|native",
+      "description": "Rank mutation hotspots across a directory of Alien (.aln) files (auto-skips build/.git/etc.).",
+      "required_args": ["dir"],
+      "optional_args": ["top", "exclude", "kinds", "fn"]
+    },
+    {
+      "name": "pit_run",
+      "backend": "cli|native",
+      "description": "Execute mutation testing with --json-stdout (15 families, equivalent pruning, coverage selection, sharding, Merkle history cache, HTML/JUnit/LCOV/SVG badge/PR comment/SARIF outputs, JSON v2/v3) plus exit_code (0/1/2).",
+      "required_args": ["test_cmd"],
+      "optional_args": [
+        "target",
+        "file_path",
+        "source",
+        "build_cmd",
+        "mode",
+        "jobs",
+        "stage_dir",
+        "diff_base",
+        "diff_file",
+        "diff_expand_callers",
+        "lines",
+        "fn",
+        "kinds",
+        "max",
+        "timeout",
+        "adaptive_timeout",
+        "prune_equivalents",
+        "kill_first",
+        "fail_fast",
+        "coverage_map",
+        "shard",
+        "min_score_bps",
+        "min_family_score",
+        "min_test_strength",
+        "max_survivors",
+        "fail_on_no_coverage",
+        "max_unviable_rate_bps",
+        "baseline",
+        "max_drop_bps",
+        "sarif_out",
+        "html_out",
+        "junit_out",
+        "lcov_out",
+        "badge_out",
+        "pr_comment_out",
+        "history_file",
+        "history_prune",
+        "history_stats",
+        "test_file",
+        "report_v3",
+        "in_process",
+        "id_expr",
+        "env_var",
+        "cwd"
+      ]
+    }
+  ],
+  "resources": [
+    {
+      "uri": "alien-pit://llms.txt",
+      "mimeType": "text/plain",
+      "description": "Compact LLM overview of alien-pit CLI, C-ABI v3, WASM v3 exports, and JSON v2/v3.",
+      "transports": ["npm_wasm_stdio", "native_binary_stdio"]
+    },
+    {
+      "uri": "alien-pit://agents.md",
+      "mimeType": "text/markdown",
+      "description": "Coding agent playbook: invariants, exit codes, 7-step loop, and repo recipes.",
+      "transports": ["npm_wasm_stdio", "native_binary_stdio"]
+    },
+    {
+      "uri": "alien-pit://skill.md",
+      "mimeType": "text/markdown",
+      "description": "Agent Skill operational guide for all 12 alien-pit MCP tools and CLI fallback.",
+      "transports": ["npm_wasm_stdio"]
+    },
+    {
+      "uri": "alien-pit://schema/report-v2.json",
+      "mimeType": "application/schema+json",
+      "description": "Draft 2020-12 JSON Schema for alien-pit JSON v2 mutation reports.",
+      "transports": ["npm_wasm_stdio"]
+    },
+    {
+      "uri": "alien-pit://schema/report-v3.json",
+      "mimeType": "application/schema+json",
+      "description": "Draft 2020-12 JSON Schema for alien-pit JSON v3 mutation reports (15 families, equivalents, coverage, sharding, attestation).",
+      "transports": ["npm_wasm_stdio", "native_binary_stdio"]
+    }
+  ],
+  "prompts": [
+    {
+      "name": "kill-survivors",
+      "description": "Closed-loop workflow to scan, prune equivalents, triage survivors (P0/P1/P2), kill with targeted tests or scoped ignores, re-verify via repro_hint, and ratchet baseline.",
+      "arguments": ["target", "test_cmd", "build_cmd"]
+    },
+    {
+      "name": "pr-diff-gate",
+      "description": "PR incremental mutation quality gate using --diff-base origin/main, report-v3, regression diffing, SARIF, JUnit, LCOV, SVG badge, and PR comment Markdown.",
+      "arguments": ["target", "diff_base", "min_score_bps"]
+    },
+    {
+      "name": "coverage-audit",
+      "description": "Instrument coverage probes, eliminate NO_COVERAGE blind spots (P0), enforce --min-test-strength and --fail-on-no-coverage, and plan deterministic CI shards.",
+      "arguments": ["target", "probe_fn", "shard_total"]
+    }
+  ],
+  "mutator_families": [
+    "boundary",
+    "cond_neg",
+    "arith",
+    "bitwise",
+    "bool_const",
+    "branch",
+    "eq_neg",
+    "const_num",
+    "return_val",
+    "incr_decr",
+    "negate_arith",
+    "arg_swap",
+    "str_const",
+    "float_const",
+    "cond_drop"
+  ],
+  "kinds_presets": {
+    "fast": ["boundary", "cond_neg"],
+    "standard": ["boundary", "cond_neg", "arith", "bitwise", "bool_const", "branch"],
+    "strong": ["boundary", "cond_neg", "arith", "bitwise", "bool_const", "branch", "eq_neg", "const_num", "return_val"],
+    "all": [
+      "boundary",
+      "cond_neg",
+      "arith",
+      "bitwise",
+      "bool_const",
+      "branch",
+      "eq_neg",
+      "const_num",
+      "return_val",
+      "incr_decr",
+      "negate_arith",
+      "arg_swap",
+      "str_const",
+      "float_const",
+      "cond_drop"
+    ]
+  },
+  "endpoints": {
+    "site": "https://aikitllc.github.io/alien-pit/",
+    "llms_txt": "https://aikitllc.github.io/alien-pit/llms.txt",
+    "llms_full_txt": "https://aikitllc.github.io/alien-pit/llms-full.txt",
+    "agents_md": "https://aikitllc.github.io/alien-pit/AGENTS.md",
+    "skill_md": "https://aikitllc.github.io/alien-pit/SKILL.md",
+    "agent_card": "https://aikitllc.github.io/alien-pit/.well-known/agent.json",
+    "mcp_discovery": "https://aikitllc.github.io/alien-pit/.well-known/mcp.json",
+    "json_schema_v2": "https://aikitllc.github.io/alien-pit/schema/report-v2.schema.json",
+    "json_schema_v3": "https://aikitllc.github.io/alien-pit/schema/report-v3.schema.json",
+    "wasm_binary": "https://aikitllc.github.io/alien-pit/alien-pit.wasm",
+    "benchmarks_vitals": "https://aikitllc.github.io/alien-pit/benchmarks/redteam_hardening_vitals.json",
+    "benchmarks_matrix_24axes": "https://aikitllc.github.io/alien-pit/benchmarks/mutation_matrix_24axes.json"
+  },
+  "exit_codes": {
+    "0": "pass (meets_threshold && baseline_ok && !all_unviable)",
+    "1": "fail-closed error (invalid args, missing file/dir, IO error, bad baseline/diff-base/test-file/coverage-map/shard, baseline build/test fail)",
+    "2": "quality gate failed (score_bps < min_score, min_family_score/min_test_strength/max_survivors/fail_on_no_coverage violated, baseline regression > max_drop_bps, or all_unviable == true)"
+  }
+}

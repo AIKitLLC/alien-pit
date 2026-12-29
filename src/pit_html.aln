@@ -1,0 +1,1180 @@
+;;; src/pit_html.aln -- Stryker-Caliber Interactive Zero-CDN Standalone HTML Mutation Dashboard.
+;;;
+;;; Strictly --caps none --strict-types leaf module importing ONLY `pit_core :as pit`,
+;;; keeping `build/alien-pit.wasm` at ZERO byte bloat.
+;;; Typecheck standalone:
+;;;   alien --check-only --caps none --strict-types --lib-dir lib --file src/pit_html.aln
+;;;
+;;; Security guarantees:
+;;;   - ZERO external CDNs, stylesheets, scripts, fonts, or http(s):// URLs (even SVG omits xmlns URL)
+;;;   - Strict HTML & attribute escaping (&, <, >, ", '), control-char stripping (\x00..\x08, \x0b, \x0c, \x0e..\x1f, \x7f), and U+2028/U+2029 escaping for every dynamic string
+;;;   - Strict JSON-in-<script> escaping (< -> \u003c, > -> \u003e, </ -> \u003c\/, U+2028/U+2029)
+;;;   - Embedded data placed in <script type="application/json" id="pit-data">
+;;;   - Vanilla JS renders all dynamic nodes via DOM APIs + textContent (zero innerHTML / eval)
+
+(module pit_html
+  (export
+    pit-render-dashboard-html)
+
+  (import pit_core :as pit)
+
+  ;; ------------------------------------------------------------------
+  ;; Internal Structs (Per-Function Aggregation)
+  ;; ------------------------------------------------------------------
+  (struct HtmlFnAgg
+    (fn-name str)
+    (total i64)
+    (killed i64)
+    (timeout i64)
+    (survived i64)
+    (no-cov i64)
+    (unviable i64)
+    (equiv i64))
+
+  ;; ------------------------------------------------------------------
+  ;; Low-Level Byte, Formatting & Escaping Helpers (Zero-Alloc Strbuf)
+  ;; ------------------------------------------------------------------
+  (def- push-str-bytes ((sb !strbuf) (s str) (i i64) (n i64)) -> !strbuf
+    (if (fx>= i n)
+      sb
+      (push-str-bytes (strbuf-push-byte! sb (byte s i)) s (fx+ i 1) n)))
+
+  (def- push-slice ((sb !strbuf) (s str) (st i64) (en i64)) -> !strbuf
+    (push-str-bytes sb s st en))
+
+  (def- push-str ((sb !strbuf) (s str)) -> !strbuf
+    (push-str-bytes sb s 0 (len s)))
+
+  (def- push-i64 ((sb !strbuf) (v i64)) -> !strbuf
+    (push-str sb (number-to-string v)))
+
+  (def- find-byte-in ((s str) (ch i64) (i i64) (en i64)) -> i64
+    (cond
+      ((fx>= i en) -1)
+      ((fx= (byte s i) ch) i)
+      (t (find-byte-in s ch (fx+ i 1) en))))
+
+  (def- safe-fn-name ((s str)) -> str
+    (if (fx> (len s) 0) s "<top>"))
+
+  (def- clamp-bps ((bps i64)) -> i64
+    (cond
+      ((fx< bps 0) 0)
+      ((fx> bps 10000) 10000)
+      (t bps)))
+
+  (def- fmt-bps ((bps i64)) -> str
+    (let* ((safe (if (fx< bps 0) 0 bps))
+           (whole (fx/ safe 100))
+           (frac (fxmod safe 100))
+           (fstr (if (fx< frac 10)
+                   (cat "0" (number-to-string frac))
+                   (number-to-string frac))))
+      (cat (number-to-string whole) "." fstr)))
+
+  (def- calc-score-bps ((tot i64) (caught i64) (unkilled i64)) -> i64
+    (let ((denom (fx+ caught unkilled)))
+      (cond
+        ((fx<= tot 0) 10000)
+        ((fx<= denom 0) 0)
+        (t (fx/ (fx* caught 10000) denom)))))
+
+  (def- score-tier ((bps i64)) -> str
+    (cond
+      ((fx>= bps 8000) "ok")
+      ((fx>= bps 6000) "warn")
+      (t "bad")))
+
+  (def- repro-hint-for ((ms pit/MutantSite)) -> str
+    (cat "--lines " (number-to-string (pit/mutantsite-line ms))
+         " --kinds " (pit/pit-kind-name (pit/mutantsite-kind ms))))
+
+  (def- push-html-esc-loop ((sb !strbuf) (s str) (i i64) (n i64)) -> !strbuf
+    (if (fx>= i n)
+      sb
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 38) (push-html-esc-loop (push-str-bytes sb "&amp;" 0 5) s (fx+ i 1) n))
+          ((fx= c 60) (push-html-esc-loop (push-str-bytes sb "&lt;" 0 4) s (fx+ i 1) n))
+          ((fx= c 62) (push-html-esc-loop (push-str-bytes sb "&gt;" 0 4) s (fx+ i 1) n))
+          ((fx= c 34) (push-html-esc-loop (push-str-bytes sb "&quot;" 0 6) s (fx+ i 1) n))
+          ((fx= c 39) (push-html-esc-loop (push-str-bytes sb "&#39;" 0 5) s (fx+ i 1) n))
+          ((or (fx= c 127)
+               (and (fx< c 32) (not (or (fx= c 9) (fx= c 10) (fx= c 13)))))
+           (push-html-esc-loop sb s (fx+ i 1) n))
+          ((and (fx= c 226) (fx< (fx+ i 2) n)
+                (fx= (byte s (fx+ i 1)) 128)
+                (fx= (byte s (fx+ i 2)) 168))
+           (push-html-esc-loop (push-str-bytes sb "&#x2028;" 0 8) s (fx+ i 3) n))
+          ((and (fx= c 226) (fx< (fx+ i 2) n)
+                (fx= (byte s (fx+ i 1)) 128)
+                (fx= (byte s (fx+ i 2)) 169))
+           (push-html-esc-loop (push-str-bytes sb "&#x2029;" 0 8) s (fx+ i 3) n))
+          (t (push-html-esc-loop (strbuf-push-byte! sb c) s (fx+ i 1) n))))))
+
+  (def- html-esc ((s str)) -> str
+    (let* ((n (len s))
+           ((sb0 !strbuf) (strbuf-new (fx+ n 16)))
+           ((sb1 !strbuf) (push-html-esc-loop sb0 s 0 n)))
+      (strbuf-to-str sb1)))
+
+  (def- html-esc-slice ((s str) (st i64) (en i64)) -> str
+    (let* ((n (fx- en st))
+           ((sb0 !strbuf) (strbuf-new (fx+ n 16)))
+           ((sb1 !strbuf) (push-html-esc-loop sb0 s st en)))
+      (strbuf-to-str sb1)))
+
+  ;; Strict JSON-in-<script> escaper:
+  ;;   - RFC 8259 control/quote/backslash escaping
+  ;;   - `<` -> `\u003c`, `>` -> `\u003e`, `/` right after `<` -> `\/` (zero `</` or `<script`!)
+  ;;   - UTF-8 U+2028 (226 128 168) -> `\u2028`, U+2029 (226 128 169) -> `\u2029`
+  ;;   - Valid UTF-8 passes through; invalid high bytes emit `\u00XX`
+  (def- hex-digit-byte ((v i64)) -> i64
+    (if (fx< v 10) (fx+ 48 v) (fx+ 87 v)))
+
+  (def- push-u00xx ((sb !strbuf) (c i64)) -> !strbuf
+    (let* (((sb1 !strbuf) (push-str-bytes sb "\\u00" 0 4))
+           ((sb2 !strbuf) (strbuf-push-byte! sb1 (hex-digit-byte (fxand (fxshr c 4) 15)))))
+      (strbuf-push-byte! sb2 (hex-digit-byte (fxand c 15)))))
+
+  (def- utf8-cont? ((b i64)) -> bool
+    (and (fx>= b 128) (fx<= b 191)))
+
+  (def- valid-utf8-seq-len ((s str) (i i64) (n i64)) -> i64
+    (let ((c0 (byte s i)))
+      (cond
+        ((and (fx>= c0 194) (fx<= c0 223) (fx< (fx+ i 1) n)
+              (utf8-cont? (byte s (fx+ i 1))))
+         2)
+        ((and (fx>= c0 224) (fx<= c0 239) (fx< (fx+ i 2) n)
+              (utf8-cont? (byte s (fx+ i 1))) (utf8-cont? (byte s (fx+ i 2)))
+              (not (and (fx= c0 224) (fx< (byte s (fx+ i 1)) 160)))
+              (not (and (fx= c0 237) (fx>= (byte s (fx+ i 1)) 160))))
+         3)
+        ((and (fx>= c0 240) (fx<= c0 244) (fx< (fx+ i 3) n)
+              (utf8-cont? (byte s (fx+ i 1))) (utf8-cont? (byte s (fx+ i 2)))
+              (utf8-cont? (byte s (fx+ i 3)))
+              (not (and (fx= c0 240) (fx< (byte s (fx+ i 1)) 144)))
+              (not (and (fx= c0 244) (fx>= (byte s (fx+ i 1)) 144))))
+         4)
+        (t 0))))
+
+  (def- push-script-json-esc-loop ((sb !strbuf) (s str) (i i64) (n i64) (prev-lt bool)) -> !strbuf
+    (if (fx>= i n)
+      sb
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 34) (push-script-json-esc-loop (push-str-bytes sb "\\\"" 0 2) s (fx+ i 1) n nil))
+          ((fx= c 92) (push-script-json-esc-loop (push-str-bytes sb "\\\\" 0 2) s (fx+ i 1) n nil))
+          ((fx= c 60) (push-script-json-esc-loop (push-str-bytes sb "\\u003c" 0 6) s (fx+ i 1) n t))
+          ((fx= c 62) (push-script-json-esc-loop (push-str-bytes sb "\\u003e" 0 6) s (fx+ i 1) n nil))
+          ((and prev-lt (fx= c 47))
+           (push-script-json-esc-loop (push-str-bytes sb "\\/" 0 2) s (fx+ i 1) n nil))
+          ((fx= c 8) (push-script-json-esc-loop (push-str-bytes sb "\\b" 0 2) s (fx+ i 1) n nil))
+          ((fx= c 9) (push-script-json-esc-loop (push-str-bytes sb "\\t" 0 2) s (fx+ i 1) n nil))
+          ((fx= c 10) (push-script-json-esc-loop (push-str-bytes sb "\\n" 0 2) s (fx+ i 1) n nil))
+          ((fx= c 12) (push-script-json-esc-loop (push-str-bytes sb "\\f" 0 2) s (fx+ i 1) n nil))
+          ((fx= c 13) (push-script-json-esc-loop (push-str-bytes sb "\\r" 0 2) s (fx+ i 1) n nil))
+          ((fx< c 32) (push-script-json-esc-loop (push-u00xx sb c) s (fx+ i 1) n nil))
+          ((fx= c 127) (push-script-json-esc-loop (push-u00xx sb c) s (fx+ i 1) n nil))
+          ((fx< c 128) (push-script-json-esc-loop (strbuf-push-byte! sb c) s (fx+ i 1) n nil))
+          ((and (fx= c 226) (fx< (fx+ i 2) n)
+                (fx= (byte s (fx+ i 1)) 128)
+                (fx= (byte s (fx+ i 2)) 168))
+           (push-script-json-esc-loop (push-str-bytes sb "\\u2028" 0 6) s (fx+ i 3) n nil))
+          ((and (fx= c 226) (fx< (fx+ i 2) n)
+                (fx= (byte s (fx+ i 1)) 128)
+                (fx= (byte s (fx+ i 2)) 169))
+           (push-script-json-esc-loop (push-str-bytes sb "\\u2029" 0 6) s (fx+ i 3) n nil))
+          (t
+           (let ((ulen (valid-utf8-seq-len s i n)))
+             (if (fx> ulen 0)
+               (push-script-json-esc-loop (push-slice sb s i (fx+ i ulen)) s (fx+ i ulen) n nil)
+               (push-script-json-esc-loop (push-u00xx sb c) s (fx+ i 1) n nil))))))))
+
+  (def- push-script-json-quoted ((sb !strbuf) (s str)) -> !strbuf
+    (let* (((sb1 !strbuf) (strbuf-push-byte! sb 34))
+           ((sb2 !strbuf) (push-script-json-esc-loop sb1 s 0 (len s) nil)))
+      (strbuf-push-byte! sb2 34)))
+
+  (def- push-str-arr-sjson ((sb !strbuf) (xs (pvec str)) (i i64) (n i64)) -> !strbuf
+    (if (fx>= i n)
+      (strbuf-push-byte! sb 93)
+      (let* (((sb1 !strbuf) (if (fx> i 0) (strbuf-push-byte! sb 44) sb))
+             ((sb2 !strbuf) (push-script-json-quoted sb1 (pvec-ref xs i))))
+        (push-str-arr-sjson sb2 xs (fx+ i 1) n))))
+
+  ;; ------------------------------------------------------------------
+  ;; Sorting & Counting Helpers (O(M log M))
+  ;; ------------------------------------------------------------------
+  (def- str-lt-loop ((a str) (b str) (i i64) (na i64) (nb i64)) -> bool
+    (cond
+      ((fx>= i na) (fx< na nb))
+      ((fx>= i nb) nil)
+      ((fx< (byte a i) (byte b i)) t)
+      ((fx> (byte a i) (byte b i)) nil)
+      (t (str-lt-loop a b (fx+ i 1) na nb))))
+
+  (def- outcome-line-before? ((a pit/MutantOutcome) (b pit/MutantOutcome)) -> bool
+    (let* ((sa (pit/mutantoutcome-site a))
+           (sb (pit/mutantoutcome-site b))
+           (la (pit/mutantsite-line sa))
+           (lb (pit/mutantsite-line sb)))
+      (cond
+        ((fx< la lb) t)
+        ((fx> la lb) nil)
+        (t (fx<= (pit/mutantsite-id sa) (pit/mutantsite-id sb))))))
+
+  (def- merge-out-line ((a (pvec pit/MutantOutcome)) (b (pvec pit/MutantOutcome))
+                        (ia i64) (ib i64) (na i64) (nb i64)
+                        (acc (pvec pit/MutantOutcome))) -> (pvec pit/MutantOutcome)
+    (cond
+      ((fx>= ia na)
+       (if (fx>= ib nb)
+         acc
+         (merge-out-line a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib)))))
+      ((fx>= ib nb)
+       (merge-out-line a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      ((outcome-line-before? (pvec-ref a ia) (pvec-ref b ib))
+       (merge-out-line a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      (t
+       (merge-out-line a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib))))))
+
+  (def- msort-out-line ((xs (pvec pit/MutantOutcome)) (lo i64) (hi i64))
+    -> (pvec pit/MutantOutcome)
+    (let ((seg (fx- hi lo)))
+      (cond
+        ((fx<= seg 0) (pvec-empty))
+        ((fx= seg 1) (pvec-push (pvec-empty) (pvec-ref xs lo)))
+        (t
+         (let* ((mid (fx+ lo (fxshr seg 1)))
+                (l (msort-out-line xs lo mid))
+                (r (msort-out-line xs mid hi)))
+           (merge-out-line l r 0 0 (pvec-len l) (pvec-len r) (pvec-empty)))))))
+
+  (def- merge-out-fn ((a (pvec pit/MutantOutcome)) (b (pvec pit/MutantOutcome))
+                      (ia i64) (ib i64) (na i64) (nb i64)
+                      (acc (pvec pit/MutantOutcome))) -> (pvec pit/MutantOutcome)
+    (cond
+      ((fx>= ia na)
+       (if (fx>= ib nb)
+         acc
+         (merge-out-fn a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib)))))
+      ((fx>= ib nb)
+       (merge-out-fn a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      (t
+       (let ((fa (safe-fn-name (pit/mutantsite-fn-name (pit/mutantoutcome-site (pvec-ref a ia)))))
+             (fb (safe-fn-name (pit/mutantsite-fn-name (pit/mutantoutcome-site (pvec-ref b ib))))))
+         (if (or (equal fa fb) (str-lt-loop fa fb 0 (len fa) (len fb)))
+           (merge-out-fn a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia)))
+           (merge-out-fn a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib))))))))
+
+  (def- msort-out-fn ((xs (pvec pit/MutantOutcome)) (lo i64) (hi i64))
+    -> (pvec pit/MutantOutcome)
+    (let ((seg (fx- hi lo)))
+      (cond
+        ((fx<= seg 0) (pvec-empty))
+        ((fx= seg 1) (pvec-push (pvec-empty) (pvec-ref xs lo)))
+        (t
+         (let* ((mid (fx+ lo (fxshr seg 1)))
+                (l (msort-out-fn xs lo mid))
+                (r (msort-out-fn xs mid hi)))
+           (merge-out-fn l r 0 0 (pvec-len l) (pvec-len r) (pvec-empty)))))))
+
+  (def- fnagg-add ((ag HtmlFnAgg) (st i64)) -> HtmlFnAgg
+    (let ((tot (fx+ (htmlfnagg-total ag) 1))
+          (nm (htmlfnagg-fn-name ag))
+          (k (htmlfnagg-killed ag))
+          (tm (htmlfnagg-timeout ag))
+          (s (htmlfnagg-survived ag))
+          (nc (htmlfnagg-no-cov ag))
+          (uv (htmlfnagg-unviable ag))
+          (eq (htmlfnagg-equiv ag)))
+      (cond
+        ((fx= st (pit/PIT-STATUS-KILLED)) (make-htmlfnagg nm tot (fx+ k 1) tm s nc uv eq))
+        ((fx= st (pit/PIT-STATUS-TIMEOUT)) (make-htmlfnagg nm tot k (fx+ tm 1) s nc uv eq))
+        ((fx= st (pit/PIT-STATUS-SURVIVED)) (make-htmlfnagg nm tot k tm (fx+ s 1) nc uv eq))
+        ((fx= st (pit/PIT-STATUS-NO-COVERAGE)) (make-htmlfnagg nm tot k tm s (fx+ nc 1) uv eq))
+        ((fx= st (pit/PIT-STATUS-EQUIVALENT)) (make-htmlfnagg nm tot k tm s nc uv (fx+ eq 1)))
+        (t (make-htmlfnagg nm tot k tm s nc (fx+ uv 1) eq)))))
+
+  (def- group-fnagg-loop ((sorted (pvec pit/MutantOutcome)) (i i64) (n i64)
+                          (has-cur bool) (cur HtmlFnAgg) (acc (pvec HtmlFnAgg)))
+    -> (pvec HtmlFnAgg)
+    (if (fx>= i n)
+      (if has-cur (pvec-push acc cur) acc)
+      (let* ((mo (pvec-ref sorted i))
+             (fnm (safe-fn-name (pit/mutantsite-fn-name (pit/mutantoutcome-site mo))))
+             (st (pit/mutantoutcome-status mo)))
+        (cond
+          ((not has-cur)
+           (group-fnagg-loop sorted (fx+ i 1) n t
+                             (fnagg-add (make-htmlfnagg fnm 0 0 0 0 0 0 0) st) acc))
+          ((equal (htmlfnagg-fn-name cur) fnm)
+           (group-fnagg-loop sorted (fx+ i 1) n t (fnagg-add cur st) acc))
+          (t
+           (group-fnagg-loop sorted (fx+ i 1) n t
+                             (fnagg-add (make-htmlfnagg fnm 0 0 0 0 0 0 0) st)
+                             (pvec-push acc cur)))))))
+
+  (def- fnagg-before? ((a HtmlFnAgg) (b HtmlFnAgg)) -> bool
+    (let ((sa (htmlfnagg-survived a))
+          (sb (htmlfnagg-survived b)))
+      (cond
+        ((fx> sa sb) t)
+        ((fx< sa sb) nil)
+        (t (str-lt-loop (htmlfnagg-fn-name a) (htmlfnagg-fn-name b) 0
+                        (len (htmlfnagg-fn-name a)) (len (htmlfnagg-fn-name b)))))))
+
+  (def- merge-fnagg ((a (pvec HtmlFnAgg)) (b (pvec HtmlFnAgg)) (ia i64) (ib i64)
+                     (na i64) (nb i64) (acc (pvec HtmlFnAgg))) -> (pvec HtmlFnAgg)
+    (cond
+      ((fx>= ia na)
+       (if (fx>= ib nb)
+         acc
+         (merge-fnagg a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib)))))
+      ((fx>= ib nb)
+       (merge-fnagg a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      ((fnagg-before? (pvec-ref a ia) (pvec-ref b ib))
+       (merge-fnagg a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      (t
+       (merge-fnagg a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib))))))
+
+  (def- msort-fnagg ((xs (pvec HtmlFnAgg)) (lo i64) (hi i64)) -> (pvec HtmlFnAgg)
+    (let ((seg (fx- hi lo)))
+      (cond
+        ((fx<= seg 0) (pvec-empty))
+        ((fx= seg 1) (pvec-push (pvec-empty) (pvec-ref xs lo)))
+        (t
+         (let* ((mid (fx+ lo (fxshr seg 1)))
+                (l (msort-fnagg xs lo mid))
+                (r (msort-fnagg xs mid hi)))
+           (merge-fnagg l r 0 0 (pvec-len l) (pvec-len r) (pvec-empty)))))))
+
+  (def- count-no-cov-loop ((outs (pvec pit/MutantOutcome)) (i i64) (n i64) (acc i64)) -> i64
+    (if (fx>= i n)
+      acc
+      (let ((hit (if (fx= (pit/mutantoutcome-status (pvec-ref outs i))
+                          (pit/PIT-STATUS-NO-COVERAGE))
+                   1
+                   0)))
+        (count-no-cov-loop outs (fx+ i 1) n (fx+ acc hit)))))
+
+  (def- kind-stats-loop ((outs (pvec pit/MutantOutcome)) (kind i64) (i i64) (n i64)
+                         (tot i64) (k i64) (tm i64) (s i64) (nc i64) (uv i64) (eq i64))
+    -> (tuple i64 i64 i64 i64 i64 i64 i64)
+    (if (fx>= i n)
+      (vec tot k tm s nc uv eq)
+      (let* ((mo (pvec-ref outs i))
+             (ms (pit/mutantoutcome-site mo)))
+        (if (not (fx= (pit/mutantsite-kind ms) kind))
+          (kind-stats-loop outs kind (fx+ i 1) n tot k tm s nc uv eq)
+          (let ((st (pit/mutantoutcome-status mo)))
+            (cond
+              ((fx= st (pit/PIT-STATUS-KILLED))
+               (kind-stats-loop outs kind (fx+ i 1) n (fx+ tot 1) (fx+ k 1) tm s nc uv eq))
+              ((fx= st (pit/PIT-STATUS-TIMEOUT))
+               (kind-stats-loop outs kind (fx+ i 1) n (fx+ tot 1) k (fx+ tm 1) s nc uv eq))
+              ((fx= st (pit/PIT-STATUS-SURVIVED))
+               (kind-stats-loop outs kind (fx+ i 1) n (fx+ tot 1) k tm (fx+ s 1) nc uv eq))
+              ((fx= st (pit/PIT-STATUS-NO-COVERAGE))
+               (kind-stats-loop outs kind (fx+ i 1) n (fx+ tot 1) k tm s (fx+ nc 1) uv eq))
+              ((fx= st (pit/PIT-STATUS-EQUIVALENT))
+               (kind-stats-loop outs kind (fx+ i 1) n (fx+ tot 1) k tm s nc uv (fx+ eq 1)))
+              (t
+               (kind-stats-loop outs kind (fx+ i 1) n (fx+ tot 1) k tm s nc (fx+ uv 1) eq))))))))
+
+  ;; ------------------------------------------------------------------
+  ;; Inline CSS (Dark + Light Themes, Zero External URLs)
+  ;; ------------------------------------------------------------------
+  (def- push-css ((sb !strbuf)) -> !strbuf
+    (let* (((sb1 !strbuf)
+            (push-str sb
+                      (cat "<style>"
+                           ":root{"
+                           "--bg:#0b0f14;--bg2:#10161e;--card:#151c26;--card2:#1c2533;--bd:#273244;"
+                           "--fg:#e6edf3;--mut:#8b9bb0;--accent:#58a6ff;--accbg:rgba(88,166,255,.14);"
+                           "--ok:#3fb950;--okbg:rgba(63,185,80,.13);--okbd:rgba(63,185,80,.42);"
+                           "--bad:#f85149;--badbg:rgba(248,81,73,.15);--badbd:rgba(248,81,73,.48);"
+                           "--warn:#e3b341;--warnbg:rgba(227,179,65,.14);--warnbd:rgba(227,179,65,.46);"
+                           "--skip:#9198a1;--skipbg:rgba(145,152,161,.14);--codebg:#0d131b;"
+                           "--shadow:0 8px 24px rgba(0,0,0,.35)}"
+                           "[data-theme=\"light\"]{"
+                           "--bg:#f4f6f9;--bg2:#eef1f6;--card:#ffffff;--card2:#f6f8fa;--bd:#d0d7de;"
+                           "--fg:#1f2328;--mut:#59636e;--accent:#0969da;--accbg:rgba(9,105,218,.11);"
+                           "--ok:#1a7f37;--okbg:rgba(26,127,55,.10);--okbd:rgba(26,127,55,.35);"
+                           "--bad:#cf222e;--badbg:rgba(207,34,46,.10);--badbd:rgba(207,34,46,.38);"
+                           "--warn:#9a6700;--warnbg:rgba(154,103,0,.11);--warnbd:rgba(154,103,0,.38);"
+                           "--skip:#59636e;--skipbg:rgba(89,99,110,.10);--codebg:#f6f8fa;"
+                           "--shadow:0 8px 20px rgba(31,35,40,.08)}")))
+           ((sb2 !strbuf)
+            (push-str sb1
+                      (cat "*{box-sizing:border-box}"
+                           "html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);"
+                           "font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}"
+                           ".wrap{max-width:1440px;margin:0 auto;padding:20px 24px 48px}"
+                           ".hdr{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;"
+                           "padding:16px 20px;background:var(--card);border:1px solid var(--bd);border-radius:12px;"
+                           "box-shadow:var(--shadow);margin-bottom:16px}"
+                           ".brand{display:flex;align-items:center;gap:12px;min-width:0}"
+                           ".logo{width:34px;height:34px;flex:0 0 34px}"
+                           ".title-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}"
+                           "h1{margin:0;font-size:19px;font-weight:700;letter-spacing:-.01em}"
+                           ".ver{font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;"
+                           "background:var(--accbg);color:var(--accent);border:1px solid rgba(88,166,255,.35)}"
+                           ".sub{margin:3px 0 0;color:var(--mut);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;"
+                           "font-size:12px;word-break:break-all}"
+                           ".hdr-r{display:flex;align-items:center;gap:10px;flex-wrap:wrap}"
+                           ".score-pill{padding:5px 12px;border-radius:99px;font-weight:700;font-size:13px;"
+                           "border:1px solid transparent;white-space:nowrap}"
+                           ".score-pill.ok{background:var(--okbg);color:var(--ok);border-color:var(--okbd)}"
+                           ".score-pill.warn{background:var(--warnbg);color:var(--warn);border-color:var(--warnbd)}"
+                           ".score-pill.bad{background:var(--badbg);color:var(--bad);border-color:var(--badbd)}"
+                           ".btn{cursor:pointer;background:var(--card2);color:var(--fg);border:1px solid var(--bd);"
+                           "border-radius:8px;padding:6px 11px;font:600 12px/1.2 inherit;transition:.12s}"
+                           ".btn:hover{border-color:var(--accent);color:var(--accent)}"
+                           ".kpis{display:grid;grid-template-columns:minmax(185px,1.4fr) repeat(auto-fit,minmax(125px,1fr));"
+                           "gap:10px;margin-bottom:16px}"
+                           ".kpi{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px 14px;"
+                           "display:flex;flex-direction:column;justify-content:space-between;min-width:0}"
+                           ".kpi-score{flex-direction:row;align-items:center;gap:12px}"
+                           ".donut{width:62px;height:62px;flex:0 0 62px}"
+                           ".donut text{font:700 8.5px/1 system-ui,sans-serif;fill:var(--fg)}"
+                           ".kpi .l{font-size:11px;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}"
+                           ".kpi .v{font-size:20px;font-weight:700;margin-top:4px;line-height:1.15}"
+                           ".kpi .s{font-size:11px;color:var(--mut);margin-top:4px;word-break:break-word}"
+                           ".ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.mut{color:var(--mut)}.acc{color:var(--accent)}")))
+           ((sb3 !strbuf)
+            (push-str sb2
+                      (cat ".grid2{display:grid;grid-template-columns:minmax(360px,1.05fr) minmax(360px,1.15fr);"
+                           "gap:14px;margin-bottom:16px}"
+                           "@media(max-width:980px){.grid2{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}}"
+                           ".panel{background:var(--card);border:1px solid var(--bd);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}"
+                           ".panel-h{display:flex;align-items:center;justify-content:space-between;gap:8px;"
+                           "padding:10px 14px;border-bottom:1px solid var(--bd);background:var(--card2)}"
+                           ".panel-h h2{margin:0;font-size:13px;font-weight:700;letter-spacing:.01em}"
+                           ".panel-h .hint{font-size:11px;color:var(--mut)}"
+                           ".fam-list{padding:8px 10px;display:flex;flex-direction:column;gap:3px}"
+                           ".fam-row{display:grid;grid-template-columns:108px 1fr 44px 56px;align-items:center;gap:8px;"
+                           "width:100%;background:transparent;border:1px solid transparent;border-radius:6px;"
+                           "padding:4px 7px;color:var(--fg);cursor:pointer;text-align:left;font:12px/1.2 inherit}"
+                           ".fam-row:hover{background:var(--card2);border-color:var(--bd)}"
+                           ".fam-row.active{background:var(--accbg);border-color:var(--accent)}"
+                           ".fam-row.zero{opacity:.48}"
+                           ".fam-nm{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;"
+                           "overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
+                           ".fam-svg{width:100%;height:12px;display:block;border-radius:3px;overflow:hidden}"
+                           ".fam-cnt{text-align:right;font-variant-numeric:tabular-nums;color:var(--mut);font-size:11.5px}"
+                           ".fam-pct{text-align:right;font-variant-numeric:tabular-nums;font-weight:700;font-size:11.5px}"
+                           ".fam-legend{display:flex;gap:12px;flex-wrap:wrap;padding:6px 14px 10px;font-size:11px;color:var(--mut)}"
+                           ".lg{display:inline-flex;align-items:center;gap:5px}.sw{width:9px;height:9px;border-radius:2px;display:inline-block}"
+                           ".tbl-wrap{overflow:auto;max-height:430px}"
+                           "table.fn-tbl{width:100%;border-collapse:collapse;font-size:12.5px}"
+                           ".fn-tbl th,.fn-tbl td{padding:7px 10px;border-bottom:1px solid var(--bd);text-align:right;white-space:nowrap}"
+                           ".fn-tbl th:first-child,.fn-tbl td:first-child{text-align:left;max-width:220px;overflow:hidden;text-overflow:ellipsis}"
+                           ".fn-tbl th{position:sticky;top:0;background:var(--card2);color:var(--mut);font-weight:700;"
+                           "cursor:pointer;user-select:none;z-index:1;font-size:11.5px}"
+                           ".fn-tbl th:hover{color:var(--accent)}"
+                           ".fn-tbl tbody tr{cursor:pointer}.fn-tbl tbody tr:hover{background:var(--card2)}"
+                           ".fn-tbl code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}"
+                           ".sort-ind{margin-left:3px;font-size:9px;opacity:.7}")))
+           ((sb4 !strbuf)
+            (push-str sb3
+                      (cat ".toolbar{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;align-items:center;"
+                           "gap:8px;padding:10px 12px;background:var(--card);border:1px solid var(--bd);"
+                           "border-radius:10px;margin-bottom:12px;box-shadow:var(--shadow)}"
+                           ".chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}"
+                           ".chip{cursor:pointer;background:var(--bg2);color:var(--fg);border:1px solid var(--bd);"
+                           "border-radius:99px;padding:4px 10px;font:600 12px/1.2 inherit;display:inline-flex;align-items:center;gap:5px}"
+                           ".chip:hover{border-color:var(--accent)}"
+                           ".chip.active{background:var(--accent);border-color:var(--accent);color:#fff}"
+                           ".chip .cn{opacity:.78;font-variant-numeric:tabular-nums;font-size:11px}"
+                           ".chip-fam{background:var(--accbg);border-color:var(--accent);color:var(--accent)}"
+                           ".chip-fam.hidden{display:none}"
+                           ".search{flex:1 1 200px;min-width:170px;background:var(--codebg);color:var(--fg);"
+                           "border:1px solid var(--bd);border-radius:8px;padding:6px 10px;font:12.5px/1.2 inherit}"
+                           ".search:focus{outline:none;border-color:var(--accent)}"
+                           ".tb-meta{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--mut);margin-left:auto;flex-wrap:wrap}"
+                           ".kbd{display:inline-block;padding:1px 5px;border:1px solid var(--bd);border-radius:4px;"
+                           "background:var(--bg2);font:600 10.5px/1.2 ui-monospace,monospace;color:var(--fg)}"
+                           ".src-wrap{overflow-x:auto}"
+                           "table.src{width:100%;border-collapse:collapse;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.2px}"
+                           ".src td{padding:2px 8px;border-bottom:none;vertical-align:top}"
+                           ".src tr.ln-row{transition:background .12s}"
+                           ".src tr.ln-mut{cursor:pointer}"
+                           ".src tr.ln-mut:hover td{filter:brightness(1.09)}"
+                           ".lno{width:54px;text-align:right;color:var(--mut);user-select:none;border-right:1px solid var(--bd);white-space:nowrap}"
+                           ".code-cell{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}"
+                           ".code-txt{margin:0;white-space:pre-wrap;word-break:break-word;flex:1 1 auto;min-width:0}"
+                           ".ln-tags{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;flex:0 0 auto;padding-top:1px}"
+                           ".ln-kill{background:var(--okbg)}.ln-surv{background:var(--badbg)}"
+                           ".ln-nocov{background:var(--warnbg)}.ln-none .code-txt{color:var(--mut)}"
+                           ".ln-skip{background:var(--skipbg)}"
+                           ".ln-dim{opacity:.24}.ln-hide{display:none}"
+                           ".ln-flash td{box-shadow:inset 0 0 0 2px var(--accent)}"
+                           ".ln-open td{box-shadow:inset 0 1px 0 var(--accent)}"
+                           ".tag{display:inline-block;padding:1px 6px;border-radius:99px;font:700 10.5px/1.35 system-ui,sans-serif;white-space:nowrap}"
+                           ".tag.ok{background:var(--okbg);color:var(--ok);border:1px solid var(--okbd)}"
+                           ".tag.bad{background:var(--badbg);color:var(--bad);border:1px solid var(--badbd)}"
+                           ".tag.warn{background:var(--warnbg);color:var(--warn);border:1px solid var(--warnbd)}"
+                           ".tag.skip{background:var(--skipbg);color:var(--skip);border:1px solid var(--bd)}"
+                           ".tag.acc{background:var(--accbg);color:var(--accent);border:1px solid rgba(88,166,255,.38)}")))
+           ((sb5 !strbuf)
+            (push-str sb4
+                      (cat ".drawer-row td{padding:0;border-top:1px solid var(--accent);border-bottom:1px solid var(--accent);background:var(--bg2)}"
+                           ".drawer{padding:12px 16px 14px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}"
+                           ".drawer-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}"
+                           ".drawer-t{font-weight:700;font-size:13px}"
+                           ".m-card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:10px 12px;margin-bottom:8px}"
+                           ".m-card:last-child{margin-bottom:0}"
+                           ".m-card.dim{opacity:.55}"
+                           ".m-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;font-size:12px}"
+                           ".diff-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}"
+                           "@media(max-width:720px){.diff-grid{grid-template-columns:1fr}}"
+                           ".diff-box{border-radius:6px;padding:7px 9px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;"
+                           "font-size:12px;overflow-x:auto;border:1px solid var(--bd)}"
+                           ".diff-orig{background:var(--badbg);border-color:var(--badbd)}"
+                           ".diff-repl{background:var(--okbg);border-color:var(--okbd)}"
+                           ".diff-lbl{font:700 10px/1.2 system-ui,sans-serif;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px;opacity:.85}"
+                           ".diff-ctx{background:var(--codebg);border:1px solid var(--bd);border-radius:6px;padding:6px 9px;"
+                           "font:11.5px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--mut);"
+                           "margin-bottom:8px;overflow-x:auto;white-space:pre-wrap;word-break:break-word}"
+                           ".m-meta{display:flex;flex-direction:column;gap:6px;font-size:12px}"
+                           ".m-kv{display:flex;flex-wrap:wrap;align-items:center;gap:6px}"
+                           ".m-k{color:var(--mut);font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.03em;min-width:96px}"
+                           ".repro-code{background:var(--codebg);border:1px solid var(--bd);border-radius:5px;padding:3px 7px;"
+                           "font:11.5px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all}"
+                           ".assert-tip{background:var(--accbg);border-left:3px solid var(--accent);border-radius:0 6px 6px 0;"
+                           "padding:6px 9px;font-size:12px;color:var(--fg)}"
+                           ".empty-msg{padding:18px;text-align:center;color:var(--mut);font-size:12.5px}"
+                           ".foot{margin-top:16px;text-align:center;color:var(--mut);font-size:11px}"
+                           "</style>"))))
+      sb5))
+
+  ;; ------------------------------------------------------------------
+  ;; Inline SVG Donut & 15-Family Stacked Horizontal Bar Chart
+  ;; ------------------------------------------------------------------
+  (def- push-donut-svg ((sb !strbuf) (score-bps i64) (tier str)) -> !strbuf
+    (let* ((bps (clamp-bps score-bps))
+           (dash (fmt-bps bps))
+           (gap (fmt-bps (fx- 10000 bps)))
+           (pct-lbl (cat (fmt-bps bps) "%"))
+           (stroke-col (cond
+                         ((equal tier "ok") "var(--ok)")
+                         ((equal tier "warn") "var(--warn)")
+                         (t "var(--bad)"))))
+      (push-str sb
+                (cat "<svg class=\"donut\" viewBox=\"0 0 42 42\" aria-label=\"Mutation score "
+                     pct-lbl "\">"
+                     "<circle cx=\"21\" cy=\"21\" r=\"15.9155\" fill=\"transparent\" "
+                     "stroke=\"var(--bd)\" stroke-width=\"4.4\"/>"
+                     (if (fx> bps 0)
+                       (cat "<circle cx=\"21\" cy=\"21\" r=\"15.9155\" fill=\"transparent\" "
+                            "stroke=\"" stroke-col "\" stroke-width=\"4.4\" stroke-linecap=\"round\" "
+                            "stroke-dasharray=\"" dash " " gap "\" stroke-dashoffset=\"25\"/>")
+                       "")
+                     "<text x=\"21\" y=\"24\" text-anchor=\"middle\">"
+                     (number-to-string (fx/ bps 100)) "%</text></svg>"))))
+
+  (def- push-fam-bar-row ((sb !strbuf) (outs (pvec pit/MutantOutcome)) (kind i64)) -> !strbuf
+    (let* ((st (kind-stats-loop outs kind 0 (pvec-len outs) 0 0 0 0 0 0 0))
+           (tot (at st 0))
+           (k (at st 1))
+           (tm (at st 2))
+           (s (at st 3))
+           (nc (at st 4))
+           (uv (at st 5))
+           (eq (at st 6))
+           (caught (fx+ k tm))
+           (skip (fx+ uv eq))
+           (kname (pit/pit-kind-name kind))
+           (score-bps (calc-score-bps tot caught (fx+ s nc)))
+           (score-s (cond
+                      ((fx<= tot 0) "&mdash;")
+                      ((fx<= (fx+ caught (fx+ s nc)) 0) "0.0%")
+                      (t (cat (number-to-string (fx/ score-bps 100)) "."
+                              (number-to-string (fx/ (fxmod score-bps 100) 10)) "%"))))
+           (score-cls (if (fx<= tot 0) "mut" (score-tier score-bps)))
+           (w-k (if (fx<= tot 0) 0 (fx/ (fx* caught 10000) tot)))
+           (w-s (if (fx<= tot 0) 0 (fx/ (fx* s 10000) tot)))
+           (w-nc (if (fx<= tot 0) 0 (fx/ (fx* nc 10000) tot)))
+           (w-sk (if (fx<= tot 0) 0 (fx- 10000 (fx+ w-k (fx+ w-s w-nc)))))
+           (x-s (fmt-bps w-k))
+           (x-nc (fmt-bps (fx+ w-k w-s)))
+           (x-sk (fmt-bps (fx+ w-k (fx+ w-s w-nc))))
+           (zero-cls (if (fx<= tot 0) " zero" ""))
+           (row (cat "<button type=\"button\" class=\"fam-row" zero-cls
+                     "\" data-kind=\"" kname "\" aria-pressed=\"false\" "
+                     "title=\"Filter by " kname " (" (number-to-string tot) " mutants)\">"
+                     "<span class=\"fam-nm\">" kname "</span>"
+                     "<svg class=\"fam-svg\" viewBox=\"0 0 100 10\" preserveAspectRatio=\"none\" aria-hidden=\"true\">"
+                     "<rect x=\"0\" y=\"0\" width=\"100\" height=\"10\" fill=\"var(--bg2)\"/>"
+                     (if (fx> w-k 0)
+                       (cat "<rect x=\"0\" y=\"0\" width=\"" (fmt-bps w-k) "\" height=\"10\" fill=\"var(--ok)\"/>")
+                       "")
+                     (if (fx> w-s 0)
+                       (cat "<rect x=\"" x-s "\" y=\"0\" width=\"" (fmt-bps w-s) "\" height=\"10\" fill=\"var(--bad)\"/>")
+                       "")
+                     (if (fx> w-nc 0)
+                       (cat "<rect x=\"" x-nc "\" y=\"0\" width=\"" (fmt-bps w-nc) "\" height=\"10\" fill=\"var(--warn)\"/>")
+                       "")
+                     (if (and (fx> skip 0) (fx> w-sk 0))
+                       (cat "<rect x=\"" x-sk "\" y=\"0\" width=\"" (fmt-bps w-sk) "\" height=\"10\" fill=\"var(--skip)\"/>")
+                       "")
+                     "</svg>"
+                     "<span class=\"fam-cnt\">" (number-to-string tot) "</span>"
+                     "<span class=\"fam-pct " score-cls "\">" score-s "</span></button>")))
+      (push-str sb row)))
+
+  (def- push-all-fam-rows ((sb !strbuf) (outs (pvec pit/MutantOutcome)) (k i64)) -> !strbuf
+    (if (fx> k 15)
+      sb
+      (push-all-fam-rows (push-fam-bar-row sb outs k) outs (fx+ k 1))))
+
+  ;; ------------------------------------------------------------------
+  ;; Pre-Rendered Per-Function Table Rows (Sortable + Jump-to-Line)
+  ;; ------------------------------------------------------------------
+  (def- push-fn-rows-loop ((sb !strbuf) (ags (pvec HtmlFnAgg)) (i i64) (n i64)) -> !strbuf
+    (if (fx>= i n)
+      sb
+      (let* ((ag (pvec-ref ags i))
+             (nm (htmlfnagg-fn-name ag))
+             (tot (htmlfnagg-total ag))
+             (caught (fx+ (htmlfnagg-killed ag) (htmlfnagg-timeout ag)))
+             (s (htmlfnagg-survived ag))
+             (nc (htmlfnagg-no-cov ag))
+             (bps (calc-score-bps tot caught (fx+ s nc)))
+             (tcls (if (fx<= tot 0) "mut" (score-tier bps)))
+             (esc-nm (html-esc nm))
+             (row (cat "<tr data-fn=\"" esc-nm "\" tabindex=\"0\">"
+                       "<td title=\"" esc-nm "\"><code>" esc-nm "</code></td>"
+                       "<td>" (number-to-string tot) "</td>"
+                       "<td class=\"ok\">" (number-to-string caught) "</td>"
+                       "<td class=\"" (if (fx> s 0) "bad" "mut") "\">" (number-to-string s) "</td>"
+                       "<td class=\"" (if (fx> nc 0) "warn" "mut") "\">" (number-to-string nc) "</td>"
+                       "<td class=\"" tcls "\"><b>" (fmt-bps bps) "%</b></td></tr>")))
+        (push-fn-rows-loop (push-str sb row) ags (fx+ i 1) n))))
+
+  ;; ------------------------------------------------------------------
+  ;; Annotated Source Lines (Single O(L + M) Pass)
+  ;; ------------------------------------------------------------------
+  (def- skip-outcomes-before ((outs (pvec pit/MutantOutcome)) (oi i64) (on i64) (ln i64)) -> i64
+    (if (or (fx>= oi on)
+            (fx>= (pit/mutantsite-line (pit/mutantoutcome-site (pvec-ref outs oi))) ln))
+      oi
+      (skip-outcomes-before outs (fx+ oi 1) on ln)))
+
+  ;; Scans sorted outcomes on line `ln`: returns (next-oi caught surv nocov skip).
+  (def- scan-line-counts ((outs (pvec pit/MutantOutcome)) (oi i64) (on i64) (ln i64)
+                          (caught i64) (surv i64) (nocov i64) (skip i64))
+    -> (tuple i64 i64 i64 i64 i64)
+    (if (or (fx>= oi on)
+            (not (fx= (pit/mutantsite-line (pit/mutantoutcome-site (pvec-ref outs oi))) ln)))
+      (vec oi caught surv nocov skip)
+      (let ((st (pit/mutantoutcome-status (pvec-ref outs oi))))
+        (cond
+          ((fx= st (pit/PIT-STATUS-SURVIVED))
+           (scan-line-counts outs (fx+ oi 1) on ln caught (fx+ surv 1) nocov skip))
+          ((fx= st (pit/PIT-STATUS-NO-COVERAGE))
+           (scan-line-counts outs (fx+ oi 1) on ln caught surv (fx+ nocov 1) skip))
+          ((or (fx= st (pit/PIT-STATUS-KILLED)) (fx= st (pit/PIT-STATUS-TIMEOUT)))
+           (scan-line-counts outs (fx+ oi 1) on ln (fx+ caught 1) surv nocov skip))
+          (t
+           (scan-line-counts outs (fx+ oi 1) on ln caught surv nocov (fx+ skip 1)))))))
+
+  (def- push-src-lines-loop ((sb !strbuf) (src str) (i i64) (n i64) (ln i64)
+                             (outs (pvec pit/MutantOutcome)) (oi i64) (on i64)) -> !strbuf
+    (if (fx>= i n)
+      sb
+      (let* ((nl (find-byte-in src 10 i n))
+             (en (if (fx< nl 0) n nl))
+             (clean-en (if (and (fx> en i) (fx= (byte src (fx- en 1)) 13)) (fx- en 1) en))
+             (next-i (if (fx< nl 0) n (fx+ nl 1)))
+             (oi0 (skip-outcomes-before outs oi on ln))
+             (lr (scan-line-counts outs oi0 on ln 0 0 0 0))
+             (oi1 (at lr 0))
+             (caught (at lr 1))
+             (surv (at lr 2))
+             (nocov (at lr 3))
+             (skip (at lr 4))
+             (total (fx+ (fx+ caught surv) (fx+ nocov skip)))
+             (cls (cond
+                    ((fx> surv 0) "ln-row ln-mut ln-surv")
+                    ((fx> nocov 0) "ln-row ln-mut ln-nocov")
+                    ((fx> caught 0) "ln-row ln-mut ln-kill")
+                    ((fx> skip 0) "ln-row ln-mut ln-skip")
+                    (t "ln-row ln-none")))
+             (tags (cat (if (fx> surv 0)
+                          (cat "<span class=\"tag bad\">" (number-to-string surv) " surv</span>")
+                          "")
+                        (if (fx> nocov 0)
+                          (cat "<span class=\"tag warn\">" (number-to-string nocov) " nocov</span>")
+                          "")
+                        (if (fx> caught 0)
+                          (cat "<span class=\"tag ok\">" (number-to-string caught) " killed</span>")
+                          "")
+                        (if (and (fx> skip 0) (fx= surv 0) (fx= nocov 0) (fx= caught 0))
+                          (cat "<span class=\"tag skip\">" (number-to-string skip) " skipped</span>")
+                          "")))
+             (ln-s (number-to-string ln))
+             (tab-attr (if (fx> total 0) " tabindex=\"0\"" ""))
+             (row (cat "<tr id=\"L" ln-s "\" class=\"" cls "\" data-line=\"" ln-s "\"" tab-attr ">"
+                       "<td class=\"lno\">" ln-s "</td>"
+                       "<td><div class=\"code-cell\"><pre class=\"code-txt\">"
+                       (html-esc-slice src i clean-en)
+                       "</pre><div class=\"ln-tags\">" tags "</div></div></td></tr>\n"))
+             ((sb1 !strbuf) (push-str sb row)))
+        (push-src-lines-loop sb1 src next-i n (fx+ ln 1) outs oi1 on))))
+
+  ;; ------------------------------------------------------------------
+  ;; Embedded Safe JSON Payload (<script type="application/json">)
+  ;; ------------------------------------------------------------------
+  (def- push-mutant-sjson ((sb !strbuf) (src str) (cov (pvec pit/PitCovEntry))
+                           (mo pit/MutantOutcome)) -> !strbuf
+    (let* ((ms (pit/mutantoutcome-site mo))
+           (st (pit/mutantoutcome-status mo))
+           (kname (pit/pit-kind-name (pit/mutantsite-kind ms)))
+           (sname (pit/pit-status-name st))
+           (fnm (safe-fn-name (pit/mutantsite-fn-name ms)))
+           (sline (pit/pit-extract-source-line src (pit/mutantsite-start ms) 240))
+           (rh (repro-hint-for ms))
+           (sassert (pit/pit-suggest-assert ms))
+           (eqr (pit/pit-equivalent-reason src ms))
+           (tests (pit/pit-select-tests-for-mutant cov ms))
+           ((sb1 !strbuf) (push-str sb "{\"id\":"))
+           ((sb2 !strbuf) (push-i64 sb1 (pit/mutantsite-id ms)))
+           ((sb3 !strbuf) (push-str sb2 ",\"k\":"))
+           ((sb4 !strbuf) (push-script-json-quoted sb3 kname))
+           ((sb5 !strbuf) (push-str sb4 ",\"s\":"))
+           ((sb6 !strbuf) (push-script-json-quoted sb5 sname))
+           ((sb7 !strbuf) (push-str sb6 ",\"l\":"))
+           ((sb8 !strbuf) (push-i64 sb7 (pit/mutantsite-line ms)))
+           ((sb9 !strbuf) (push-str sb8 ",\"c\":"))
+           ((sb10 !strbuf) (push-i64 sb9 (pit/mutantsite-col ms)))
+           ((sb11 !strbuf) (push-str sb10 ",\"ms\":"))
+           ((sb12 !strbuf) (push-i64 sb11 (pit/mutantoutcome-elapsed-ms mo)))
+           ((sb13 !strbuf) (push-str sb12 ",\"fn\":"))
+           ((sb14 !strbuf) (push-script-json-quoted sb13 fnm))
+           ((sb15 !strbuf) (push-str sb14 ",\"o\":"))
+           ((sb16 !strbuf) (push-script-json-quoted sb15 (pit/mutantsite-orig ms)))
+           ((sb17 !strbuf) (push-str sb16 ",\"r\":"))
+           ((sb18 !strbuf) (push-script-json-quoted sb17 (pit/mutantsite-repl ms)))
+           ((sb19 !strbuf) (push-str sb18 ",\"src\":"))
+           ((sb20 !strbuf) (push-script-json-quoted sb19 sline))
+           ((sb21 !strbuf) (push-str sb20 ",\"h\":"))
+           ((sb22 !strbuf) (push-script-json-quoted sb21 rh))
+           ((sb23 !strbuf) (push-str sb22 ",\"a\":"))
+           ((sb24 !strbuf) (push-script-json-quoted sb23 sassert))
+           ((sb25 !strbuf) (push-str sb24 ",\"eq\":"))
+           ((sb26 !strbuf) (push-script-json-quoted sb25 eqr))
+           ((sb27 !strbuf) (push-str sb26 ",\"t\":["))
+           ((sb28 !strbuf) (push-str-arr-sjson sb27 tests 0 (pvec-len tests))))
+      (strbuf-push-byte! sb28 125)))
+
+  (def- push-mutants-sjson-loop ((sb !strbuf) (src str) (cov (pvec pit/PitCovEntry))
+                                 (outs (pvec pit/MutantOutcome)) (i i64) (n i64)) -> !strbuf
+    (if (fx>= i n)
+      sb
+      (let* (((sb1 !strbuf) (if (fx> i 0) (strbuf-push-byte! sb 44) sb))
+             ((sb2 !strbuf) (push-mutant-sjson sb1 src cov (pvec-ref outs i))))
+        (push-mutants-sjson-loop sb2 src cov outs (fx+ i 1) n))))
+
+  ;; ------------------------------------------------------------------
+  ;; Inline Vanilla JS (Zero innerHTML, Zero eval, Zero External URLs)
+  ;; ------------------------------------------------------------------
+  (def- push-js ((sb !strbuf)) -> !strbuf
+    (let* (((sb1 !strbuf)
+            (push-str sb
+                      (cat "<script>(function(){\"use strict\";"
+                           "var root=document.documentElement;"
+                           "var tBtn=document.getElementById(\"theme-btn\");"
+                           "function setTheme(t){"
+                           "root.setAttribute(\"data-theme\",t);"
+                           "if(tBtn){tBtn.textContent=t===\"light\"?\"Dark\":\"Light\";"
+                           "tBtn.setAttribute(\"aria-label\",\"Switch to \"+(t===\"light\"?\"dark\":\"light\")+\" theme\");}"
+                           "try{localStorage.setItem(\"alien-pit-theme\",t);}catch(e){}}"
+                           "var saved=\"dark\";"
+                           "try{var s=localStorage.getItem(\"alien-pit-theme\");if(s===\"light\"||s===\"dark\")saved=s;}catch(e){}"
+                           "setTheme(saved);"
+                           "if(tBtn){tBtn.addEventListener(\"click\",function(){"
+                           "setTheme(root.getAttribute(\"data-theme\")===\"light\"?\"dark\":\"light\");});}"
+                           "var dataEl=document.getElementById(\"pit-data\");"
+                           "var payload={mutants:[]};"
+                           "try{if(dataEl)payload=JSON.parse(dataEl.textContent||\"{}\");}catch(e){payload={mutants:[]};}"
+                           "var mutants=Array.isArray(payload.mutants)?payload.mutants:[];"
+                           "var byLine=Object.create(null);var fnFirst=Object.create(null);"
+                           "var i,m,ln;"
+                           "for(i=0;i<mutants.length;i++){m=mutants[i];ln=String(m.l);"
+                           "if(!byLine[ln])byLine[ln]=[];byLine[ln].push(m);"
+                           "if(fnFirst[m.fn]===undefined||m.l<fnFirst[m.fn])fnFirst[m.fn]=m.l;}"
+                           "var st={status:\"ALL\",kind:\"\",q:\"\",compact:false,sortCol:\"surv\",sortDir:-1,openLine:null,navIdx:-1};")))
+           ((sb2 !strbuf)
+            (push-str sb1
+                      (cat "function el(tag,cls,txt){var n=document.createElement(tag);"
+                           "if(cls)n.className=cls;if(txt!==undefined&&txt!==null)n.textContent=String(txt);return n;}"
+                           "function statusCls(s){if(s===\"KILLED\"||s===\"TIMEOUT\")return\"ok\";"
+                           "if(s===\"SURVIVED\")return\"bad\";if(s===\"NO_COVERAGE\")return\"warn\";return\"skip\";}"
+                           "function matches(m){"
+                           "if(st.status!==\"ALL\"&&m.s!==st.status)return false;"
+                           "if(st.kind&&m.k!==st.kind)return false;"
+                           "if(st.q){var q=st.q;var hay=(m.fn+\" \"+m.o+\" \"+m.r+\" \"+m.k+\" \"+m.s+\" \"+m.l).toLowerCase();"
+                           "if(hay.indexOf(q)<0)return false;}return true;}"
+                           "function copyText(txt,btn){"
+                           "function ok(){var old=btn.textContent;btn.textContent=\"Copied!\";"
+                           "setTimeout(function(){btn.textContent=old;},1200);}"
+                           "try{if(navigator.clipboard&&navigator.clipboard.writeText){"
+                           "navigator.clipboard.writeText(txt).then(ok,function(){fallback();});return;}}catch(e){}"
+                           "function fallback(){try{var ta=el(\"textarea\");ta.value=txt;"
+                           "ta.style.position=\"fixed\";ta.style.opacity=\"0\";document.body.appendChild(ta);"
+                           "ta.select();document.execCommand(\"copy\");document.body.removeChild(ta);ok();}catch(e){btn.textContent=\"Copy failed\";}}"
+                           "fallback();}")))
+           ((sb3 !strbuf)
+            (push-str sb2
+                      (cat "var searchEl=document.getElementById(\"search-in\");"
+                           "var matchEl=document.getElementById(\"match-cnt\");"
+                           "var famChip=document.getElementById(\"fam-chip\");"
+                           "var compactBtn=document.getElementById(\"compact-btn\");"
+                           "var chips=document.querySelectorAll(\".chip[data-status]\");"
+                           "var famBtns=document.querySelectorAll(\".fam-row[data-kind]\");"
+                           "var srcRows=document.querySelectorAll(\"tr.ln-row\");"
+                           "var fnBody=document.getElementById(\"fn-tbody\");"
+                           "var fnThs=document.querySelectorAll(\".fn-tbl th[data-sort]\");"
+                           "var drawerEl=null;"
+                           "function closeDrawer(){if(drawerEl&&drawerEl.parentNode)drawerEl.parentNode.removeChild(drawerEl);"
+                           "drawerEl=null;if(st.openLine!==null){var pr=document.getElementById(\"L\"+st.openLine);"
+                           "if(pr)pr.classList.remove(\"ln-open\");st.openLine=null;}}"
+                           "function openDrawer(lineNum){"
+                           "var tr=document.getElementById(\"L\"+lineNum);if(!tr)return;"
+                           "var list=byLine[String(lineNum)];if(!list||!list.length)return;"
+                           "if(st.openLine===lineNum){closeDrawer();return;}"
+                           "closeDrawer();st.openLine=lineNum;tr.classList.add(\"ln-open\");"
+                           "var dtr=el(\"tr\",\"drawer-row\");var dtd=el(\"td\");dtd.colSpan=2;"
+                           "var box=el(\"div\",\"drawer\");"
+                           "var hd=el(\"div\",\"drawer-h\");"
+                           "hd.appendChild(el(\"div\",\"drawer-t\",\"Line \"+lineNum+\" \\u2014 \"+list.length+\" mutant\"+(list.length===1?\"\":\"s\")));"
+                           "var cb=el(\"button\",\"btn\",\"Close (Esc)\");cb.type=\"button\";"
+                           "cb.addEventListener(\"click\",function(ev){ev.stopPropagation();closeDrawer();});"
+                           "hd.appendChild(cb);box.appendChild(hd);"
+                           "for(var j=0;j<list.length;j++){"
+                           "var mu=list[j];var okm=matches(mu);"
+                           "var card=el(\"div\",\"m-card\"+(okm?\"\":\" dim\"));"
+                           "var top=el(\"div\",\"m-top\");"
+                           "top.appendChild(el(\"span\",\"tag \"+statusCls(mu.s),mu.s));"
+                           "top.appendChild(el(\"span\",\"tag acc\",mu.k));"
+                           "top.appendChild(el(\"strong\",\"\",\"#\"+mu.id));"
+                           "top.appendChild(el(\"span\",\"mut\",mu.fn+\" @ L\"+mu.l+\":\"+mu.c+\" (\"+mu.ms+\" ms)\"));"
+                           "if(mu.eq)top.appendChild(el(\"span\",\"tag skip\",\"equiv: \"+mu.eq));"
+                           "card.appendChild(top);"
+                           "var dg=el(\"div\",\"diff-grid\");"
+                           "var bo=el(\"div\",\"diff-box diff-orig\");"
+                           "bo.appendChild(el(\"div\",\"diff-lbl\",\"\\u2212 Original\"));"
+                           "bo.appendChild(el(\"code\",\"\",mu.o));"
+                           "var br=el(\"div\",\"diff-box diff-repl\");"
+                           "br.appendChild(el(\"div\",\"diff-lbl\",\"+ Mutated\"));"
+                           "br.appendChild(el(\"code\",\"\",mu.r));"
+                           "dg.appendChild(bo);dg.appendChild(br);card.appendChild(dg);"
+                           "if(mu.src)card.appendChild(el(\"div\",\"diff-ctx\",mu.src));"
+                           "var meta=el(\"div\",\"m-meta\");"
+                           "var tk=el(\"div\",\"m-kv\");tk.appendChild(el(\"span\",\"m-k\",\"Covering Tests\"));"
+                           "if(mu.t&&mu.t.length){for(var k=0;k<mu.t.length;k++)tk.appendChild(el(\"span\",\"tag ok\",mu.t[k]));}"
+                           "else tk.appendChild(el(\"span\",\"tag warn\",\"None (uncovered)\"));"
+                           "meta.appendChild(tk);"
+                           "var rk=el(\"div\",\"m-kv\");rk.appendChild(el(\"span\",\"m-k\",\"Repro Hint\"));"
+                           "rk.appendChild(el(\"code\",\"repro-code\",mu.h));"
+                           "var cpy=el(\"button\",\"btn\",\"Copy\");cpy.type=\"button\";"
+                           "(function(txt,b){b.addEventListener(\"click\",function(ev){ev.stopPropagation();copyText(txt,b);});})(mu.h,cpy);"
+                           "rk.appendChild(cpy);meta.appendChild(rk);"
+                           "var ak=el(\"div\",\"m-kv\");ak.appendChild(el(\"span\",\"m-k\",\"Suggested Assert\"));"
+                           "ak.appendChild(el(\"div\",\"assert-tip\",mu.a));"
+                           "meta.appendChild(ak);card.appendChild(meta);box.appendChild(card);}"
+                           "dtd.appendChild(box);dtr.appendChild(dtd);"
+                           "if(tr.nextSibling)tr.parentNode.insertBefore(dtr,tr.nextSibling);else tr.parentNode.appendChild(dtr);"
+                           "drawerEl=dtr;}")))
+           ((sb4 !strbuf)
+            (push-str sb3
+                      (cat "function flashLine(lineNum){var tr=document.getElementById(\"L\"+lineNum);if(!tr)return;"
+                           "tr.classList.remove(\"ln-hide\");tr.scrollIntoView({behavior:\"smooth\",block:\"center\"});"
+                           "tr.classList.remove(\"ln-flash\");void tr.offsetWidth;tr.classList.add(\"ln-flash\");"
+                           "setTimeout(function(){tr.classList.remove(\"ln-flash\");},1600);}"
+                           "function renderFnTable(){"
+                           "if(!fnBody)return;var map=Object.create(null);var rows=[];"
+                           "var hasFilter=(st.status!==\"ALL\"||st.kind!==\"\"||st.q!==\"\");"
+                           "for(var idx=0;idx<mutants.length;idx++){var mu=mutants[idx];"
+                           "if(hasFilter&&!matches(mu))continue;"
+                           "var a=map[mu.fn];if(!a){a={fn:mu.fn,tot:0,kill:0,surv:0,nc:0,score:10000};map[mu.fn]=a;rows.push(a);}"
+                           "a.tot++;if(mu.s===\"KILLED\"||mu.s===\"TIMEOUT\")a.kill++;"
+                           "else if(mu.s===\"SURVIVED\")a.surv++;else if(mu.s===\"NO_COVERAGE\")a.nc++;}"
+                           "for(var r=0;r<rows.length;r++){var x=rows[r];var dn=x.kill+x.surv+x.nc;"
+                           "x.score=x.tot<=0?10000:(dn<=0?0:Math.floor((x.kill*10000)/dn));}"
+                           "rows.sort(function(a,b){var d=0;"
+                           "if(st.sortCol===\"fn\")d=a.fn<b.fn?-1:(a.fn>b.fn?1:0);"
+                           "else if(st.sortCol===\"tot\")d=a.tot-b.tot;"
+                           "else if(st.sortCol===\"kill\")d=a.kill-b.kill;"
+                           "else if(st.sortCol===\"surv\")d=a.surv-b.surv;"
+                           "else if(st.sortCol===\"nc\")d=a.nc-b.nc;"
+                           "else if(st.sortCol===\"score\")d=a.score-b.score;"
+                           "if(d!==0)return d*st.sortDir;return a.fn<b.fn?-1:(a.fn>b.fn?1:0);});"
+                           "while(fnBody.firstChild)fnBody.removeChild(fnBody.firstChild);"
+                           "if(!rows.length){var er=el(\"tr\");var ed=el(\"td\",\"empty-msg\",\"No functions match active filter.\");"
+                           "ed.colSpan=6;er.appendChild(ed);fnBody.appendChild(er);return;}"
+                           "for(var p=0;p<rows.length;p++){var rw=rows[p];var tr=el(\"tr\");tr.tabIndex=0;"
+                           "var td0=el(\"td\");td0.title=rw.fn;td0.appendChild(el(\"code\",\"\",rw.fn));tr.appendChild(td0);"
+                           "tr.appendChild(el(\"td\",\"\",rw.tot));"
+                           "tr.appendChild(el(\"td\",\"ok\",rw.kill));"
+                           "tr.appendChild(el(\"td\",rw.surv>0?\"bad\":\"mut\",rw.surv));"
+                           "tr.appendChild(el(\"td\",rw.nc>0?\"warn\":\"mut\",rw.nc));"
+                           "var sc=rw.score>=8000?\"ok\":(rw.score>=6000?\"warn\":\"bad\");"
+                           "var tdc=el(\"td\",sc);tdc.appendChild(el(\"b\",\"\",(rw.score/100).toFixed(2)+\"%\"));tr.appendChild(tdc);"
+                           "(function(fnm){tr.addEventListener(\"click\",function(){jumpFn(fnm);});"
+                           "tr.addEventListener(\"keydown\",function(ev){if(ev.key===\"Enter\"||ev.key===\" \"){ev.preventDefault();jumpFn(fnm);}});})(rw.fn);"
+                           "fnBody.appendChild(tr);}"
+                           "for(var h=0;h<fnThs.length;h++){var th=fnThs[h];var col=th.getAttribute(\"data-sort\");"
+                           "var ind=th.querySelector(\".sort-ind\");"
+                           "if(col===st.sortCol){th.setAttribute(\"aria-sort\",st.sortDir>0?\"ascending\":\"descending\");"
+                           "if(ind)ind.textContent=st.sortDir>0?\"\\u25b2\":\"\\u25bc\";}"
+                           "else{th.setAttribute(\"aria-sort\",\"none\");if(ind)ind.textContent=\"\";}}}"
+                           "function jumpFn(fnm){var targetLn=null;"
+                           "for(var idx=0;idx<mutants.length;idx++){var mu=mutants[idx];"
+                           "if(mu.fn===fnm&&matches(mu)){if(targetLn===null||mu.l<targetLn)targetLn=mu.l;}}"
+                           "if(targetLn===null)targetLn=fnFirst[fnm];"
+                           "if(targetLn!==undefined&&targetLn!==null){flashLine(targetLn);if(byLine[String(targetLn)]){if(st.openLine===targetLn)closeDrawer();openDrawer(targetLn);}}}"
+                           "function applyFilters(){"
+                           "var hasFilter=(st.status!==\"ALL\"||st.kind!==\"\"||st.q!==\"\");"
+                           "var shown=0;for(var idx=0;idx<mutants.length;idx++){if(matches(mutants[idx]))shown++;}"
+                           "if(matchEl)matchEl.textContent=shown+\" / \"+mutants.length+\" mutants\";"
+                           "for(var ci=0;ci<chips.length;ci++){var c=chips[ci];"
+                           "c.classList.toggle(\"active\",c.getAttribute(\"data-status\")===st.status);}"
+                           "for(var fi=0;fi<famBtns.length;fi++){var fb=famBtns[fi];"
+                           "var act=fb.getAttribute(\"data-kind\")===st.kind;"
+                           "fb.classList.toggle(\"active\",act);fb.setAttribute(\"aria-pressed\",act?\"true\":\"false\");}"
+                           "if(famChip){if(st.kind){famChip.classList.remove(\"hidden\");famChip.textContent=\"family: \"+st.kind+\" \\u00d7\";}"
+                           "else famChip.classList.add(\"hidden\");}"
+                           "for(var li=0;li<srcRows.length;li++){var row=srcRows[li];"
+                           "var lnum=row.getAttribute(\"data-line\");var lm=byLine[lnum];"
+                           "var hit=false;if(lm){for(var q=0;q<lm.length;q++){if(matches(lm[q])){hit=true;break;}}}"
+                           "if(!hasFilter){row.classList.remove(\"ln-dim\");row.classList.remove(\"ln-hide\");}"
+                           "else if(hit){row.classList.remove(\"ln-dim\");row.classList.remove(\"ln-hide\");}"
+                           "else if(st.compact){row.classList.add(\"ln-hide\");row.classList.remove(\"ln-dim\");}"
+                           "else{row.classList.remove(\"ln-hide\");row.classList.add(\"ln-dim\");}}"
+                           "if(st.openLine!==null){var cur=st.openLine;closeDrawer();openDrawer(cur);}"
+                           "renderFnTable();}"
+                           "function survivorLines(){"
+                           "var seen=Object.create(null);var out=[];"
+                           "for(var idx=0;idx<mutants.length;idx++){var mu=mutants[idx];"
+                           "if((mu.s===\"SURVIVED\"||mu.s===\"NO_COVERAGE\")&&matches(mu)&&!seen[mu.l]){seen[mu.l]=1;out.push(mu.l);}}"
+                           "out.sort(function(a,b){return a-b;});return out;}"
+                           "function jumpSurv(step){var ls=survivorLines();if(!ls.length)return;"
+                           "st.navIdx=(st.navIdx+step+ls.length)%ls.length;var targetLn=ls[st.navIdx];"
+                           "flashLine(targetLn);if(st.openLine===targetLn)closeDrawer();openDrawer(targetLn);}"
+                           "for(var ci2=0;ci2<chips.length;ci2++){(function(ch){ch.addEventListener(\"click\",function(){"
+                           "st.status=ch.getAttribute(\"data-status\");st.navIdx=-1;applyFilters();});})(chips[ci2]);}"
+                           "for(var fi2=0;fi2<famBtns.length;fi2++){(function(fb){fb.addEventListener(\"click\",function(){"
+                           "var k=fb.getAttribute(\"data-kind\");st.kind=(st.kind===k)?\"\":k;st.navIdx=-1;applyFilters();});})(famBtns[fi2]);}"
+                           "if(famChip){famChip.addEventListener(\"click\",function(){st.kind=\"\";st.navIdx=-1;applyFilters();});}"
+                           "if(compactBtn){compactBtn.addEventListener(\"click\",function(){"
+                           "st.compact=!st.compact;compactBtn.classList.toggle(\"active\",st.compact);"
+                           "compactBtn.textContent=st.compact?\"Compact: On\":\"Compact\";applyFilters();});}"
+                           "if(searchEl){searchEl.addEventListener(\"input\",function(){"
+                           "st.q=String(searchEl.value||\"\").trim().toLowerCase();st.navIdx=-1;applyFilters();});}"
+                           "for(var th2=0;th2<fnThs.length;th2++){(function(th){th.addEventListener(\"click\",function(){"
+                           "var col=th.getAttribute(\"data-sort\");"
+                           "if(st.sortCol===col)st.sortDir=-st.sortDir;else{st.sortCol=col;st.sortDir=col===\"fn\"?1:-1;}"
+                           "renderFnTable();});})(fnThs[th2]);}"
+                           "for(var ri=0;ri<srcRows.length;ri++){(function(row){"
+                           "var lnStr=row.getAttribute(\"data-line\");if(!byLine[lnStr])return;"
+                           "row.addEventListener(\"click\",function(){openDrawer(Number(lnStr));});"
+                           "row.addEventListener(\"keydown\",function(ev){if(ev.key===\"Enter\"||ev.key===\" \"){ev.preventDefault();openDrawer(Number(lnStr));}});"
+                           "})(srcRows[ri]);}"
+                           "document.addEventListener(\"keydown\",function(ev){"
+                           "var tag=ev.target&&ev.target.tagName?ev.target.tagName.toLowerCase():\"\";"
+                           "var inInput=(tag===\"input\"||tag===\"textarea\");"
+                           "if(ev.key===\"Escape\"){if(inInput&&searchEl)searchEl.blur();closeDrawer();return;}"
+                           "if(inInput||ev.metaKey||ev.ctrlKey||ev.altKey)return;"
+                           "if(ev.key===\"/\"){ev.preventDefault();if(searchEl){searchEl.focus();searchEl.select();}}"
+                           "else if(ev.key===\"j\"){ev.preventDefault();jumpSurv(1);}"
+                           "else if(ev.key===\"k\"){ev.preventDefault();jumpSurv(-1);}});"
+                           "applyFilters();})();</script>"))))
+      sb4))
+
+  ;; ------------------------------------------------------------------
+  ;; Public Entrypoint
+  ;; ------------------------------------------------------------------
+  (def pit-render-dashboard-html ((target str) (src str) (sum pit/PitSummary)
+                                  (outs (pvec pit/MutantOutcome)) (meta pit/PitRunMeta)
+                                  (cov (pvec pit/PitCovEntry)) (cache-hits i64)
+                                  (equiv-pruned i64)) -> str
+    (let* ((on (pvec-len outs))
+           (sorted-outs (if (fx<= on 1) outs (msort-out-line outs 0 on)))
+           (by-fn (if (fx<= on 1) outs (msort-out-fn outs 0 on)))
+           (grouped (if (fx<= on 0)
+                      (pvec-empty)
+                      (group-fnagg-loop by-fn 0 on nil (make-htmlfnagg "" 0 0 0 0 0 0 0)
+                                        (pvec-empty))))
+           (gn (pvec-len grouped))
+           (sorted-fns (if (fx<= gn 1) grouped (msort-fnagg grouped 0 gn)))
+           (nc (count-no-cov-loop outs 0 on 0))
+           (surv-raw (fx- (pit/pitsummary-survived sum) nc))
+           (surv-only (if (fx< surv-raw 0) 0 surv-raw))
+           (killed (pit/pitsummary-killed sum))
+           (timeout (pit/pitsummary-timeout sum))
+           (unviable (pit/pitsummary-unviable sum))
+           (equiv-rt (pit/pitsummary-equivalent sum))
+           (equiv-safe (if (fx< equiv-pruned 0) 0 equiv-pruned))
+           (score-bps (pit/pitsummary-score-bps sum))
+           (ts-bps (pit/pit-compute-test-strength-bps outs))
+           (passed (and (pit/pitsummary-meets-threshold sum) (not (pit/pit-all-unviable? sum))))
+           (pill-cls (cond
+                       ((not passed) "bad")
+                       ((fx>= score-bps 8000) "ok")
+                       (t "warn")))
+           (pill-txt (if passed "PASS" "FAIL"))
+           (esc-target (html-esc target))
+           (base-card
+             (if (pit/pitrunmeta-has-baseline meta)
+               (let* ((dbps (fx- score-bps (pit/pitrunmeta-prev-score-bps meta)))
+                      (sign (if (fx>= dbps 0) "+" ""))
+                      (bcls (if (pit/pitrunmeta-baseline-passed meta) "ok" "bad"))
+                      (btxt (if (pit/pitrunmeta-baseline-passed meta) "PASS" "REGRESSION")))
+                 (cat "<div class=\"kpi\"><div class=\"l\">Baseline Delta</div><div class=\"v "
+                      bcls "\">" sign (number-to-string dbps) " bps</div>"
+                      "<div class=\"s\">" (html-esc (pit/pitrunmeta-baseline-path meta))
+                      " (" btxt ")</div></div>"))
+               (cat "<div class=\"kpi\"><div class=\"l\">Baseline Delta</div>"
+                    "<div class=\"v mut\">&mdash;</div><div class=\"s\">no baseline</div></div>")))
+           (equiv-sub (if (fx> equiv-rt 0)
+                        (cat "+" (number-to-string equiv-rt) " runtime equiv")
+                        "structural pruned"))
+           (equiv-chip (if (fx> equiv-rt 0)
+                         (cat "<button type=\"button\" class=\"chip\" data-status=\"EQUIVALENT\">"
+                              "Equivalent <span class=\"cn\">" (number-to-string equiv-rt)
+                              "</span></button>")
+                         ""))
+           (est-cap (fx+ 16384 (fx+ (fx* (len src) 3) (fx* on 420))))
+           ((sb0 !strbuf) (strbuf-new est-cap))
+           ((sb1 !strbuf)
+            (push-str sb0
+                      (cat "<!DOCTYPE html><html lang=\"en\" data-theme=\"dark\"><head>"
+                           "<meta charset=\"utf-8\">"
+                           "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                           "<title>alien-pit Dashboard &mdash; " esc-target "</title>")))
+           ((sb2 !strbuf) (push-css sb1))
+           ((sb3 !strbuf)
+            (push-str sb2
+                      (cat "</head><body><div class=\"wrap\">"
+                           "<header class=\"hdr\"><div class=\"brand\">"
+                           "<svg class=\"logo\" viewBox=\"0 0 36 36\" aria-hidden=\"true\">"
+                           "<rect width=\"36\" height=\"36\" rx=\"9\" fill=\"var(--accbg)\" stroke=\"var(--accent)\" stroke-width=\"1.5\"/>"
+                           "<path d=\"M18 7l9 5.2v11.6L18 29l-9-5.2V12.2z\" fill=\"none\" stroke=\"var(--accent)\" stroke-width=\"2\" stroke-linejoin=\"round\"/>"
+                           "<circle cx=\"18\" cy=\"18\" r=\"3.6\" fill=\"var(--ok)\"/></svg>"
+                           "<div><div class=\"title-row\"><h1>alien-pit</h1>"
+                           "<span class=\"ver\">v2.0.0</span></div>"
+                           "<p class=\"sub\">" esc-target " &middot; threshold "
+                           (number-to-string (pit/pitrunmeta-threshold-bps meta))
+                           " bps &middot; suppressed "
+                           (number-to-string (pit/pitrunmeta-suppressed meta)) "</p></div></div>"
+                           "<div class=\"hdr-r\">"
+                           "<span class=\"score-pill " pill-cls "\">" (fmt-bps score-bps) "% " pill-txt "</span>"
+                           "<button id=\"theme-btn\" type=\"button\" class=\"btn\">Light</button>"
+                           "</div></header>"
+                           "<section class=\"kpis\" aria-label=\"Summary metrics\">"
+                           "<div class=\"kpi kpi-score\">")))
+           ((sb4 !strbuf) (push-donut-svg sb3 score-bps (score-tier score-bps)))
+           ((sb5 !strbuf)
+            (push-str sb4
+                      (cat "<div><div class=\"l\">Mutation Score</div><div class=\"v " pill-cls "\">"
+                           (fmt-bps score-bps) "%</div><div class=\"s\">"
+                           (number-to-string (pit/pitsummary-total sum)) " total mutants</div></div></div>"
+                           "<div class=\"kpi\"><div class=\"l\">Test Strength</div><div class=\"v acc\">"
+                           (fmt-bps ts-bps) "%</div><div class=\"s\">covered mutants only</div></div>"
+                           "<div class=\"kpi\"><div class=\"l\">Killed / Timeout</div><div class=\"v ok\">"
+                           (number-to-string killed) " <span class=\"warn\">/ "
+                           (number-to-string timeout) "</span></div><div class=\"s\">caught total "
+                           (number-to-string (fx+ killed timeout)) "</div></div>"
+                           "<div class=\"kpi\"><div class=\"l\">Survived</div><div class=\"v "
+                           (if (fx> surv-only 0) "bad" "ok") "\">" (number-to-string surv-only)
+                           "</div><div class=\"s\">covered &amp; missed</div></div>"
+                           "<div class=\"kpi\"><div class=\"l\">No Coverage</div><div class=\"v "
+                           (if (fx> nc 0) "warn" "ok") "\">" (number-to-string nc)
+                           "</div><div class=\"s\">untested lines</div></div>"
+                           "<div class=\"kpi\"><div class=\"l\">Equiv Pruned</div><div class=\"v mut\">"
+                           (number-to-string equiv-safe) "</div><div class=\"s\">" equiv-sub "</div></div>"
+                           "<div class=\"kpi\"><div class=\"l\">Unviable</div><div class=\"v mut\">"
+                           (number-to-string unviable) "</div><div class=\"s\">compile/type skip</div></div>"
+                           "<div class=\"kpi\"><div class=\"l\">Cache / Time</div><div class=\"v\">"
+                           (number-to-string cache-hits) " <span class=\"mut\" style=\"font-size:14px\">hits</span></div>"
+                           "<div class=\"s\">" (number-to-string (pit/pitrunmeta-elapsed-ms meta))
+                           " ms wall time</div></div>"
+                           base-card "</section>"
+                           "<section class=\"grid2\">"
+                           "<div class=\"panel\"><div class=\"panel-h\">"
+                           "<h2>Mutator Families (15)</h2>"
+                           "<span class=\"hint\">Click a bar to filter</span></div>"
+                           "<div class=\"fam-list\">")))
+           ((sb6 !strbuf) (push-all-fam-rows sb5 outs 1))
+           ((sb7 !strbuf)
+            (push-str sb6
+                      (cat "</div><div class=\"fam-legend\">"
+                           "<span class=\"lg\"><span class=\"sw\" style=\"background:var(--ok)\"></span>Killed/Timeout</span>"
+                           "<span class=\"lg\"><span class=\"sw\" style=\"background:var(--bad)\"></span>Survived</span>"
+                           "<span class=\"lg\"><span class=\"sw\" style=\"background:var(--warn)\"></span>No Coverage</span>"
+                           "<span class=\"lg\"><span class=\"sw\" style=\"background:var(--skip)\"></span>Unviable/Equiv</span>"
+                           "</div></div>"
+                           "<div class=\"panel\"><div class=\"panel-h\">"
+                           "<h2>Per-Function Breakdown</h2>"
+                           "<span class=\"hint\">Click row to jump to source</span></div>"
+                           "<div class=\"tbl-wrap\"><table class=\"fn-tbl\"><thead><tr>"
+                           "<th data-sort=\"fn\" aria-sort=\"none\">Function<span class=\"sort-ind\"></span></th>"
+                           "<th data-sort=\"tot\" aria-sort=\"none\">Total<span class=\"sort-ind\"></span></th>"
+                           "<th data-sort=\"kill\" aria-sort=\"none\">Killed<span class=\"sort-ind\"></span></th>"
+                           "<th data-sort=\"surv\" aria-sort=\"descending\">Survived<span class=\"sort-ind\">&#9660;</span></th>"
+                           "<th data-sort=\"nc\" aria-sort=\"none\">No Cov<span class=\"sort-ind\"></span></th>"
+                           "<th data-sort=\"score\" aria-sort=\"none\">Score %<span class=\"sort-ind\"></span></th>"
+                           "</tr></thead><tbody id=\"fn-tbody\">")))
+           ((sb8 !strbuf)
+            (if (fx<= gn 0)
+              (push-str sb7 "<tr><td colspan=\"6\" class=\"empty-msg\">No mutated functions.</td></tr>")
+              (push-fn-rows-loop sb7 sorted-fns 0 gn)))
+           ((sb9 !strbuf)
+            (push-str sb8
+                      (cat "</tbody></table></div></div></section>"
+                           "<nav class=\"toolbar\" aria-label=\"Mutant filters\">"
+                           "<div class=\"chips\">"
+                           "<button type=\"button\" class=\"chip active\" data-status=\"ALL\">All <span class=\"cn\">"
+                           (number-to-string on) "</span></button>"
+                           "<button type=\"button\" class=\"chip\" data-status=\"SURVIVED\">Survived <span class=\"cn\">"
+                           (number-to-string surv-only) "</span></button>"
+                           "<button type=\"button\" class=\"chip\" data-status=\"NO_COVERAGE\">No Coverage <span class=\"cn\">"
+                           (number-to-string nc) "</span></button>"
+                           "<button type=\"button\" class=\"chip\" data-status=\"KILLED\">Killed <span class=\"cn\">"
+                           (number-to-string killed) "</span></button>"
+                           "<button type=\"button\" class=\"chip\" data-status=\"TIMEOUT\">Timeout <span class=\"cn\">"
+                           (number-to-string timeout) "</span></button>"
+                           "<button type=\"button\" class=\"chip\" data-status=\"UNVIABLE\">Unviable <span class=\"cn\">"
+                           (number-to-string unviable) "</span></button>"
+                           equiv-chip
+                           "<button type=\"button\" id=\"fam-chip\" class=\"chip chip-fam hidden\"></button>"
+                           "<button type=\"button\" id=\"compact-btn\" class=\"btn\" title=\"Hide non-matching lines while filtering\">Compact</button>"
+                           "</div>"
+                           "<input id=\"search-in\" class=\"search\" type=\"search\" "
+                           "placeholder=\"Search fn, orig, repl, line...\" aria-label=\"Search mutants\">"
+                           "<div class=\"tb-meta\"><span id=\"match-cnt\">"
+                           (number-to-string on) " / " (number-to-string on) " mutants</span>"
+                           "<span><kbd class=\"kbd\">j</kbd>/<kbd class=\"kbd\">k</kbd> survivor "
+                           "<kbd class=\"kbd\">/</kbd> search <kbd class=\"kbd\">Esc</kbd> close</span></div></nav>"
+                           "<section class=\"panel\"><div class=\"panel-h\">"
+                           "<h2>Annotated Source</h2>"
+                           "<span class=\"hint\">Click any highlighted line to inspect diff &amp; reproduction</span></div>"
+                           "<div class=\"src-wrap\"><table class=\"src\"><tbody>\n")))
+           ((sb10 !strbuf)
+            (if (fx<= (len src) 0)
+              (push-str sb9 "<tr><td colspan=\"2\" class=\"empty-msg\">No source lines.</td></tr>\n")
+              (push-src-lines-loop sb9 src 0 (len src) 1 sorted-outs 0 on)))
+           ((sb11 !strbuf)
+            (push-str sb10
+                      (cat "</tbody></table></div></section>"
+                           "<footer class=\"foot\">Generated offline by alien-pit v2.0.0 &middot; Zero-CDN standalone report</footer>"
+                           "</div><script type=\"application/json\" id=\"pit-data\">{\"mutants\":[")))
+           ((sb12 !strbuf) (push-mutants-sjson-loop sb11 src cov sorted-outs 0 on))
+           ((sb13 !strbuf) (push-str sb12 "]}</script>"))
+           ((sb14 !strbuf) (push-js sb13)))
+      (strbuf-to-str (push-str sb14 "</body></html>")))))

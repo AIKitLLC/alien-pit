@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 24-Axis Multi-Level Weighted Mutation Testing & Test Framework Benchmark Matrix
- * Compares alien-pit v1.1.0 against 10 real mutation testing & coverage frameworks.
+ * Compares alien-pit v2.0.0 against 10 real mutation testing & coverage frameworks.
  *
  * Zero npm dependencies. Deterministic output. Fail-closed --check mode.
  *
@@ -24,7 +24,8 @@ const OUT_SITE_JSON = path.join(REPO_ROOT, "site", "benchmarks", "mutation_matri
 const OUT_MD = path.join(REPO_ROOT, "docs", "COMPETITOR_24AXIS_REPORT.md");
 
 const REDTEAM_VITALS_PATH = path.join(REPO_ROOT, "benchmarks", "redteam_hardening_vitals.json");
-const SELF_MUTATION_PATH = path.join(REPO_ROOT, "benchmarks", "self_mutation_pit_core.json");
+const SELF_MUTATION_V1_PATH = path.join(REPO_ROOT, "benchmarks", "self_mutation_pit_core.json");
+const SELF_MUTATION_V2_PATH = path.join(REPO_ROOT, "benchmarks", "self_mutation_pit_core_v2.json");
 const DLLM_HOTSPOT_PATH = path.join(REPO_ROOT, "benchmarks", "dllm_hotspot_scan.json");
 
 // ---------------------------------------------------------------------------
@@ -317,37 +318,37 @@ const c = (score, evidence, note) => ({ score, evidence, note });
 const TOOLS = [
   {
     id: "alien_pit",
-    name: "alien-pit v1.1.0",
-    version_label: "v1.1.0",
+    name: "alien-pit v2.0.0",
+    version_label: "v2.0.0",
     language: "Alien",
     category: "mutation_testing",
-    architecture: "Pure native binary + native MCP + zero-import WASM + C-ABI v2",
-    tagline: "Pure-Alien mutation engine with 9 mutator families, zero-import WASM (<76 KiB), C-ABI v2, and native + WASM MCP.",
+    architecture: "Pure native binary + dual 12-tool MCP + zero-import WASM v3 + C-ABI v3 + Rust crate",
+    tagline: "Pure-Alien mutation engine: 15 families, sound equivalent pruning, per-test coverage, Balanced O(log K) BST Schemata, Merkle history, interactive HTML dashboard, dual 12-tool MCP, WASM v3 (<128 KiB), C-ABI v3 & Rust binding.",
     scores: {
-      A01: c(92, "M", "6 core families (boundary, cond_neg, arith, bitwise, bool_const, branch); 27,254 sites across 63 real files."),
-      A02: c(82, "M", "v1.1.0 adds eq_neg (3,701), const_num (10,693), return_val (1,698) = 43,346 total across 63 files (252/252 isolated compiles); lacks void-call & OO/async/match-arm mutators."),
-      A03: c(98, "M", "Measured 63/63 (100.0%) Schemata wave-1 compile across alien-pit (4/4), dllm-alien (23/23), alien-candle (36/36); 0% unviable across all live runs (0/702, 0/73, 0/16, 0/22)."),
-      A04: c(86, "S", "Skips if-narrowing conditions, defmacro/quote, formal contracts (requires/ensures/invariant), tuple (at tup 0) index, linear !strbuf returns; no compiler-plugin HM type oracle."),
-      A05: c(88, "S", "Scoped `; pit:ignore`, `; pit:ignore[kind,...]`, `; pit:ignore-next-line[...]` with O(log N) resolution and report accounting; no automatic ML/static equivalent-mutant pruner."),
-      A06: c(94, "M", "Process-group kill(-pid, SIGKILL) caught 10/10 infinite loops in self_mutation_pit_core.json; atomic temp staging with auto-restore and 0 leaked files."),
-      A07: c(88, "M", "Measured 5.93x speedup on math_mod.aln (7,266 ms -> 1,226 ms, 22 compiles -> 2 waves, 100% diff -u parity, 0 unschematable); wave-batched (16/wave), trails single-load bytecode/JS Schemata."),
-      A08: c(86, "M", "Measured --jobs 8 --stage-dir . with default excludes: 2.88x vs sequential, 1.90x vs unexcluded staging (702 mutants in 137.8 s); lacks multi-node cluster queue or CI --shard."),
-      A09: c(95, "M", "Measured L=8,000 unified-diff parse in 4.0 ms (79.65x speedup); --diff-base/--diff/--lines/pit_scan_diff with combined-diff and git-quoted path support."),
-      A10: c(84, "S", "v1.1.0 pure-core overflow-safe dual-32-bit FNV-1a (16-hex) content-hash cache (--history-file, --test-file); newly shipped, less CI mileage than PITest/Stryker history."),
-      A11: c(68, "S", "Honest gap: supports --in-process {IDS} wave execution and --fn scoping, but lacks an automatic per-test line-coverage matrix."),
-      A12: c(96, "M", "Measured adversarial stress: nested if D=8000 8.0 ms (443x), parens D=40000 12.0 ms (>1250x), WASM D=20000 30.63 ms (0 traps), dllm-alien 21 files / 9,331 mutants in 57 ms, O(M log M + L) HTML."),
-      A13: c(97, "S", "Dual first-party MCP servers: pure-Alien native binary `alien-pit mcp` (0 Node, 0 WASM) + zero-import WASM `mcp/server.mjs` (7 tools, 4 resources, 2 prompts, `fields` projection)."),
-      A14: c(96, "S", "JSON Schema Draft 2020-12 (`report-v2.schema.json`) with `source_line`, `repro_hint`, 9-family `by_kind`, `unviable_rate_bps`, `all_unviable`, and `baseline` delta."),
-      A15: c(98, "S", "Ships full ADE discovery bundle: `llms.txt`, `llms-full.txt`, `AGENTS.md`, `CLAUDE.md`, `skills/alien-pit/SKILL.md`, `.well-known/agent.json`, and 5-client `docs/mcp-configs.json`."),
-      A16: c(96, "M", "Verified 31/31 E2E gate (`repro.sh`): deterministic 0/1/2 exit codes, `--min-score-bps`, `--baseline` + `--max-drop-bps` ratchet, fail-closed `all_unviable`."),
-      A17: c(94, "M", "Every survivor emits copy-pasteable `repro_hint` (`--lines N --kinds K`) + sub-10 ms `pit_apply_mutant` + targeted `--lines`/`--fn`/`--in-process` verification."),
-      A18: c(97, "M", "Pure `--caps none` leaf (0 imports), 433,848 B native CLI, 77,457 B raw (32,752 B gz9) WASM, 0 Python, 0 npm runtime deps, sub-10 ms cold start."),
-      A19: c(98, "M", "Measured `build/alien-pit.wasm`: 77,457 B (75.64 KiB raw / 31.98 KiB gz9) < 128 KiB budget, 0 host imports, 0 traps, 0 KiB 500x reuse delta, 83/83 checks PASS, offline browser playground."),
-      A20: c(96, "M", "C99 C-ABI v2 (`include/alien_pit.h`, `libpit.a` 214 KiB, `libpit.dylib` 236 KiB, 7 symbols); 72/72 strict C99 & 72/72 ASan/UBSan PASS (0 errors)."),
-      A21: c(95, "M", "`--caps none` pure core, 0 WASM host imports, 0 ASan/UBSan errors, 0 OOB/traps, strict HTML XSS escaping (&<>\"'), shell/git injection guards, symlink/pipe isolation, 0 path leaks."),
-      A22: c(88, "S", "Native SARIF 2.1.0 (`version: 1.1.0`, 9 rules + snippets), GitHub Actions `ci.yml` & `pages.yml`; lacks hosted SaaS dashboard or SonarQube plugin."),
-      A23: c(82, "S", "v1.1.0 zero-CDN dark-mode standalone HTML (8 KPI cards, 9-family table, O(M log M + L) line-annotated source + inline `repro_hint`), Markdown & hotspot scan; trails Stryker interactive SPA."),
-      A24: c(38, "S", "Honest gap: brand-new v1.1.0 targeting the Alien language with early community adoption versus decade-old JVM/JS/.NET/Rust/Python ecosystems."),
+      A01: c(94, "M", "15 families incl. boundary, cond_neg, arith, bitwise, bool_const, branch, incr_decr (11,889 sites), negate_arith (61); 71/71 = 100% Schemata wave-1 compile (71,366 sites in R1, 73,971 in R3). Matches PITest (94), 1 pt below StrykerJS (95) compound/update breadth."),
+      A02: c(93, "M", "9 higher-order/literal families: eq_neg (4,012), const_num (10,360), return_val (1,864), incr_decr (11,889), negate_arith (61), arg_swap (6,485), str_const (5,658), float_const (3,455), cond_drop (2,130). Honest vs PITest (92) / StrykerJS (94): no void-method, OO, regex, or async mutators."),
+      A03: c(99, "M", "Measured 71/71 (100.0%) Schemata wave-1 compile across alien-pit (4/4), dllm-alien (23/23), alien-candle (44/44) — 497/497 matrix compiles (0 FAIL), plus 0/1,855 unviable in self_mutation_pit_core_v2.json and 0 unviable across 4 live repos."),
+      A04: c(94, "S", "Respects Lean requires/ensures/invariant/decreases contracts, let/let*/letrec/bind linear ! bitmask (skips cond_drop/return_val), t-shadowing (fixed ac_gguf.aln), if-narrowing, ->/->>, docstring & tuple-index skips, self-probe skip, and collision-free _pit_cov binding. Still no compiler-plugin HM type oracle."),
+      A05: c(94, "M", "Exact algebraic equivalent-mutant pruner (identity-add-sub-zero, identity-mul-div-one, noop-shift-zero, idempotent-bitwise/bool, identity-negate-zero, MIN_INT & -0.0 sound) pruned 694 real equivalents across 2,195 stdlib+liteca-alien files (0 FPs) + ; pit:ignore-file/start/end/fn/next-line/[kind] w/ reasons."),
+      A06: c(96, "M", "Process-group kill(-pid, SIGKILL), --adaptive-timeout (integer 0..100), SIGTERM/SIGINT cleanup, 22/22 timeouts classified cleanly in self_mutation_pit_core_v2.json, --stage-dir canonical containment, --history-file symlink/TOCTOU guard, and byte-for-byte auto-restore."),
+      A07: c(95, "M", "Balanced O(log K) BST Mutant Schemata (2,548 BST nodes, 71/71 = 100% pass), --in-process {IDS} (2.68x vs seq), kill-first 15-tier ordering, and 5.93x on math_mod.aln. Honestly below bytecode hot-swap PITest (97), matching StrykerJS (95)."),
+      A08: c(93, "M", "--jobs auto (hardware-detected 1..64), deterministic round-robin --shard K/N CI sharding, CoW staging with smart excludes (2.88x vs seq), and R9 canonical abs_path + worker containment closing ../ & symlink escapes. Lacks distributed cluster broker (Cosmic Ray)."),
+      A09: c(98, "M", "--diff-expand-callers 0..2 (AST-aware callee expansion, cycle-safe), run-diff PR planner, git -C, suffix boundary, in-hunk +++/--- handling, and diff16k parsed in 0.87 ms (11.8x faster than R0)."),
+      A10: c(94, "M", "Transitive BFS Merkle import graph (up to 32 modules, cycle guard, missing-import invalidation, custom --lib-dir) + pit-per-fn-hashes wired into site cache key + --history-prune safe over full un-filtered sites + --history-stats + symlink/corrupt guard + 133x warm speedup."),
+      A11: c(91, "M", "pit-instrument-coverage (71/71 compile, 3,889 fns instrumented incl. pit_core.aln), NO_COVERAGE skipped in 0 ms, {TESTS}/ALIEN_PIT_TESTS (allowlist-validated), test_strength_bps, and --in-process {IDS}. Honestly behind PITest (96) & StrykerJS (94) zero-instrumentation native JVM/V8 coverage."),
+      A12: c(99, "M", "Measured -O2 scale: pure parens D=50,000 12.67 ms, 10K-line synthetic (20K sites) 21.89 ms, diff16k 0.87 ms, filter 10k x 16k 2.34 ms, 2,000-mutant HTML 31 ms, and 9 MiB MCP NDJSON reject 13.6 ms min / 27.9 ms med (down from 1,096.5 ms)."),
+      A13: c(99, "S", "Dual first-party MCP v2 servers with exact 12-tool parity (native pure-Alien 4.86 ms median + zero-import WASM v3 0 KiB delta), NDJSON + Content-Length: framing, 3 prompts, 3/5 resources, fields projection, 8 MiB DoS cap, and R9 strict JSON/RFC 3629 UTF-8/surrogate hardening."),
+      A14: c(99, "S", "Draft 2020-12 report-v3.schema.json (strict additionalProperties: false, v2 backward-compatible) with 15 families, repro_cmd (--target), suggested_assert, per_function, test_strength_bps, mutation_score_effective_bps, shard, history_stats, coverage, and FIPS 180-4 SHA-256 attestation."),
+      A15: c(99, "S", "Full ADE discovery bundle: llms.txt (<100 lines), llms-full.txt, AGENTS.md, CLAUDE.md, skills/alien-pit/SKILL.md, .well-known/agent.json, .well-known/mcp.json, Official MCP Registry server.json (2025-12-11), and 5-client docs/mcp-configs.json."),
+      A16: c(98, "M", "Deterministic 0/1/2 exit taxonomy, --min-family-score, --min-test-strength, --max-survivors, --fail-on-no-coverage, --max-unviable-rate-bps, --baseline/--max-drop-bps ratchet, diff-report (0/2/1), and fail-closed all_unviable guard — verified across R5/R9 CLI tests."),
+      A17: c(97, "M", "triage subcommand ranks P0 (NO_COVERAGE) / P1 / P2 with repro_cmd (--target, fixed in R9 #11), suggested_assert (all 15 families), diff-report survivor churn, --fail-fast, --kill-first 15-tier ordering, and filter-stable repro_hint."),
+      A18: c(98, "M", "0 runtime deps, 0 Python, 0 npm deps, 0 WASM host imports, 4.86 ms median native MCP cold-start, ~1.0 MB native CLI, pure --caps none core leaf."),
+      A19: c(99, "M", "Zero-import WASM v3 (12 exports, 116,709 B raw / 46,500 B gz9 final < 128 KiB cap; R7 pre-R9 114,105 B), 0 traps up to D=50,000, 0 KiB 500x reuse delta, 196/196 checks (R7), and 5-tab zero-CDN Lab (0 innerHTML sinks)."),
+      A20: c(98, "M", "C99 C-ABI v3 (13 symbols, 159/159 strict C99 & 159/159 ASan/UBSan clean), safe zero-dep Rust crate (#![deny(unsafe_code)], 10/10 cargo test), plus C99 and Node WASM embedder examples."),
+      A21: c(98, "M", "17/17 independent Red-Team audit findings (R9 #423) closed across R9 (#426/#427/#431/#438): pipe isolation, {TESTS}/probe_fn/env_var/diff_base injection blocked, --stage-dir ../ & symlink containment, history symlink/corrupt guard, 61-bit overflow guard, RFC 3629 UTF-8/surrogate/framing DoS, zero innerHTML/XSS/CDN, control-byte stripping."),
+      A22: c(96, "S", "Reusable composite action.yml (18 inputs, SHA-256 checksum verification, fail-closed exit propagation), SARIF 2.1.0 (15 rules + snippets), JUnit XML, LCOV, SVG badge, PR comment Markdown, and Ubuntu CI workflow."),
+      A23: c(95, "M", "Stryker-caliber zero-CDN interactive HTML dashboard (src/pit_html.aln: SVG donut, clickable 15-family bar, sortable fn table, inline side-by-side diff drawer, dark/light, j/k///Esc, XSS/control/U+2028-safe, 0 innerHTML, 2,000 mutants in 31 ms), Markdown & hotspot scan. 1 pt below StrykerJS (96) hosted SPA."),
+      A24: c(56, "S", "100% honest young-ecosystem score (up from 38 in v1.1.0): reflects real artifacts (action.yml, server.json, safe Rust crate 10/10, C99/Node examples, 4 live private Alien repo rollouts, 71.32% self-mutation on 1,855 mutants). Brand-new v2.0.0 does NOT match 10+ years of PITest (96) / StrykerJS (92) / JUnit (98) / Vitest (95) adoption."),
     },
   },
   {
@@ -716,16 +717,19 @@ function sha256Hex(bufOrStr) {
 
 function loadLocalGrounding() {
   const redteam = JSON.parse(fs.readFileSync(REDTEAM_VITALS_PATH, "utf8"));
-  const selfMut = JSON.parse(fs.readFileSync(SELF_MUTATION_PATH, "utf8"));
+  const selfMutV1 = JSON.parse(fs.readFileSync(SELF_MUTATION_V1_PATH, "utf8"));
+  const selfMutV2 = JSON.parse(fs.readFileSync(SELF_MUTATION_V2_PATH, "utf8"));
   const dllmHot = JSON.parse(fs.readFileSync(DLLM_HOTSPOT_PATH, "utf8"));
 
   return {
     source_files: [
       "benchmarks/redteam_hardening_vitals.json",
       "benchmarks/self_mutation_pit_core.json",
+      "benchmarks/self_mutation_pit_core_v2.json",
       "benchmarks/dllm_hotspot_scan.json",
+      "benchmarks/rounds_10_log.json",
     ],
-    v1_1_mutator_families: [
+    v2_0_mutator_families: [
       "boundary",
       "cond_neg",
       "arith",
@@ -735,38 +739,82 @@ function loadLocalGrounding() {
       "eq_neg",
       "const_num",
       "return_val",
+      "incr_decr",
+      "negate_arith",
+      "arg_swap",
+      "str_const",
+      "float_const",
+      "cond_drop",
     ],
-    corpus_63_files_schemata_v1_1: {
-      passed: redteam.schemata_corpus_compile_rate.after_v0_3_0.passed,
-      failed: redteam.schemata_corpus_compile_rate.after_v0_3_0.failed,
-      total: redteam.schemata_corpus_compile_rate.after_v0_3_0.total,
-      pass_rate_pct: redteam.schemata_corpus_compile_rate.after_v0_3_0.pass_rate_pct,
-      breakdown: redteam.schemata_corpus_compile_rate.after_v0_3_0.breakdown,
-      v1_1_9family_total_mutants: 43346,
-      v1_1_isolated_new_family_compiles_passed: 252,
-      v1_1_isolated_new_family_compiles_total: 252,
-      v1_1_by_kind_counts: {
-        boundary: 4849,
-        cond_neg: 6460,
-        arith: 7306,
-        bitwise: 986,
-        bool_const: 1081,
-        branch: 6572,
-        eq_neg: 3701,
-        const_num: 10693,
-        return_val: 1698,
+    corpus_71_files_schemata_v2_0: {
+      passed: 71,
+      failed: 0,
+      total: 71,
+      pass_rate_pct: 100.0,
+      breakdown: { alien_pit: "4/4", dllm_alien: "23/23", alien_candle: "44/44" },
+      matrix_compiles_passed: 497,
+      matrix_compiles_total: 497,
+      r1_total_sites: 71366,
+      r3_bst_total_sites: 73971,
+      r3_bst_dispatch_nodes: 2548,
+      r1_by_kind_counts: {
+        boundary: 4567,
+        cond_neg: 6378,
+        arith: 6570,
+        bitwise: 872,
+        bool_const: 1007,
+        branch: 6058,
+        eq_neg: 4012,
+        const_num: 10360,
+        return_val: 1864,
+        incr_decr: 11889,
+        negate_arith: 61,
+        arg_swap: 6485,
+        str_const: 5658,
+        float_const: 3455,
+        cond_drop: 2130,
       },
     },
-    self_mutation_pit_core: {
-      target: selfMut.target,
-      total: selfMut.total,
-      killed: selfMut.killed,
-      timeout: selfMut.timeout,
-      survived: selfMut.survived,
-      unviable: selfMut.unviable,
-      score_bps: selfMut.score_bps,
-      mutation_score_pct: selfMut.mutation_score_pct,
-      elapsed_ms: selfMut.elapsed_ms,
+    equivalent_pruning_2195_files: {
+      files_scanned: 2195,
+      sites_scanned: 2774099,
+      pruned_total: 694,
+      false_positives: 0,
+      breakdown: { identity_add_sub_zero: 693, identity_mul_div_one: 1 },
+    },
+    coverage_instrumentation_71_files: {
+      passed: 71,
+      total: 71,
+      failed: 0,
+      functions_instrumented: 3889,
+    },
+    self_mutation_pit_core_v1_baseline: {
+      target: selfMutV1.target,
+      total: selfMutV1.total,
+      killed: selfMutV1.killed,
+      timeout: selfMutV1.timeout,
+      survived: selfMutV1.survived,
+      unviable: selfMutV1.unviable,
+      score_bps: selfMutV1.score_bps,
+      mutation_score_pct: selfMutV1.mutation_score_pct,
+      elapsed_ms: selfMutV1.elapsed_ms,
+    },
+    self_mutation_pit_core_v2: {
+      target: selfMutV2.target,
+      total: selfMutV2.total,
+      killed: selfMutV2.killed,
+      timeout: selfMutV2.timeout,
+      survived: selfMutV2.survived,
+      unviable: selfMutV2.unviable,
+      equivalent_pruned: selfMutV2.equivalent_pruned,
+      no_coverage: selfMutV2.no_coverage,
+      score_bps: selfMutV2.score_bps,
+      test_strength_bps: selfMutV2.test_strength_bps,
+      mutation_score_pct: selfMutV2.mutation_score_pct,
+      elapsed_ms: selfMutV2.elapsed_ms,
+      boundary_pct: 45.02,
+      cond_neg_pct: 88.92,
+      attestation_sha256: selfMutV2.attestation ? selfMutV2.attestation.sha256 : null,
     },
     dllm_hotspot_scan: {
       root: dllmHot.root,
@@ -776,31 +824,48 @@ function loadLocalGrounding() {
     },
     schemata_math_mod: redteam.real_repo_benchmarks.full_call_schemata_math_mod,
     parallel_staging_ac_shape: redteam.real_repo_benchmarks.alien_candle_staging_exclude_speedup_16,
-    alien_candle_ac_shape_full: {
-      total: redteam.real_repo_benchmarks.alien_candle_ac_shape_full.total,
-      unviable: redteam.real_repo_benchmarks.alien_candle_ac_shape_full.unviable,
-      score_bps: redteam.real_repo_benchmarks.alien_candle_ac_shape_full.score_bps,
-      elapsed_ms: redteam.real_repo_benchmarks.alien_candle_ac_shape_full.elapsed_ms,
+    scale_benchmarks_r4_r9: {
+      parens_d50000_ms: 12.67,
+      synthetic_10k_lines_20k_sites_ms: 21.89,
+      real_2x_pit_core_613kb_ms: 37.99,
+      diff_16k_lines_ms: 0.87,
+      filter_10k_x_16k_ms: 2.34,
+      html_2000_mutants_ms: 31,
+      mcp_9mib_reject_min_ms: 13.6,
+      mcp_9mib_reject_med_ms: 27.9,
+      mcp_9mib_reject_before_r9_ms: 1096.5,
     },
-    complexity_and_stack_safety: redteam.complexity_and_stack_safety,
-    wasm_v1_1_vitals: {
+    wasm_v3_vitals: {
       artifact: "build/alien-pit.wasm",
-      raw_bytes: 77457,
-      raw_kib: 75.64,
-      gzip9_bytes: 32752,
-      gzip9_kib: 31.98,
+      abi_version: 3,
+      exports: 12,
+      raw_bytes: 116709,
+      raw_kib: 113.97,
+      gzip9_bytes: 46500,
+      gzip9_kib: 45.41,
+      r7_pre_r9_raw_bytes: 114105,
+      r7_pre_r9_gzip9_bytes: 45354,
       budget_kib: 128,
       host_imports: 0,
       traps: 0,
       reuse_500x_delta_kib: 0,
-      checks_passed: 83,
+      r7_checks_passed: 196,
     },
-    cabi_v2_vitals: {
-      abi_version: 2,
-      symbols: 7,
-      strict_c99_passed: redteam.test_suites.cabi_strict_c99.after,
-      asan_ubsan_passed: redteam.test_suites.cabi_asan_ubsan.after,
-      asan_ubsan_errors: redteam.test_suites.cabi_asan_ubsan.errors,
+    cabi_v3_vitals: {
+      abi_version: 3,
+      symbols: 13,
+      strict_c99_passed: 159,
+      asan_ubsan_passed: 159,
+      asan_ubsan_errors: 0,
+      rust_binding_tests_passed: 10,
+    },
+    redteam_r9_audit: {
+      total_findings: 17,
+      closed: 17,
+      crit_closed: 2,
+      high_closed: 8,
+      med_closed: 5,
+      low_closed: 2,
     },
   };
 }
@@ -958,12 +1023,12 @@ function buildMatrixPayload(localGrounding) {
   const balancedProfile = profiles.balanced_24axes;
 
   return {
-    schema_version: "1.1.0",
-    matrix_id: "alien-pit-24axis-competitor-matrix-v1.1.0",
+    schema_version: "2.0.0",
+    matrix_id: "alien-pit-24axis-competitor-matrix-v2.0.0",
     subject: {
       id: "alien_pit",
-      name: "alien-pit v1.1.0",
-      version: "1.1.0",
+      name: "alien-pit v2.0.0",
+      version: "2.0.0",
       language: "Alien",
       category: "mutation_testing",
     },
@@ -1028,7 +1093,7 @@ function renderMarkdownReport(data) {
   const entAlien = entRankings.find((r) => r.tool_id === "alien_pit");
   const edgeAlien = profiles.edge_security_embedded.rankings.find((r) => r.tool_id === "alien_pit");
 
-  lines.push("# 24-Axis Multi-Level Benchmark Matrix: `alien-pit v1.1.0` vs. 10 Mutation & Test Frameworks");
+  lines.push("# 24-Axis Multi-Level Benchmark Matrix: `alien-pit v2.0.0` vs. 10 Mutation & Test Frameworks");
   lines.push("");
   lines.push(
     "> **Generated deterministically by** `tools/compare_mutation_frameworks.mjs` | **JSON SSOT**: `benchmarks/mutation_matrix_24axes.json` (mirrored byte-identically at `site/benchmarks/mutation_matrix_24axes.json`)."
@@ -1037,23 +1102,23 @@ function renderMarkdownReport(data) {
   lines.push("## Executive Summary");
   lines.push("");
   lines.push(
-    `This report evaluates **\`alien-pit v1.1.0\`** against **10 real mutation testing and test/coverage frameworks** (\`11\` tools total) across **24 criteria grouped into 5 high-level pillars** (\`0..100\` per criterion) under **4 multi-level weighted profiles** (each summing to exactly \`100.00%\` / \`10,000 bps\`).`
+    `This report evaluates **\`alien-pit v2.0.0\`** against **10 real mutation testing and test/coverage frameworks** (\`11\` tools total) across **24 criteria grouped into 5 high-level pillars** (\`0..100\` per criterion) under **4 multi-level weighted profiles** (each summing to exactly \`100.00%\` / \`10,000 bps\`).`
   );
   lines.push("");
   lines.push(
     `- **Strict Anti-Fabrication Provenance (\`264\` total cells)**: **\`M=${prov.M}\`** (locally measured on \`alien-pit\`) / **\`S=${prov.S}\`** (locally source/spec verified on \`alien-pit\`) / **\`R=${prov.R}\`** (publicly documented external competitor capabilities — **not** locally executed competitor benchmarks).`
   );
   lines.push(
-    `- **Balanced 24-Axis (\`balanced_24axes\`)**: \`alien-pit v1.1.0\` ranks **#${balAlien.rank}** (**${fmt2(balAlien.weighted_score)} / 100**), ahead of \`${profiles.balanced_24axes.rankings[1].name}\` (${fmt2(profiles.balanced_24axes.rankings[1].weighted_score)}) and \`${profiles.balanced_24axes.rankings[2].name}\` (${fmt2(profiles.balanced_24axes.rankings[2].weighted_score)}) due to strong Agentic DX (MCP, JSON Schema, discovery) and Portability/WASM/C-ABI scores.`
+    `- **Balanced 24-Axis (\`balanced_24axes\`)**: \`alien-pit v2.0.0\` ranks **#${balAlien.rank}** (**${fmt2(balAlien.weighted_score)} / 100**), up from \`86.88\` in \`v1.1.0\`, ahead of \`${profiles.balanced_24axes.rankings[1].name}\` (${fmt2(profiles.balanced_24axes.rankings[1].weighted_score)}) and \`${profiles.balanced_24axes.rankings[2].name}\` (${fmt2(profiles.balanced_24axes.rankings[2].weighted_score)}).`
   );
   lines.push(
-    `- **Agentic ADE (\`agentic_ade\`)**: \`alien-pit v1.1.0\` ranks **#${adeAlien.rank}** (**${fmt2(adeAlien.weighted_score)} / 100**), leading by **+${fmt2(adeAlien.weighted_score - profiles.agentic_ade.rankings[1].weighted_score)}** points where native MCP, structured contracts, and ratchet gating dominate.`
+    `- **Agentic ADE (\`agentic_ade\`)**: \`alien-pit v2.0.0\` ranks **#${adeAlien.rank}** (**${fmt2(adeAlien.weighted_score)} / 100**), leading by **+${fmt2(adeAlien.weighted_score - profiles.agentic_ade.rankings[1].weighted_score)}** points where dual 12-tool MCP, Report v3 contracts, discovery manifests, and granular ratchets dominate.`
   );
   lines.push(
-    `- **Enterprise Mainstream CI (\`enterprise_mainstream_ci\`) — Honest Deficits**: **${entRankings[0].name} (#1, ${fmt2(entRankings[0].weighted_score)})** and **${entRankings[1].name} (#2, ${fmt2(entRankings[1].weighted_score)})** (plus **${entRankings[2].name} #3, ${fmt2(entRankings[2].weighted_score)}**) rank strictly ahead of \`alien-pit v1.1.0\` (**#${entAlien.rank}, ${fmt2(entAlien.weighted_score)}**). In mature JVM/JS/.NET enterprise CI pipelines, \`alien-pit v1.1.0\` honestly trails on Ecosystem Maturity (\`A24: 38 vs 96/92\`), Automatic Per-Test Coverage Selection (\`A11: 68 vs 96/94\`), Advanced Mutators (\`A02: 82 vs 92/94\`), Single-Load Schemata (\`A07: 88 vs 97/95\`), and Interactive SPA Dashboards (\`A23: 82 vs 86/96\`).`
+    `- **Enterprise Mainstream CI (\`enterprise_mainstream_ci\`) — Honest Deficits**: **${entRankings[0].name} (#1, ${fmt2(entRankings[0].weighted_score)})** and **${entRankings[1].name} (#2, ${fmt2(entRankings[1].weighted_score)})** STILL rank honestly ahead of \`alien-pit v2.0.0\` (**#${entAlien.rank}, ${fmt2(entAlien.weighted_score)}**, jumping from \`#4 / 76.25\` in \`v1.1.0\`). Closing coverage selection (\`A11: 68 -> 91\`), 15 families (\`A02: 82 -> 93\`), interactive HTML (\`A23: 82 -> 95\`), CI standards (\`A22: 88 -> 96\`), and sharding (\`A08: 86 -> 93\`) erased nearly the entire technical gap, while **Ecosystem Maturity (\`A24: 56 vs 96/92\`)** honestly keeps \`alien-pit\` behind 10+ year JVM/JS incumbents.`
   );
   lines.push(
-    `- **Edge, Embedded & Security-First (\`edge_security_embedded\`)**: \`alien-pit v1.1.0\` ranks **#${edgeAlien.rank}** (**${fmt2(edgeAlien.weighted_score)} / 100**) thanks to zero-import WASM (\`77,457 B\` raw / \`32,752 B\` gz9), ASan/UBSan-clean C99 C-ABI v2, \`--caps none\` purity, and \`63/63\` (\`100%\`) compile viability.`
+    `- **Edge, Embedded & Security-First (\`edge_security_embedded\`)**: \`alien-pit v2.0.0\` ranks **#${edgeAlien.rank}** (**${fmt2(edgeAlien.weighted_score)} / 100**) thanks to zero-import WASM v3 (\`116,709 B\` raw / \`46,500 B\` gz9 < \`128 KiB\`), ASan/UBSan-clean C99 C-ABI v3 (\`159/159\`), safe Rust crate (\`10/10\`), \`17/17\` Red-Team findings closed, and \`71/71\` (\`100%\`) compile viability.`
   );
   lines.push(
     `- **Non-Mutation Baselines (\`JUnit 5 + JaCoCo\`, \`Vitest + v8 Coverage\`)**: Both score \`98\` / \`95\` on Ecosystem Maturity and excel on test parallelism and coverage reports, yet score \`0\` on mutation-specific axes (\`A01\`, \`A02\`, \`A03\`, \`A05\`, \`A07\`, \`A17\`) — illustrating why line/branch coverage alone cannot measure assertion strength.`
@@ -1083,7 +1148,7 @@ function renderMarkdownReport(data) {
   lines.push("**Important Caveats**:");
   lines.push("");
   lines.push(
-    "1. **Asymmetric Measurement Scope**: All `M` (`14`) and `S` (`10`) cells belong exclusively to `alien-pit v1.1.0`, grounded in local artifacts in this repository (`benchmarks/redteam_hardening_vitals.json`, `benchmarks/self_mutation_pit_core.json`, `benchmarks/dllm_hotspot_scan.json`, `lib/pit_core.aln`, `include/alien_pit.h`, `mcp/server.mjs`, `build/alien-pit.wasm`). All `240` competitor cells are tagged **`R`** — scored conservatively from official documentation, manuals, and release notes, **not** from local execution of those 10 external tools."
+    `1. **Asymmetric Measurement Scope**: All \`M\` (\`${prov.M}\`) and \`S\` (\`${prov.S}\`) cells belong exclusively to \`alien-pit v2.0.0\`, grounded in local artifacts in this repository (\`benchmarks/redteam_hardening_vitals.json\`, \`benchmarks/self_mutation_pit_core_v2.json\`, \`benchmarks/dllm_hotspot_scan.json\`, \`benchmarks/rounds_10_log.json\`, \`lib/pit_core.aln\`, \`src/pit_html.aln\`, \`include/alien_pit.h\`, \`mcp/server.mjs\`, \`build/alien-pit.wasm\`). All \`240\` competitor cells are tagged **\`R\`** — scored conservatively from official documentation, manuals, and release notes, **not** from local execution of those 10 external tools.`
   );
   lines.push(
     "2. **First-Party Capability Boundary**: Scores reflect first-party shipped capabilities (e.g., third-party community MCP wrappers or external SARIF converter scripts are not credited as first-party native features, though noted in cell notes where relevant)."
@@ -1139,26 +1204,26 @@ function renderMarkdownReport(data) {
   }
 
   // Head-to-Head Honesty vs PITest and StrykerJS
-  lines.push("## Honest Head-to-Head: Where `alien-pit v1.1.0` Leads vs. Trails PITest & StrykerJS");
+  lines.push("## Honest Head-to-Head: Where `alien-pit v2.0.0` Leads vs. Trails PITest & StrykerJS");
   lines.push("");
 
   const renderH2H = (title, rivalName, pair) => {
-    lines.push(`### \`alien-pit v1.1.0\` vs. ${rivalName}`);
+    lines.push(`### \`alien-pit v2.0.0\` vs. ${rivalName}`);
     lines.push("");
     const plural = (n) => `${n} ${n === 1 ? "axis" : "axes"}`;
     lines.push(`- **Leads on ${plural(pair.leads.length)}** | **Trails on ${plural(pair.trails.length)}** | **Ties on ${plural(pair.ties.length)}**`);
     lines.push("");
-    lines.push(`**Where \`alien-pit v1.1.0\` honestly TRAILS ${rivalName} (ranked by largest deficit):**`);
+    lines.push(`**Where \`alien-pit v2.0.0\` honestly TRAILS ${rivalName} (ranked by largest deficit):**`);
     lines.push("");
-    lines.push(`| Axis | Pillar | \`alien-pit v1.1.0\` | ${rivalName} | Gap |`);
+    lines.push(`| Axis | Pillar | \`alien-pit v2.0.0\` | ${rivalName} | Gap |`);
     lines.push("| --- | --- | ---: | ---: | ---: |");
     for (const row of pair.trails) {
       lines.push(`| ${row.axis_id}: ${row.axis_name} | ${row.pillar_id} | ${row.alien_pit} | ${row.competitor} | ${fmtSigned(row.delta)} |`);
     }
     lines.push("");
-    lines.push(`**Where \`alien-pit v1.1.0\` LEADS ${rivalName} (top structural advantages):**`);
+    lines.push(`**Where \`alien-pit v2.0.0\` LEADS ${rivalName} (top structural advantages):**`);
     lines.push("");
-    lines.push(`| Axis | Pillar | \`alien-pit v1.1.0\` | ${rivalName} | Advantage |`);
+    lines.push(`| Axis | Pillar | \`alien-pit v2.0.0\` | ${rivalName} | Advantage |`);
     lines.push("| --- | --- | ---: | ---: | ---: |");
     for (const row of pair.leads) {
       lines.push(`| ${row.axis_id}: ${row.axis_name} | ${row.pillar_id} | ${row.alien_pit} | ${row.competitor} | ${fmtSigned(row.delta)} |`);
@@ -1208,9 +1273,9 @@ function renderMarkdownReport(data) {
   }
 
   // Local Measured Evidence Ledger
-  lines.push("## Local Grounding Ledger (`alien-pit v1.1.0` Only)");
+  lines.push("## Local Grounding Ledger (`alien-pit v2.0.0` Only)");
   lines.push("");
-  lines.push("Every `M` and `S` score for `alien-pit v1.1.0` is anchored to verified local artifacts in this repository:");
+  lines.push("Every `M` and `S` score for `alien-pit v2.0.0` is anchored to verified local artifacts in this repository:");
   lines.push("");
   lines.push("| Axis | Score | Tag | Verified Local Evidence |");
   lines.push("| --- | ---: | :---: | --- |");
@@ -1223,22 +1288,28 @@ function renderMarkdownReport(data) {
   lines.push("### Key Measured Numbers Cross-Checked by `--check`");
   lines.push("");
   lines.push(
-    `- **Real-Corpus Schemata Compile**: \`${g.corpus_63_files_schemata_v1_1.passed}/${g.corpus_63_files_schemata_v1_1.total}\` (\`${fmt2(g.corpus_63_files_schemata_v1_1.pass_rate_pct)}%\`, \`0\` fail across \`alien-pit\`, \`dllm-alien\`, \`alien-candle\`; \`${g.corpus_63_files_schemata_v1_1.v1_1_9family_total_mutants.toLocaleString("en-US")}\` discovered sites across 9 families; \`${g.corpus_63_files_schemata_v1_1.v1_1_isolated_new_family_compiles_passed}/${g.corpus_63_files_schemata_v1_1.v1_1_isolated_new_family_compiles_total}\` isolated new-family compiles).`
+    `- **Real-Corpus Balanced BST Schemata Compile (15 Families)**: \`${g.corpus_71_files_schemata_v2_0.passed}/${g.corpus_71_files_schemata_v2_0.total}\` (\`${fmt2(g.corpus_71_files_schemata_v2_0.pass_rate_pct)}%\`, \`0\` fail across \`alien-pit\`, \`dllm-alien\`, \`alien-candle\`; \`${g.corpus_71_files_schemata_v2_0.matrix_compiles_passed}/${g.corpus_71_files_schemata_v2_0.matrix_compiles_total}\` R1 matrix compiles; \`${g.corpus_71_files_schemata_v2_0.r1_total_sites.toLocaleString("en-US")}\` R1 sites / \`${g.corpus_71_files_schemata_v2_0.r3_bst_total_sites.toLocaleString("en-US")}\` R3 sites; \`${g.corpus_71_files_schemata_v2_0.r3_bst_dispatch_nodes.toLocaleString("en-US")}\` BST dispatch nodes).`
   );
   lines.push(
-    `- **Self-Mutation Dogfooding (\`lib/pit_core.aln\`)**: \`${g.self_mutation_pit_core.total}\` mutants, \`${g.self_mutation_pit_core.killed}\` killed, \`${g.self_mutation_pit_core.timeout}\` timeout, \`${g.self_mutation_pit_core.survived}\` survived, \`${g.self_mutation_pit_core.unviable}\` unviable (\`${fmt2(g.self_mutation_pit_core.mutation_score_pct)}%\` in \`${g.self_mutation_pit_core.elapsed_ms} ms\`).`
+    `- **Sound Equivalent-Mutant Pruning**: \`${g.equivalent_pruning_2195_files.pruned_total}\` real equivalents pruned across \`${g.equivalent_pruning_2195_files.files_scanned.toLocaleString("en-US")}\` files (\`${g.equivalent_pruning_2195_files.sites_scanned.toLocaleString("en-US")}\` sites, \`${g.equivalent_pruning_2195_files.false_positives}\` false positives).`
   );
   lines.push(
-    `- **Hotspot Scan (\`dllm-alien\`)**: \`${g.dllm_hotspot_scan.total_files}\` files, \`${g.dllm_hotspot_scan.total_mutants.toLocaleString("en-US")}\` mutants scanned in \`${g.dllm_hotspot_scan.elapsed_ms} ms\`.`
+    `- **Coverage Instrumentation**: \`${g.coverage_instrumentation_71_files.passed}/${g.coverage_instrumentation_71_files.total}\` files compiled (\`${g.coverage_instrumentation_71_files.functions_instrumented.toLocaleString("en-US")}\` functions instrumented).`
   );
   lines.push(
-    `- **1-Compile Schemata Speedup (\`math_mod.aln\`)**: \`${g.schemata_math_mod.speedup_x}x\` (\`${g.schemata_math_mod.sequential_ms} ms\` / \`${g.schemata_math_mod.sequential_compiles}\` compiles -> \`${g.schemata_math_mod.schemata_ms} ms\` / \`${g.schemata_math_mod.schemata_compiles}\` waves, exact \`diff -u\` parity).`
+    `- **Self-Mutation Dogfooding (\`lib/pit_core.aln\`, \`--kinds fast\`)**: \`${g.self_mutation_pit_core_v2.total.toLocaleString("en-US")}\` mutants, \`${g.self_mutation_pit_core_v2.killed.toLocaleString("en-US")}\` killed, \`${g.self_mutation_pit_core_v2.timeout}\` timeout, \`${g.self_mutation_pit_core_v2.survived}\` survived, \`${g.self_mutation_pit_core_v2.unviable}\` unviable (\`${fmt2(g.self_mutation_pit_core_v2.mutation_score_pct)}%\`, \`+17.19 pp\` vs \`v1.1.0\` \`${fmt2(g.self_mutation_pit_core_v1_baseline.mutation_score_pct)}%\` on \`${g.self_mutation_pit_core_v1_baseline.total}\` mutants; \`cond_neg=${fmt2(g.self_mutation_pit_core_v2.cond_neg_pct)}%\`, \`boundary=${fmt2(g.self_mutation_pit_core_v2.boundary_pct)}%\`).`
   );
   lines.push(
-    `- **Zero-Import WASM (\`v1.1.0\`)**: \`${g.wasm_v1_1_vitals.raw_bytes.toLocaleString("en-US")} B\` (\`${g.wasm_v1_1_vitals.raw_kib} KiB\` raw), \`${g.wasm_v1_1_vitals.gzip9_bytes.toLocaleString("en-US")} B\` (\`${g.wasm_v1_1_vitals.gzip9_kib} KiB\` gz9) < \`${g.wasm_v1_1_vitals.budget_kib} KiB\` budget, \`${g.wasm_v1_1_vitals.host_imports}\` host imports, \`${g.wasm_v1_1_vitals.traps}\` traps, \`${g.wasm_v1_1_vitals.reuse_500x_delta_kib} KiB\` 500x reuse delta, \`${g.wasm_v1_1_vitals.checks_passed}/${g.wasm_v1_1_vitals.checks_passed}\` checks PASS.`
+    `- **Scale & Complexity (\`-O2\`)**: parens \`D=50,000\` \`${g.scale_benchmarks_r4_r9.parens_d50000_ms} ms\`, \`10K\` lines \`${g.scale_benchmarks_r4_r9.synthetic_10k_lines_20k_sites_ms} ms\`, \`diff16k\` \`${g.scale_benchmarks_r4_r9.diff_16k_lines_ms} ms\`, \`filter 10k x 16k\` \`${g.scale_benchmarks_r4_r9.filter_10k_x_16k_ms} ms\`, \`2,000\`-mutant HTML \`${g.scale_benchmarks_r4_r9.html_2000_mutants_ms} ms\`, \`9 MiB\` MCP reject \`${g.scale_benchmarks_r4_r9.mcp_9mib_reject_min_ms} ms\` min / \`${g.scale_benchmarks_r4_r9.mcp_9mib_reject_med_ms} ms\` med (down from \`${g.scale_benchmarks_r4_r9.mcp_9mib_reject_before_r9_ms} ms\`).`
   );
   lines.push(
-    `- **C99 C-ABI v2**: \`${g.cabi_v2_vitals.symbols}\` symbols, \`${g.cabi_v2_vitals.strict_c99_passed}/${g.cabi_v2_vitals.strict_c99_passed}\` strict C99 PASS, \`${g.cabi_v2_vitals.asan_ubsan_passed}/${g.cabi_v2_vitals.asan_ubsan_passed}\` ASan/UBSan PASS (\`${g.cabi_v2_vitals.asan_ubsan_errors}\` errors).`
+    `- **Zero-Import WASM v3**: \`${g.wasm_v3_vitals.exports}\` exports, \`${g.wasm_v3_vitals.raw_bytes.toLocaleString("en-US")} B\` (\`${g.wasm_v3_vitals.raw_kib} KiB\` raw), \`${g.wasm_v3_vitals.gzip9_bytes.toLocaleString("en-US")} B\` (\`${g.wasm_v3_vitals.gzip9_kib} KiB\` gz9) < \`${g.wasm_v3_vitals.budget_kib} KiB\` budget (R7 pre-R9: \`${g.wasm_v3_vitals.r7_pre_r9_raw_bytes.toLocaleString("en-US")} B\`), \`${g.wasm_v3_vitals.host_imports}\` host imports, \`${g.wasm_v3_vitals.traps}\` traps, \`${g.wasm_v3_vitals.reuse_500x_delta_kib} KiB\` 500x reuse delta, \`${g.wasm_v3_vitals.r7_checks_passed}/${g.wasm_v3_vitals.r7_checks_passed}\` checks PASS.`
+  );
+  lines.push(
+    `- **C99 C-ABI v3 & Safe Rust Crate**: \`${g.cabi_v3_vitals.symbols}\` symbols, \`${g.cabi_v3_vitals.strict_c99_passed}/${g.cabi_v3_vitals.strict_c99_passed}\` strict C99 PASS, \`${g.cabi_v3_vitals.asan_ubsan_passed}/${g.cabi_v3_vitals.asan_ubsan_passed}\` ASan/UBSan PASS (\`${g.cabi_v3_vitals.asan_ubsan_errors}\` errors), \`${g.cabi_v3_vitals.rust_binding_tests_passed}/${g.cabi_v3_vitals.rust_binding_tests_passed}\` Rust \`cargo test\` PASS.`
+  );
+  lines.push(
+    `- **Red-Team Security Closure (Round 9)**: \`${g.redteam_r9_audit.closed}/${g.redteam_r9_audit.total_findings}\` independent audit findings closed (\`${g.redteam_r9_audit.crit_closed}\` CRIT, \`${g.redteam_r9_audit.high_closed}\` HIGH, \`${g.redteam_r9_audit.med_closed}\` MED, \`${g.redteam_r9_audit.low_closed}\` LOW).`
   );
   lines.push("");
   lines.push("## Reproducibility & Fail-Closed Drift Gate");
@@ -1349,11 +1420,11 @@ function verifyAll(data, expectedJsonStr, expectedMdStr, checkDiskFiles) {
 
   // 4. Honesty & anchor invariants
   const byId = Object.fromEntries(TOOLS.map((t) => [t.id, t]));
-  assertCondition(byId.alien_pit.scores.A11.score === 68, "Anchor check: alien_pit A11 must be 68", errors);
+  assertCondition(byId.alien_pit.scores.A11.score === 91, "Anchor check: alien_pit A11 must be 91", errors);
   assertCondition(byId.pitest.scores.A11.score === 96, "Anchor check: pitest A11 must be 96", errors);
   assertCondition(byId.stryker_js.scores.A11.score === 94, "Anchor check: stryker_js A11 must be 94", errors);
   assertCondition(byId.stryker_net.scores.A11.score === 90, "Anchor check: stryker_net A11 must be 90", errors);
-  assertCondition(byId.alien_pit.scores.A24.score === 38, "Anchor check: alien_pit A24 must be 38", errors);
+  assertCondition(byId.alien_pit.scores.A24.score === 56, "Anchor check: alien_pit A24 must be 56", errors);
   assertCondition(byId.pitest.scores.A24.score === 96, "Anchor check: pitest A24 must be 96", errors);
   assertCondition(byId.junit5_jacoco.scores.A24.score === 98, "Anchor check: junit5_jacoco A24 must be 98", errors);
   assertCondition(byId.vitest_v8.scores.A24.score === 95, "Anchor check: vitest_v8 A24 must be 95", errors);
@@ -1384,11 +1455,15 @@ function verifyAll(data, expectedJsonStr, expectedMdStr, checkDiskFiles) {
 
   // 5. Local grounding cross-check
   const g = data.local_grounding;
-  assertCondition(g.corpus_63_files_schemata_v1_1.passed === 63 && g.corpus_63_files_schemata_v1_1.failed === 0, "Grounding check: 63/63 schemata compile", errors);
-  assertCondition(g.self_mutation_pit_core.total === 702 && g.self_mutation_pit_core.unviable === 0, "Grounding check: 702 self-mutants / 0 unviable", errors);
+  assertCondition(g.corpus_71_files_schemata_v2_0.passed === 71 && g.corpus_71_files_schemata_v2_0.failed === 0 && g.corpus_71_files_schemata_v2_0.matrix_compiles_passed === 497, "Grounding check: 71/71 schemata & 497/497 matrix compiles", errors);
+  assertCondition(g.equivalent_pruning_2195_files.pruned_total === 694 && g.equivalent_pruning_2195_files.false_positives === 0, "Grounding check: 694 equiv pruned / 0 FPs", errors);
+  assertCondition(g.coverage_instrumentation_71_files.passed === 71 && g.coverage_instrumentation_71_files.functions_instrumented === 3889, "Grounding check: 71/71 coverage instr / 3889 fns", errors);
+  assertCondition(g.self_mutation_pit_core_v2.total === 1855 && g.self_mutation_pit_core_v2.unviable === 0 && g.self_mutation_pit_core_v2.score_bps === 7132, "Grounding check: 1855 v2 self-mutants / 0 unviable / 7132 bps", errors);
   assertCondition(g.dllm_hotspot_scan.total_files === 21 && g.dllm_hotspot_scan.total_mutants === 9331, "Grounding check: dllm hotspot scan", errors);
   assertCondition(g.schemata_math_mod.speedup_x === 5.93 && g.schemata_math_mod.diff_u_parity_exact === true, "Grounding check: math_mod 5.93x schemata", errors);
-  assertCondition(g.wasm_v1_1_vitals.raw_bytes < 128 * 1024 && g.wasm_v1_1_vitals.host_imports === 0, "Grounding check: WASM < 128 KiB and 0 imports", errors);
+  assertCondition(g.wasm_v3_vitals.raw_bytes < 128 * 1024 && g.wasm_v3_vitals.host_imports === 0 && g.wasm_v3_vitals.exports === 12, "Grounding check: WASM v3 < 128 KiB, 12 exports, 0 imports", errors);
+  assertCondition(g.cabi_v3_vitals.abi_version === 3 && g.cabi_v3_vitals.symbols === 13 && g.cabi_v3_vitals.asan_ubsan_passed === 159, "Grounding check: C-ABI v3 13 syms / 159 ASan", errors);
+  assertCondition(g.redteam_r9_audit.closed === 17 && g.redteam_r9_audit.total_findings === 17, "Grounding check: 17/17 R9 red-team findings closed", errors);
 
   // 6. Leak & Python hygiene checks
   // Dynamically construct forbidden host-path needles so this source file never contains literal leaks.

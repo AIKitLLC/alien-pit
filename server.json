@@ -1,0 +1,167 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.aikitllc/alien-pit",
+  "title": "alien-pit Mutation Testing MCP",
+  "description": "Agent-first mutation testing (15 families, 12 MCP tools, 0-import WASM v3 & C-ABI v3).",
+  "version": "2.0.0",
+  "websiteUrl": "https://aikitllc.github.io/alien-pit/",
+  "repository": {
+    "url": "https://github.com/AIKitLLC/alien-pit",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@aikitllc/alien-pit",
+      "version": "2.0.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "ALIEN_PIT_BIN",
+          "description": "Optional path to the native alien-pit binary for pit_scan_dir and pit_run tools.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "ALIEN_PIT_WASM",
+          "description": "Optional override path to zero-import alien-pit.wasm v3 (defaults to build/alien-pit.wasm or site/alien-pit.wasm).",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ],
+  "_meta": {
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "license": "MIT OR Apache-2.0",
+      "protocolVersion": "2024-11-05",
+      "runtimeDependencies": 0,
+      "mutatorFamilies": 15,
+      "cAbiVersion": 3,
+      "cAbiSymbols": 13,
+      "wasmAbiVersion": 3,
+      "wasmExports": 12,
+      "wasmBytes": 116709,
+      "wasmGzip9Bytes": 46500,
+      "wasmHostImports": 0,
+      "transports": {
+        "npmStdio": {
+          "package": "@aikitllc/alien-pit",
+          "bin": "alien-pit-mcp",
+          "entry": "mcp/server.mjs",
+          "command": "npx",
+          "args": ["-y", "@aikitllc/alien-pit"],
+          "framing": ["ndjson-jsonrpc-2.0", "content-length"],
+          "wasmAbiVersion": 3,
+          "wasmExports": 12,
+          "wasmBytes": 116709,
+          "wasmGzip9Bytes": 46500,
+          "wasmHostImports": 0,
+          "toolCount": 12,
+          "resourceCount": 5,
+          "promptCount": 3
+        },
+        "nativeBinaryStdio": {
+          "serverName": "alien-pit-native-mcp",
+          "command": "alien-pit",
+          "args": ["mcp"],
+          "version": "2.0.0",
+          "framing": "ndjson-jsonrpc-2.0",
+          "nodeRequired": false,
+          "wasmRequired": false,
+          "toolCount": 12,
+          "resourceCount": 3,
+          "promptCount": 3,
+          "releaseUrl": "https://github.com/AIKitLLC/alien-pit/releases/tag/v2.0.0"
+        }
+      },
+      "tools": [
+        {
+          "name": "pit_scan",
+          "backend": "wasm|native",
+          "description": "Scan Alien (.aln) source across 15 mutator families with kinds/limit/fields projection."
+        },
+        {
+          "name": "pit_scan_diff",
+          "backend": "wasm|native",
+          "description": "Filter Alien source mutants to lines added or modified in a unified diff with strict suffix boundaries."
+        },
+        {
+          "name": "pit_apply_mutant",
+          "backend": "wasm|native",
+          "description": "Apply a 1-based mutant_id and return the exact patched Alien source."
+        },
+        {
+          "name": "pit_emit_schemata",
+          "backend": "wasm|native",
+          "description": "Emit 1-compile Balanced O(log K) Full-Call Mutant Schemata wrapping eligible sites."
+        },
+        {
+          "name": "pit_score",
+          "backend": "wasm|native",
+          "description": "Compute PITest mutation score in basis points (0..10000; timeout counts as killed)."
+        },
+        {
+          "name": "pit_equivalents",
+          "backend": "wasm|native",
+          "description": "Detect and list provably equivalent mutants with static proof reason tags."
+        },
+        {
+          "name": "pit_coverage",
+          "backend": "wasm|native",
+          "description": "Instrument executable def/def- bodies with coverage probe calls preserving line numbers."
+        },
+        {
+          "name": "pit_triage",
+          "backend": "wasm|native",
+          "description": "Rank surviving and NO_COVERAGE mutants by remediation priority (P0/P1/P2) with limit/fields projection."
+        },
+        {
+          "name": "pit_diff_report",
+          "backend": "wasm|native",
+          "description": "Compare two JSON v2/v3 mutation reports for score deltas, survivor churn, and fail-closed regression status."
+        },
+        {
+          "name": "pit_shard_plan",
+          "backend": "wasm|native",
+          "description": "Compute deterministic round-robin CI shard counts (K/N) over discovered mutation sites."
+        },
+        {
+          "name": "pit_scan_dir",
+          "backend": "cli|native",
+          "description": "Rank mutation hotspots recursively across a directory of .aln files."
+        },
+        {
+          "name": "pit_run",
+          "backend": "cli|native",
+          "description": "Run mutation testing (parallel-stage, schemata, in-process {IDS}, patch) with equivalent pruning, coverage selection, sharding, Merkle history cache, and JSON v2/v3, HTML, JUnit, LCOV, SVG badge, PR comment, and SARIF outputs."
+        }
+      ],
+      "resources": [
+        "alien-pit://llms.txt",
+        "alien-pit://agents.md",
+        "alien-pit://skill.md",
+        "alien-pit://schema/report-v2.json",
+        "alien-pit://schema/report-v3.json"
+      ],
+      "prompts": [
+        "kill-survivors",
+        "pr-diff-gate",
+        "coverage-audit"
+      ],
+      "endpoints": {
+        "homepage": "https://aikitllc.github.io/alien-pit/",
+        "llmsTxt": "https://aikitllc.github.io/alien-pit/llms.txt",
+        "llmsFullTxt": "https://aikitllc.github.io/alien-pit/llms-full.txt",
+        "agentCard": "https://aikitllc.github.io/alien-pit/.well-known/agent.json",
+        "mcpDiscovery": "https://aikitllc.github.io/alien-pit/.well-known/mcp.json",
+        "reportSchemaV2": "https://aikitllc.github.io/alien-pit/schema/report-v2.schema.json",
+        "reportSchemaV3": "https://aikitllc.github.io/alien-pit/schema/report-v3.schema.json",
+        "wasmBinary": "https://aikitllc.github.io/alien-pit/alien-pit.wasm"
+      }
+    }
+  }
+}

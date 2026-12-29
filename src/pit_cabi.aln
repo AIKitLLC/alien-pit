@@ -18,7 +18,7 @@
       ((fx= n 0) 0)
       (t (progn (ffi-write-bytes dst n s) n)))))
 
-(def pit-abi-version () -> i64 2)
+(def pit-abi-version () -> i64 3)
 
 (def pit-count-mutants ((src-ptr int) (src-len i64)) -> i64 !ffi
   (cond
@@ -112,6 +112,103 @@
            (denom (fx+ caught survived)))
       (if (fx<= denom 0) 10000 (fx/ (fx* caught 10000) denom)))))
 
+(def pit-version-str ((out-ptr int) (out-cap i64)) -> i64 !ffi
+  (write-fit out-ptr out-cap "2.0.0"))
+
+(def pit-count-equivalents ((src-ptr int) (src-len i64)) -> i64 !ffi
+  (cond
+    ((not (ptr-valid? src-ptr)) -2)
+    ((or (fx< src-len 0) (fx> src-len (max-src-bytes))) -1)
+    ((fx= src-len 0) 0)
+    (t
+     (let* ((src (ffi-read-str src-ptr src-len))
+            (sites (pit/pit-discover-mutants src)))
+       (pit/pit-count-equivalents src sites)))))
+
+(def pit-equivalents-json ((src-ptr int) (src-len i64) (out-ptr int) (out-cap i64)) -> i64 !ffi
+  (cond
+    ((or (not (ptr-valid? src-ptr)) (not (ptr-valid? out-ptr))) -2)
+    ((or (fx< src-len 0) (fx> src-len (max-src-bytes))
+         (fx< out-cap 0) (fx> out-cap (max-out-bytes)))
+     -1)
+    (t
+     (let* ((src (if (fx= src-len 0) "" (ffi-read-str src-ptr src-len)))
+            (sites (pit/pit-discover-mutants src))
+            (pr (pit/pit-prune-equivalents src sites))
+            (js (pit/pit-equivalents-to-json src (cdr pr))))
+       (write-fit out-ptr out-cap js)))))
+
+(def- probe-start-byte? ((c i64)) -> bool
+  (or (and (fx>= c 65) (fx<= c 90))
+      (and (fx>= c 97) (fx<= c 122))
+      (fx= c 95)))
+
+(def- probe-cont-byte? ((c i64)) -> bool
+  (or (probe-start-byte? c)
+      (and (fx>= c 48) (fx<= c 57))
+      (fx= c 45)
+      (fx= c 47)
+      (fx= c 63)
+      (fx= c 33)))
+
+(def- valid-probe-rest? ((s str) (i i64) (n i64)) -> bool
+  (cond
+    ((fx>= i n) t)
+    ((not (probe-cont-byte? (byte s i))) nil)
+    (t (valid-probe-rest? s (fx+ i 1) n))))
+
+(def- valid-probe-fn? ((s str)) -> bool
+  (let ((n (len s)))
+    (and (fx>= n 1)
+         (fx<= n 64)
+         (probe-start-byte? (byte s 0))
+         (valid-probe-rest? s 1 n))))
+
+(def pit-instrument-cov ((src-ptr int) (src-len i64)
+                         (probe-ptr int) (probe-len i64)
+                         (out-ptr int) (out-cap i64)) -> i64 !ffi
+  (cond
+    ((or (not (ptr-valid? src-ptr)) (not (ptr-valid? probe-ptr)) (not (ptr-valid? out-ptr))) -2)
+    ((or (fx< src-len 0) (fx> src-len (max-src-bytes))
+         (fx<= probe-len 0) (fx> probe-len 64)
+         (fx< out-cap 0) (fx> out-cap (max-out-bytes)))
+     -1)
+    (t
+     (let ((probe (ffi-read-str probe-ptr probe-len)))
+       (if (not (valid-probe-fn? probe))
+         -1
+         (let* ((src (if (fx= src-len 0) "" (ffi-read-str src-ptr src-len)))
+                (pr (pit/pit-instrument-coverage src probe)))
+           (write-fit out-ptr out-cap (car pr))))))))
+
+(def pit-diff-reports-json ((prev-ptr int) (prev-len i64)
+                            (curr-ptr int) (curr-len i64)
+                            (out-ptr int) (out-cap i64)) -> i64 !ffi
+  (cond
+    ((or (not (ptr-valid? prev-ptr)) (not (ptr-valid? curr-ptr)) (not (ptr-valid? out-ptr))) -2)
+    ((or (fx< prev-len 0) (fx> prev-len (max-src-bytes))
+         (fx< curr-len 0) (fx> curr-len (max-src-bytes))
+         (fx< out-cap 0) (fx> out-cap (max-out-bytes)))
+     -1)
+    (t
+     (let* ((prev (if (fx= prev-len 0) "" (ffi-read-str prev-ptr prev-len)))
+            (curr (if (fx= curr-len 0) "" (ffi-read-str curr-ptr curr-len)))
+            (js (pit/pit-diff-reports-json prev curr)))
+       (write-fit out-ptr out-cap js)))))
+
+(def pit-shard-count ((src-ptr int) (src-len i64)
+                      (shard-idx i64) (shard-total i64)) -> i64 !ffi
+  (cond
+    ((not (ptr-valid? src-ptr)) -2)
+    ((or (fx< src-len 0) (fx> src-len (max-src-bytes))
+         (fx<= shard-total 0) (fx< shard-idx 0) (fx>= shard-idx shard-total))
+     -1)
+    ((fx= src-len 0) 0)
+    (t
+     (let* ((src (ffi-read-str src-ptr src-len))
+            (sites (pit/pit-discover-mutants src)))
+       (pvec-len (pit/pit-shard-sites sites shard-idx shard-total))))))
+
 (export-c "pit_abi_version" pit-abi-version () -> i32 :on-error -5)
 (export-c "pit_count_mutants" pit-count-mutants
           ((src-ptr c-ptr) (src-len i32)) -> i32 :on-error -5)
@@ -132,5 +229,22 @@
            (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -5)
 (export-c "pit_score_bps" pit-score-bps
           ((killed i32) (timeout i32) (survived i32)) -> i32 :on-error -5)
+(export-c "pit_version_str" pit-version-str
+          ((out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -5)
+(export-c "pit_count_equivalents" pit-count-equivalents
+          ((src-ptr c-ptr) (src-len i32)) -> i32 :on-error -5)
+(export-c "pit_equivalents_json" pit-equivalents-json
+          ((src-ptr c-ptr) (src-len i32) (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -5)
+(export-c "pit_instrument_cov" pit-instrument-cov
+          ((src-ptr c-ptr) (src-len i32)
+           (probe-ptr c-ptr) (probe-len i32)
+           (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -5)
+(export-c "pit_diff_reports_json" pit-diff-reports-json
+          ((prev-ptr c-ptr) (prev-len i32)
+           (curr-ptr c-ptr) (curr-len i32)
+           (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -5)
+(export-c "pit_shard_count" pit-shard-count
+          ((src-ptr c-ptr) (src-len i32)
+           (shard-idx i32) (shard-total i32)) -> i32 :on-error -5)
 
 (def main () -> i64 0)

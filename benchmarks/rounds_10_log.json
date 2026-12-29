@@ -1,0 +1,819 @@
+{
+  "schema_version": "1.0",
+  "ledger_id": "alien-pit-v2-10-rounds",
+  "project": "alien-pit",
+  "baseline_version": "1.1.0",
+  "baseline_commit": "45fd308",
+  "target_version": "2.0.0",
+  "total_rounds_planned": 10,
+  "platform": "aarch64-apple-darwin",
+  "current_round": 10,
+  "hygiene_policy": {
+    "no_host_path_leaks": true,
+    "python_files_allowed": 0,
+    "external_runtime_deps_allowed": 0,
+    "wasm_budget_kib_hard_cap": 128,
+    "wasm_budget_kib_round1_target": 100
+  },
+  "rounds": [
+    {
+      "round": 0,
+      "label": "v1.1.0 baseline",
+      "status": "completed",
+      "recorded_date": "2026-12-29",
+      "version": "1.1.0",
+      "commit": "45fd308",
+      "sources": [
+        "CHANGELOG.md",
+        "README.md",
+        "AGENTS.md",
+        "benchmarks/mutation_matrix_24axes.json",
+        "benchmarks/redteam_hardening_vitals.json"
+      ],
+      "metrics": {
+        "mutator_families": 9,
+        "family_names": [
+          "boundary",
+          "cond_neg",
+          "arith",
+          "bitwise",
+          "bool_const",
+          "branch",
+          "eq_neg",
+          "const_num",
+          "return_val"
+        ],
+        "schemata_corpus_wave1": {
+          "passed": 63,
+          "total": 63,
+          "failed": 0,
+          "pass_rate_pct": 100.0,
+          "breakdown": {
+            "alien_pit": "4/4",
+            "dllm_alien": "23/23",
+            "alien_candle": "36/36"
+          },
+          "total_sites": 43346,
+          "sites_core_6": 27254,
+          "sites_new_3": {
+            "eq_neg": 3701,
+            "const_num": 10693,
+            "return_val": 1698
+          },
+          "isolated_new_family_compiles": "252/252"
+        },
+        "wasm_vitals": {
+          "raw_bytes": 77457,
+          "raw_kib": 75.64,
+          "gzip9_bytes": 32752,
+          "gzip9_kib": 31.98,
+          "budget_kib": 128,
+          "host_imports": 0,
+          "traps": 0,
+          "reuse_500x_delta_kib": 0
+        },
+        "native_cli_bytes": 433848,
+        "performance": {
+          "native_mcp_median_ms": 4.86,
+          "native_mcp_warm_pit_run_ms": 12.47,
+          "history_cache_cold_ms": 5468,
+          "history_cache_warm_wall_ms": 41,
+          "history_cache_warm_internal_ms": 1,
+          "history_cache_speedup_x": 133,
+          "in_process_schemata_ms": 2053,
+          "sequential_ms": 5493,
+          "in_process_schemata_speedup_x": 2.68,
+          "full_call_schemata_math_mod_speedup_x": 5.93,
+          "parallel_staging_speedup_vs_seq_x": 2.88,
+          "hotspot_scan_dllm_21files_9331mutants_ms": 57
+        },
+        "test_suites": {
+          "cabi_asan_ubsan": { "passed": 84, "failed": 0 },
+          "wasm_node_esm": { "passed": 92, "failed": 0 },
+          "dual_mcp": { "passed": 134, "failed": 0 },
+          "repro_sh_e2e_gate": { "passed": 31, "failed": 0 }
+        },
+        "matrix_24axes": {
+          "provenance": { "M": 14, "S": 10, "R": 240, "total_cells": 264 },
+          "profiles": {
+            "balanced_24axes": { "rank": 1, "weighted_score": 86.88, "weighted_score_bps": 8688 },
+            "agentic_ade": { "rank": 1, "weighted_score": 91.93, "weighted_score_bps": 9193 },
+            "enterprise_mainstream_ci": {
+              "rank": 4,
+              "weighted_score": 76.25,
+              "weighted_score_bps": 7625,
+              "leader": "StrykerJS 8+",
+              "leader_score": 87.19,
+              "delta_vs_leader": -10.94
+            },
+            "edge_security_embedded": { "rank": 1, "weighted_score": 92.59, "weighted_score_bps": 9259 }
+          },
+          "axis_scores": {
+            "A01": 92,
+            "A02": 82,
+            "A03": 98,
+            "A04": 86,
+            "A05": 88,
+            "A06": 94,
+            "A07": 88,
+            "A08": 86,
+            "A09": 95,
+            "A10": 84,
+            "A11": 68,
+            "A12": 96,
+            "A13": 97,
+            "A14": 96,
+            "A15": 98,
+            "A16": 96,
+            "A17": 94,
+            "A18": 97,
+            "A19": 98,
+            "A20": 96,
+            "A21": 95,
+            "A22": 88,
+            "A23": 82,
+            "A24": 38
+          }
+        }
+      },
+      "notes": "Baseline snapshot on tag v1.1.0 (45fd308). Note: benchmarks/redteam_hardening_vitals.json retains earlier v0.3.0 snapshot metrics (72/72 C-ABI, 83/83 WASM, 72,768 B WASM)."
+    },
+    {
+      "round": 1,
+      "label": "15 mutator families + A04 safety + ecosystem/bindings",
+      "status": "completed",
+      "recorded_date": "2026-12-29",
+      "tracks": [
+        {
+          "board_seq": 402,
+          "agent": "r1-mutators-15",
+          "scope": "A01/A02/A04: 6 new mutator families (10..15), A04 linear/t-shadow safety, zero-alloc streaming JSON",
+          "files_modified": ["lib/pit_core.aln"],
+          "diff_stats": { "insertions": 776, "deletions": 138, "total_lines": 3704 },
+          "new_exports_count": 12,
+          "new_exports": [
+            "PIT-KIND-INCR-DECR",
+            "PIT-KIND-NEGATE-ARITH",
+            "PIT-KIND-ARG-SWAP",
+            "PIT-KIND-STR-CONST",
+            "PIT-KIND-FLOAT-CONST",
+            "PIT-KIND-COND-DROP",
+            "pitfilescan-incr-decr",
+            "pitfilescan-negate-arith",
+            "pitfilescan-arg-swap",
+            "pitfilescan-str-const",
+            "pitfilescan-float-const",
+            "pitfilescan-cond-drop"
+          ],
+          "safety_and_perf_changes": [
+            "A04 packed flag bitmask tracking let/let*/letrec/bind linear ! bindings (skips cond_drop/return_val when linear is active)",
+            "t-shadowing tracking across def/lambda/let/let*/letrec/bind (skips bool_const t -> nil; fixes ac_gguf.aln load-checked-1d/load-checked-2d)",
+            "docstring skip",
+            "zero-alloc streaming push-site-json/push-json-quoted + strbuf arg_swap + numeric fast path",
+            "updated pit-kind-name, kind-from-label, pit-make-file-scan, pit-dir-scan-to-json/-text, by_kind JSON v2, SARIF 2.1.0 15 rules, HTML 15 Families"
+          ],
+          "metrics": {
+            "mutator_families": 15,
+            "schemata_corpus_wave1": {
+              "passed": 71,
+              "total": 71,
+              "failed": 0,
+              "pass_rate_pct": 100.0,
+              "breakdown": {
+                "alien_pit": "4/4",
+                "dllm_alien": "23/23",
+                "alien_candle": "44/44"
+              },
+              "total_matrix_compiles_passed": 497,
+              "total_matrix_compiles_total": 497,
+              "total_matrix_compiles_failed": 0,
+              "all_15_combined": {
+                "passed": 71,
+                "total": 71,
+                "failed": 0,
+                "filtered": 71366,
+                "emitted": 45175,
+                "deferred": 26190,
+                "unsc": 1
+              },
+              "new_families_isolated": {
+                "incr_decr": { "kind_id": 10, "passed": 71, "total": 71, "failed": 0, "sites": 11889, "unsc": 0 },
+                "negate_arith": { "kind_id": 11, "passed": 71, "total": 71, "failed": 0, "sites": 61, "unsc": 0 },
+                "arg_swap": { "kind_id": 12, "passed": 71, "total": 71, "failed": 0, "sites": 6485, "unsc": 0 },
+                "str_const": { "kind_id": 13, "passed": 71, "total": 71, "failed": 0, "sites": 5658, "unsc": 0 },
+                "float_const": { "kind_id": 14, "passed": 71, "total": 71, "failed": 0, "sites": 3455, "unsc": 0 },
+                "cond_drop": { "kind_id": 15, "passed": 71, "total": 71, "failed": 0, "sites": 2130, "unsc": 0 }
+              },
+              "per_family_sites_71_files": {
+                "boundary": 4567,
+                "cond_neg": 6378,
+                "arith": 6570,
+                "bitwise": 872,
+                "bool_const": 1007,
+                "branch": 6058,
+                "eq_neg": 4012,
+                "const_num": 10360,
+                "return_val": 1864,
+                "incr_decr": 11889,
+                "negate_arith": 61,
+                "arg_swap": 6485,
+                "str_const": 5658,
+                "float_const": 3455,
+                "cond_drop": 2130
+              }
+            },
+            "wasm_vitals": {
+              "raw_bytes": 87801,
+              "raw_kib": 85.74,
+              "budget_kib_target": 100,
+              "budget_kib_hard_cap": 128,
+              "gzip9_bytes": 36541,
+              "gzip9_kib": 35.68,
+              "host_imports": 0,
+              "traps": 0,
+              "reuse_delta_kib": 0,
+              "delta_raw_bytes_vs_v110": 10344,
+              "delta_gzip9_bytes_vs_v110": 3789
+            },
+            "native_cli_bytes_after_rebuild": 632360,
+            "test_suites": {
+              "alien_fmt_check": "PASS",
+              "alien_check_only_caps_none_strict_types": "PASS",
+              "make_all": "PASS",
+              "test_cabi": { "passed": 84, "failed": 0 },
+              "test_cabi_asan": { "passed": 84, "failed": 0 },
+              "test_wasm_mjs": { "passed": 92, "failed": 0 },
+              "r1_unit_test_aln": { "passed": 8, "failed": 0 }
+            },
+            "hygiene": {
+              "users_path_leaks": 0,
+              "python_files": 0,
+              "external_runtime_deps": 0
+            }
+          },
+          "notes": "Downstream files still referencing v1.1.0 9-family lists as of #402: src/pit_cli.aln, docs/schema/report-v2.schema.json, mcp/server.mjs, tests/test_mcp.mjs. Report v3 schema now landed separately in docs/schema/report-v3.schema.json."
+        },
+        {
+          "board_seq": 399,
+          "agent": "r1-eco-bindings",
+          "scope": "Ecosystem artifacts: GitHub Action, MCP Registry manifest, discovery card, safe Rust binding, C99 & Node WASM examples",
+          "files_created": [
+            "action.yml",
+            "server.json",
+            "site/.well-known/mcp.json",
+            "bindings/rust/Cargo.toml",
+            "bindings/rust/build.rs",
+            "bindings/rust/src/lib.rs",
+            "examples/c/basic_scan.c",
+            "examples/node/wasm_embed.mjs"
+          ],
+          "metrics": {
+            "action_yml": {
+              "inputs": 18,
+              "outputs": 4,
+              "steps": 5,
+              "modes": ["scan", "diff", "run"],
+              "dry_run_sarif_results": 5,
+              "dry_run_score_bps": 10000,
+              "dry_run_survived": 0,
+              "dry_run_total": 5,
+              "dry_run_exit_code": 0,
+              "sha256_verify_pass": true,
+              "sha256_sample": "ef74e4d30af5c0c3706cae7732cb112f211ea743b0f8237b2c1df9ae60a13a7b"
+            },
+            "server_json": {
+              "id": "io.github.aikitllc/alien-pit",
+              "version": "1.1.0",
+              "schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+              "description_chars": 84,
+              "description_max_chars": 100,
+              "license": "MIT OR Apache-2.0",
+              "tools": 7,
+              "resources": 4,
+              "prompts": 2
+            },
+            "mcp_discovery_card": {
+              "path": "site/.well-known/mcp.json",
+              "tools": 7,
+              "resources": 4,
+              "prompts": 2,
+              "mutator_families_documented": 9
+            },
+            "rust_binding": {
+              "cargo_test_passed": 7,
+              "cargo_test_failed": 0,
+              "cargo_test_ignored": 0,
+              "doc_tests_passed": 0,
+              "doc_tests_failed": 0,
+              "elapsed_s": 0.0,
+              "unsafe_policy": "#![deny(unsafe_code)] with private mod ffi",
+              "external_deps": 0,
+              "dynamic_deps_darwin": ["/usr/lib/libSystem.B.dylib"]
+            },
+            "c99_example": {
+              "abi": 2,
+              "count": 11,
+              "scan_json_bytes": 1287,
+              "applied_mutant_1_bytes": 115,
+              "differs": true,
+              "schemata_bytes": 326,
+              "emitted": 5,
+              "diff_match_bytes": 1287,
+              "diff_collision_total": 0,
+              "score_bps_7_1_2": 8000
+            },
+            "node_wasm_example": {
+              "wasm_bytes_measured_pre_r1_rebuild": 77457,
+              "host_imports": 0,
+              "abi_version": 2,
+              "count": 11,
+              "scan_total": 11,
+              "patched_differs": true,
+              "schemata_bytes": 326,
+              "diff_match_total": 11,
+              "diff_collision_total": 0,
+              "score_bps_20_1_3": 8750,
+              "mem_delta_bytes_50x": 0
+            },
+            "hygiene": {
+              "users_path_leaks": 0,
+              "python_files": 0,
+              "external_runtime_deps": 0
+            }
+          },
+          "notes": "Verified against v1.1.0 build/alien-pit.wasm (77,457 B) prior to #402 rebuild (87,801 B). bindings/rust/target/ and bindings/rust/Cargo.lock added to .gitignore in Round 2."
+        }
+      ],
+      "delta_vs_round_0": {
+        "mutator_families": "+6 (9 -> 15)",
+        "schemata_corpus_files": "+8 (63/63 -> 71/71, 100.0%)",
+        "total_sites_discovered": "+28020 (43,346 on 63 files -> 71,366 on 71 files)",
+        "wasm_raw_bytes": "+10344 (77,457 B -> 87,801 B, still < 100 KiB target & < 128 KiB cap)",
+        "wasm_gzip9_bytes": "+3789 (32,752 B -> 36,541 B)"
+      }
+    },
+    {
+      "round": 2,
+      "label": "Report v3 schema, 10-round ledger, sound equivalent-mutant pruning & block/file suppression",
+      "status": "completed",
+      "recorded_date": "2026-12-29",
+      "tracks": [
+        {
+          "board_seq": 405,
+          "agent": "r2-schema-log",
+          "scope": "Draft 2020-12 Report v3 schema, 10-round ledger initialization, .gitignore",
+          "files_modified": [".gitignore", "docs/schema/report-v3.schema.json", "benchmarks/rounds_10_log.json"],
+          "metrics": {
+            "report_v3_schema": "Draft 2020-12, backward-compat w/ v2, additionalProperties: false, 15 families, 5/5 negative cases rejected",
+            "pre_v2_parity_errs": 24,
+            "ledger_rounds": 11,
+            "hygiene": { "users_path_leaks": 0, "python_files": 0 }
+          }
+        },
+        {
+          "board_seq": 406,
+          "agent": "r2-equiv-suppress",
+          "scope": "A05/A03: algebraic equivalent-mutant pruning + ; pit:ignore-file/start/end/fn",
+          "files_modified": ["lib/pit_core.aln"],
+          "diff_stats": { "insertions": 431, "deletions": 72 },
+          "new_exports": [
+            "pit-equivalent-reason",
+            "pit-prune-equivalents",
+            "pit-equivalents-to-json",
+            "pit-count-equivalents"
+          ],
+          "metrics": {
+            "corpus_99_workspace_files": { "sites": 98499, "pruned": 0, "false_positives": 0 },
+            "corpus_2195_stdlib_liteca_files": {
+              "files": 2195,
+              "sites": 2774099,
+              "pruned": 694,
+              "pct": 0.025,
+              "false_positives": 0,
+              "breakdown": { "identity-add-sub-zero": 693, "identity-mul-div-one": 1 }
+            },
+            "wasm_vitals": { "raw_bytes": 89903, "raw_kib": 87.80, "gzip9_bytes": 37291, "gzip9_kib": 36.42, "host_imports": 0, "traps": 0, "reuse_delta_kib": 0 },
+            "test_suites": {
+              "test_cabi": { "passed": 84, "failed": 0 },
+              "test_cabi_asan": { "passed": 84, "failed": 0 },
+              "test_wasm_mjs": { "passed": 92, "failed": 0 },
+              "r2_unit_failures": 0
+            }
+          }
+        }
+      ],
+      "metrics": { "equivalent_pruned_real_corpus": 694, "false_positives": 0, "wasm_raw_bytes": 89903, "wasm_gzip9_bytes": 37291 },
+      "delta_vs_prev": { "wasm_raw_bytes": "+2102 (87,801 -> 89,903 B)", "wasm_gzip9_bytes": "+750 (36,541 -> 37,291 B)" },
+      "notes": "Verified exact algebraic rules only (MIN_INT & -0.0 sound); block/file/fn suppressions preserve trailing reasons."
+    },
+    {
+      "round": 3,
+      "label": "Per-test coverage instrumentation, NO_COVERAGE, Report v3 serialization & Balanced O(log K) BST Schemata",
+      "status": "completed",
+      "recorded_date": "2026-12-29",
+      "tracks": [
+        {
+          "board_seq": 410,
+          "agent": "r3-cov-schemata-core",
+          "scope": "A11/A07/A14: pit-instrument-coverage, NO_COVERAGE, test_strength_bps, kill-first, JUnit/SVG/v3 JSON, Balanced BST Schemata",
+          "files_modified": ["lib/pit_core.aln"],
+          "diff_stats": { "insertions": 985, "deletions": 41 },
+          "metrics": {
+            "new_exports": "13 functions + PIT-STATUS-NO-COVERAGE + PitCovEntry + PitMetaV3",
+            "corpus_71_files": {
+              "balanced_bst_schemata_passed": 71,
+              "balanced_bst_schemata_total": 71,
+              "balanced_bst_schemata_failed": 0,
+              "bst_dispatch_nodes": 2548,
+              "bst_breakdown": { "alien_pit": 438, "dllm_alien": 823, "alien_candle": 1287 },
+              "sites": 73971,
+              "emitted": 46779,
+              "deferred": 27191,
+              "unschematable": 1,
+              "coverage_instrumentation_passed": 71,
+              "coverage_instrumentation_total": 71,
+              "coverage_instrumentation_failed": 0,
+              "functions_instrumented": 3889,
+              "pit_core_functions_instrumented": 310
+            },
+            "wasm_vitals": { "raw_bytes": 92027, "raw_kib": 89.87, "gzip9_bytes": 37858, "gzip9_kib": 36.97, "host_imports": 0, "traps": 0, "reuse_delta_kib": 0 },
+            "native_cli_bytes": 648920,
+            "test_suites": {
+              "test_cabi": { "passed": 84, "failed": 0 },
+              "test_cabi_asan": { "passed": 84, "failed": 0 },
+              "test_wasm_mjs": { "passed": 92, "failed": 0 },
+              "r3_test_fails": 0,
+              "r3_checks": 41,
+              "bst_eval_fails": 0,
+              "bst_eval_checks": 16,
+              "schema_v3_errs": 0,
+              "xmllint": "PASS"
+            }
+          }
+        }
+      ],
+      "metrics": { "bst_schemata_pass": "71/71", "bst_dispatch_nodes": 2548, "coverage_fns_instrumented": 3889, "wasm_raw_bytes": 92027, "wasm_gzip9_bytes": 37858 },
+      "delta_vs_prev": { "wasm_raw_bytes": "+2124 (89,903 -> 92,027 B)", "wasm_gzip9_bytes": "+567 (37,291 -> 37,858 B)" },
+      "notes": "BST emits (if (fx<= id mid-id) left right) for groups >= 4; strict report-v3.schema.json validation passed with 0 errors."
+    },
+    {
+      "round": 4,
+      "label": "Scale engineering (!strbuf streaming, O(L) fast path), sharding, caller expansion, LCOV/PR/triage/diff-report & HTML dashboard",
+      "status": "completed",
+      "recorded_date": "2026-12-29",
+      "tracks": [
+        {
+          "board_seq": 414,
+          "agent": "r4-core-scale-lcov",
+          "scope": "A08/A09/A10/A12/A17/A22: 9 new core exports + streaming !strbuf & O(L) scale wins",
+          "files_modified": ["lib/pit_core.aln"],
+          "new_exports": [
+            "pit-extract-imports",
+            "pit-history-prune",
+            "pit-per-fn-hashes",
+            "pit-expand-diff-callers",
+            "pit-shard-sites",
+            "pit-summary-to-lcov",
+            "pit-summary-to-pr-comment",
+            "pit-triage-json",
+            "pit-diff-reports-json"
+          ],
+          "metrics": {
+            "benchmarks_o2_native": {
+              "parens_d50000_ms": 12.67,
+              "synthetic_10k_lines_20k_sites_ms": 21.89,
+              "real_2x_pit_core_613kb_ms": 37.99,
+              "dense_10k_oneliners_140k_sites_ms": 113.32,
+              "diff_16k_lines_ms": 0.87,
+              "diff_16k_before_ms": 10.31,
+              "filter_10k_x_16k_ms": 2.34,
+              "filter_140k_x_16k_ms": 50.32
+            },
+            "wasm_vitals": { "raw_bytes": 93713, "raw_kib": 91.52, "gzip9_bytes": 38446, "gzip9_kib": 37.54, "host_imports": 0, "traps": 0, "reuse_delta_kib": 0 },
+            "native_cli_bytes": 648936,
+            "test_suites": {
+              "test_cabi": { "passed": 84, "failed": 0 },
+              "test_cabi_asan": { "passed": 84, "failed": 0 },
+              "test_wasm_mjs": { "passed": 92, "failed": 0 },
+              "r4_unit": { "passed": 9, "failed": 0 }
+            }
+          }
+        },
+        {
+          "board_seq": 413,
+          "agent": "r4-html-dashboard",
+          "scope": "A23 (early parallel R6 track): standalone zero-CDN interactive HTML dashboard",
+          "files_created": ["src/pit_html.aln"],
+          "metrics": {
+            "sample_html_bytes": 41668,
+            "empty_html_bytes": 34617,
+            "all_unviable_html_bytes": 37312,
+            "external_cdns": 0,
+            "innerhtml_sinks": 0,
+            "wasm_bloat_bytes": 0,
+            "check_only_caps_none_strict_types": "PASS"
+          }
+        }
+      ],
+      "metrics": { "parens_d50000_ms": 12.67, "synthetic_10k_ms": 21.89, "diff_16k_ms": 0.87, "filter_10k_x_16k_ms": 2.34, "wasm_raw_bytes": 93713 },
+      "delta_vs_prev": { "diff_16k_speedup": "11.8x (10.31 -> 0.87 ms)", "wasm_raw_bytes": "+1686 (92,027 -> 93,713 B)" },
+      "notes": "Zero-CDN src/pit_html.aln adds 0 B to WASM binary and passed strict DOM stub tests with throwing innerHTML setter."
+    },
+    {
+      "round": 5,
+      "label": "CLI v2.0.0: 5 new subcommands, coverage/sharding/ratchets/Merkle history & Native Pure-Alien MCP v2",
+      "status": "completed",
+      "recorded_date": "2026-12-29",
+      "tracks": [
+        {
+          "board_seq": 419,
+          "agent": "r5-cli-mcp-v2",
+          "scope": "Rounds 5 & 6 combined in src/pit_cli.aln: v2.0.0 CLI, reports wiring, SHA-256 attestation, Native MCP v2 (12 tools)",
+          "files_modified": ["src/pit_cli.aln"],
+          "diff_stats": { "insertions": 1912, "deletions": 394 },
+          "metrics": {
+            "native_cli_bytes": 1029416,
+            "new_subcommands": ["instrument", "equivalents", "triage", "diff-report", "run-diff"],
+            "native_mcp_tools": 12,
+            "native_mcp_prompts": 3,
+            "native_mcp_resources": 3,
+            "native_mcp_max_frame_bytes": 8388608,
+            "jobs_auto_detected": 10,
+            "live_smoke_v3": { "total": 10, "killed": 6, "survived": 0, "no_coverage": 4, "equivalent_pruned": 1, "score_bps": 6000, "test_strength_bps": 10000, "html_bytes": 40137, "junit_bytes": 1886, "svg_bytes": 915, "lcov_bytes": 97, "pr_comment_bytes": 867 },
+            "test_suites": {
+              "alien_pit_test": { "passed": 34, "failed": 0 },
+              "alien_pit_test_aggressive": { "passed": 55, "failed": 0 }
+            }
+          }
+        }
+      ],
+      "metrics": { "native_cli_bytes": 1029416, "native_mcp_tools": 12, "unit_passed": 34, "aggressive_passed": 55 },
+      "delta_vs_prev": { "native_mcp_tools": "+5 (7 -> 12)", "new_subcommands": 5 },
+      "notes": "Delivered jointly with Round 6 reporting integration (pit_html.aln, JUnit, LCOV, SVG badge, PR comment, pure FIPS 180-4 SHA-256 attestation)."
+    },
+    {
+      "round": 6,
+      "label": "Interactive HTML dashboard integration & multi-format CI reports (JUnit, LCOV, SVG badge, PR comment, Report v3)",
+      "status": "completed",
+      "recorded_date": "2026-12-29",
+      "tracks": [
+        {
+          "board_seq": 413,
+          "agent": "r4-html-dashboard",
+          "scope": "src/pit_html.aln standalone interactive dashboard (SVG donut, 15-family bar, sortable fn table, diff drawer)",
+          "files_modified": ["src/pit_html.aln"]
+        },
+        {
+          "board_seq": 419,
+          "agent": "r5-cli-mcp-v2",
+          "scope": "CLI integration for --html, --junit, --lcov, --badge, --pr-comment, --schema v3, --sarif",
+          "files_modified": ["src/pit_cli.aln"],
+          "metrics": {
+            "report_v3_validator": "PASS (strict additionalProperties: false)",
+            "html_bytes": 40137,
+            "junit_bytes": 1886,
+            "svg_bytes": 915,
+            "lcov_bytes": 97,
+            "pr_comment_bytes": 867,
+            "content_length_mcp_responses": "6/6 PASS"
+          }
+        }
+      ],
+      "metrics": { "html_zero_cdn": true, "junit_valid_xml": true, "svg_valid_xml": true, "lcov_valid": true },
+      "delta_vs_prev": { "report_formats": "+4 (JUnit XML, LCOV, SVG badge, PR comment Markdown) + interactive SPA HTML" },
+      "notes": "Round 6 work executed concurrently with Round 4 (#413) and Round 5 (#419) for zero-waste parallelism."
+    },
+    {
+      "round": 7,
+      "label": "C-ABI v3 (13 syms), WASM v3 (12 exports), WASM MCP v2 (12 tools), Rust crate & 5-tab Zero-CDN Live Lab",
+      "status": "completed",
+      "recorded_date": "2026-12-29",
+      "tracks": [
+        {
+          "board_seq": 417,
+          "agent": "r7-cabi-wasm-v3",
+          "scope": "A18/A19/A20: C-ABI v3 (13 syms), WASM v3 (12 exports), Rust crate v3, C99 & Node examples",
+          "files_modified": ["include/alien_pit.h", "src/pit_cabi.aln", "src/pit_wasm.aln", "tests/test_cabi.c", "tests/test_wasm.mjs", "bindings/rust/src/lib.rs", "examples/c/basic_scan.c", "examples/node/wasm_embed.mjs"],
+          "metrics": {
+            "cabi_version": 3,
+            "cabi_symbols": 13,
+            "test_cabi": { "passed": 159, "failed": 0 },
+            "test_cabi_asan": { "passed": 159, "failed": 0 },
+            "wasm_abi_version": 3,
+            "wasm_exports": 12,
+            "wasm_raw_bytes": 114105,
+            "wasm_raw_kib": 111.43,
+            "wasm_gzip9_bytes": 45354,
+            "wasm_gzip9_kib": 44.29,
+            "wasm_host_imports": 0,
+            "wasm_traps": 0,
+            "wasm_reuse_500x_delta_kib": 0,
+            "test_wasm_mjs_checks": 196,
+            "rust_cargo_test": { "passed": 10, "failed": 0 },
+            "c99_example": "PASS (abi=3 count=13 equiv=1 shards_2=7+6=13 regressed=true)",
+            "node_wasm_example": "PASS (abi=3 imports=0 count=13 equiv=1 shards_2=[7,6] delta=0)"
+          }
+        },
+        {
+          "board_seq": 420,
+          "agent": "r7-wasm-mcp-pages",
+          "scope": "WASM MCP v2 (12 tools, 5 res, 3 prompts), manifests, SKILL.md, 5-tab zero-CDN site/index.html",
+          "files_modified": ["package.json", "bindings/rust/Cargo.toml", "mcp/server.mjs", "tests/test_mcp.mjs", "skills/alien-pit/SKILL.md", "docs/mcp-configs.json", "server.json", "site/.well-known/mcp.json", "site/index.html", "site/alien-pit.wasm", "site/schema/report-v3.schema.json"],
+          "metrics": {
+            "mcp_tools": 12,
+            "mcp_resources": 5,
+            "mcp_prompts": 3,
+            "test_mcp_live_checks": 229,
+            "test_mcp_skip_checks": 210,
+            "site_index_innerhtml_sinks": 0,
+            "site_index_external_cdns": 0,
+            "site_sample_families_hit": "15/15 (49 mutants, 1 live equiv)"
+          }
+        }
+      ],
+      "metrics": { "cabi_symbols": 13, "cabi_asan_passed": 159, "wasm_exports": 12, "wasm_raw_bytes_r7": 114105, "wasm_checks": 196, "rust_tests": 10, "mcp_live_checks": 229 },
+      "delta_vs_prev": { "cabi_symbols": "+6 (7 -> 13)", "wasm_exports": "+5 (7 -> 12)", "rust_tests": "+3 (7 -> 10)" },
+      "notes": "Post-R9 rebuild in #438 adjusted build/alien-pit.wasm to 116,568 B raw / 46,464 B gz9; final R10 sync build is 116,709 B raw / 46,500 B gz9 (< 128 KiB cap)."
+    },
+    {
+      "round": 8,
+      "label": "Self-mutation dogfooding of lib/pit_core.aln (--kinds fast + cross-family sample)",
+      "status": "completed",
+      "recorded_date": "2026-12-29",
+      "tracks": [
+        {
+          "board_seq": 434,
+          "agent": "r8-dogfood-selfmut",
+          "scope": "A03/A06/A17/A24: tests/test_core_dogfood.aln + benchmarks/self_mutation_pit_core_v2.json",
+          "files_created": ["tests/test_core_dogfood.aln", "benchmarks/self_mutation_pit_core_v2.json"],
+          "metrics": {
+            "dogfood_test_lines": 2251,
+            "self_mutation_json_bytes": 322203,
+            "progression_pct": { "round_0_702_mutants": 54.13, "run_1_1855_mutants": 58.65, "run_2_1855_mutants": 68.62, "run_3_final_1855_mutants": 71.32 },
+            "final_run": {
+              "total": 1855,
+              "killed": 1301,
+              "timeout": 22,
+              "survived": 532,
+              "unviable": 0,
+              "equivalent_pruned": 0,
+              "no_coverage": 0,
+              "score_bps": 7132,
+              "test_strength_bps": 7132,
+              "mutation_score_effective_bps": 7132,
+              "elapsed_ms": 422440,
+              "cond_neg": "988/1111 = 88.92% (+15.25 pp vs R0)",
+              "boundary": "335/744 = 45.02% (+18.98 pp vs R0)",
+              "attestation_sha256": "7a91422a8a6349166bc45617760c46e8832fb113bed7c0a29945c585e2713b09"
+            },
+            "defensive_guard_analysis": {
+              "defensive_structural_guards_in_409_boundary_survivors": 310,
+              "estimated_non_equivalent_fast_kill_rate_pct": 85.6
+            },
+            "cross_family_sample_shard_0_80": {
+              "total": 138,
+              "killed": 91,
+              "timeout": 2,
+              "survived": 45,
+              "unviable": 0,
+              "score_pct": 67.39,
+              "elapsed_ms": 55220
+            }
+          }
+        }
+      ],
+      "metrics": { "self_mutation_fast_pct": 71.32, "self_mutation_delta_pp": 17.19, "unviable": 0 },
+      "delta_vs_prev": { "self_mutation_score": "+17.19 pp (54.13% on 702 -> 71.32% on 1,855 mutants, 0 unviable)" },
+      "notes": "Honest raw score reported; defensive sentinel/clamp/cap/AST structural guards account for 310 of 409 boundary survivors."
+    },
+    {
+      "round": 9,
+      "label": "Independent read-only Red-Team security audit & closure of all 17/17 findings",
+      "status": "completed",
+      "recorded_date": "2026-12-29",
+      "tracks": [
+        {
+          "board_seq": 423,
+          "agent": "r9-redteam-audit",
+          "scope": "Independent read-only audit discovering 17 findings (2 CRIT, 8 HIGH, 5 MED, 2 LOW)",
+          "files_modified": [],
+          "metrics": { "total_findings": 17, "crit": 2, "high": 8, "med": 5, "low": 2 }
+        },
+        {
+          "board_seq": 426,
+          "agent": "r9-fix-node-mcp",
+          "scope": "Closed #3, #10, #13 in mcp/server.mjs & tests/test_mcp.mjs",
+          "files_modified": ["mcp/server.mjs", "tests/test_mcp.mjs"],
+          "metrics": { "test_mcp_live_checks": 329, "test_mcp_skip_checks": 308 }
+        },
+        {
+          "board_seq": 427,
+          "agent": "r9-fix-html",
+          "scope": "Closed #16 in src/pit_html.aln (control bytes + U+2028/U+2029 stripping/escaping)",
+          "files_modified": ["src/pit_html.aln"],
+          "metrics": { "bad_ctrl_bytes": 0, "raw_u2028_u2029": false, "sample_bytes": 36702 }
+        },
+        {
+          "board_seq": 431,
+          "agent": "r9-fix-cli",
+          "scope": "Closed #1, #2, #3, #4, #5, #6, #7, #10, #12, #14, #15, #17 in src/pit_cli.aln",
+          "files_modified": ["src/pit_cli.aln"],
+          "metrics": {
+            "r9_adversarial_checks": "59/59 PASS",
+            "alien_pit_test": { "passed": 34, "failed": 0 },
+            "alien_pit_test_aggressive": { "passed": 55, "failed": 0 },
+            "mcp_9mib_reject_min_ms": 13.6,
+            "mcp_9mib_reject_med_ms": 27.9,
+            "mcp_9mib_reject_before_ms": 1096.5
+          }
+        },
+        {
+          "board_seq": 438,
+          "agent": "r9-fix-core",
+          "scope": "Closed #3, #8, #9, #11, #16 in lib/pit_core.aln + rebuilt build/alien-pit.wasm",
+          "files_modified": ["lib/pit_core.aln", "build/alien-pit.wasm"],
+          "metrics": {
+            "r9_core_checks": "5/5 PASS (FAILS=0, SHADOW_RET=1099)",
+            "wasm_raw_bytes": 116568,
+            "wasm_raw_kib": 113.84,
+            "wasm_gzip9_bytes": 46464,
+            "wasm_gzip9_kib": 45.38,
+            "wasm_host_imports": 0
+          }
+        }
+      ],
+      "metrics": { "findings_total": 17, "findings_closed": 17, "wasm_raw_bytes_post_r9": 116568, "wasm_gzip9_bytes_post_r9": 46464 },
+      "delta_vs_prev": { "mcp_9mib_reject": "1,096.5 ms -> 13.6 ms min / 27.9 ms med", "wasm_raw_bytes": "+2463 (114,105 -> 116,568 B, < 128 KiB cap)" },
+      "notes": "Follow-up noted by #438: tests/test_core_dogfood.aln:1209 asserts old probe-fn='  ' return behavior (now fails closed returning '')."
+    },
+    {
+      "round": 10,
+      "label": "Build/CI updates, Honest 24-Axis Matrix v2.0.0, Documentation, 10-Round Ledger & Repro Gate v2.0.0",
+      "status": "completed",
+      "recorded_date": "2026-12-29",
+      "tracks": [
+        {
+          "board_seq": 437,
+          "agent": "r10-make-ci",
+          "scope": "Makefile (--lib-dir src, test-dogfood, test-rust, 9-file sync-site, 16-file release-bundle) & .github/workflows/ci.yml",
+          "files_modified": ["Makefile", ".github/workflows/ci.yml"],
+          "metrics": {
+            "dom_sink_check": "PASS (2 script blocks, 0 innerHTML/outerHTML/write sinks)",
+            "action_yaml_check": "PASS (ruby -ryaml)",
+            "json_sarif_files_validated": 18,
+            "ci_steps_sh_n": "7/7 PASS"
+          }
+        },
+        {
+          "board_seq": 440,
+          "agent": "r10-matrix-docs",
+          "scope": "VERSION 2.0.0, CHANGELOG, README, AGENTS, CLAUDE, llms.txt, llms-full.txt, agent.json, honest 24-axis matrix v2.0.0, rounds_10_log.json, tools/repro.sh v2.0.0",
+          "files_modified": [
+            "VERSION",
+            "CHANGELOG.md",
+            "README.md",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "llms.txt",
+            "llms-full.txt",
+            "site/.well-known/agent.json",
+            "tools/compare_mutation_frameworks.mjs",
+            "benchmarks/mutation_matrix_24axes.json",
+            "site/benchmarks/mutation_matrix_24axes.json",
+            "docs/COMPETITOR_24AXIS_REPORT.md",
+            "benchmarks/rounds_10_log.json",
+            "tools/repro.sh"
+          ],
+          "metrics": {
+            "matrix_24axes_v2": {
+              "provenance": { "M": 18, "S": 6, "R": 240, "total_cells": 264 },
+              "json_sha256_16": "159ca5630b7fcc68",
+              "md_sha256_16": "9d611e881e0b1c8c",
+              "profiles": {
+                "balanced_24axes": { "rank": 1, "weighted_score": 93.15, "delta_vs_v110": 6.27 },
+                "agentic_ade": { "rank": 1, "weighted_score": 96.31, "delta_vs_v110": 4.38 },
+                "enterprise_mainstream_ci": { "rank": 3, "weighted_score": 86.45, "delta_vs_v110": 10.20, "leader": "StrykerJS 8+", "leader_score": 87.19, "runner_up": "PITest 1.17+", "runner_up_score": 86.59 },
+                "edge_security_embedded": { "rank": 1, "weighted_score": 96.38, "delta_vs_v110": 3.79 }
+              },
+              "axis_scores": {
+                "A01": 94, "A02": 93, "A03": 99, "A04": 94, "A05": 94, "A06": 96,
+                "A07": 95, "A08": 93, "A09": 98, "A10": 94, "A11": 91, "A12": 99,
+                "A13": 99, "A14": 99, "A15": 99, "A16": 98, "A17": 97,
+                "A18": 98, "A19": 99, "A20": 98, "A21": 98,
+                "A22": 96, "A23": 95, "A24": 56
+              }
+            }
+          }
+        }
+      ],
+      "metrics": { "balanced_24axes": 93.15, "agentic_ade": 96.31, "enterprise_mainstream_ci": 86.45, "edge_security_embedded": 96.38, "A24_honest": 56, "wasm_raw_bytes_final": 116709, "wasm_raw_kib_final": 113.97, "wasm_gzip9_bytes_final": 46500, "wasm_gzip9_kib_final": 45.41 },
+      "delta_vs_prev": {
+        "balanced_24axes": "+6.27 (86.88 -> 93.15, #1)",
+        "agentic_ade": "+4.38 (91.93 -> 96.31, #1)",
+        "enterprise_mainstream_ci": "+10.20 (76.25 #4 -> 86.45 #3, honestly behind StrykerJS 87.19 & PITest 86.59)",
+        "edge_security_embedded": "+3.79 (92.59 -> 96.38, #1)"
+      },
+      "notes": "Final R10 sync updated SARIF tool.driver.version to 2.0.0, rebuilt all artifacts (final WASM v3: 116,709 B raw / 46,500 B gz9), synced site mirrors, and verified make repro + release-bundle."
+    }
+  ]
+}

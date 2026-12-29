@@ -1,35 +1,55 @@
 {
   "schema_version": "1.0",
   "name": "alien-pit",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "license": "MIT OR Apache-2.0",
-  "description": "Agent-first, pure-Alien PITest-style mutation testing engine (9 mutator families, incremental FNV-1a history cache, XSS-safe HTML reports, in-process Schemata), pure-Alien native binary MCP server (alien-pit mcp), zero-import WebAssembly runtime, C99 C-ABI v2 library, and zero-dependency WASM MCP server.",
+  "description": "Agent-first, pure-Alien PITest-style mutation testing engine (15 mutator families, sound equivalent-mutant pruning, per-test coverage & NO_COVERAGE gating, Balanced O(log K) BST Schemata, CI sharding, transitive Merkle history cache, interactive XSS-safe HTML dashboard, SARIF/JUnit/LCOV/SVG/PR-comment), dual 12-tool MCP servers (pure-Alien native binary + zero-import WASM v3), C99 C-ABI v3 (13 symbols), and safe Rust crate.",
   "repository": "https://github.com/AIKitLLC/alien-pit",
   "homepage": "https://aikitllc.github.io/alien-pit/",
   "llms_txt": "https://aikitllc.github.io/alien-pit/llms.txt",
   "llms_full_txt": "https://aikitllc.github.io/alien-pit/llms-full.txt",
   "agents_md": "https://aikitllc.github.io/alien-pit/AGENTS.md",
   "skill_md": "https://aikitllc.github.io/alien-pit/SKILL.md",
+  "mcp_discovery": "https://aikitllc.github.io/alien-pit/.well-known/mcp.json",
+  "mcp_registry_manifest": "https://raw.githubusercontent.com/AIKitLLC/alien-pit/main/server.json",
+  "github_action": "https://github.com/AIKitLLC/alien-pit/blob/main/action.yml",
+  "rust_binding": "https://github.com/AIKitLLC/alien-pit/tree/main/bindings/rust",
   "json_schema_v2": "https://aikitllc.github.io/alien-pit/schema/report-v2.schema.json",
+  "json_schema_v3": "https://aikitllc.github.io/alien-pit/schema/report-v3.schema.json",
   "benchmarks_vitals": "https://aikitllc.github.io/alien-pit/benchmarks/redteam_hardening_vitals.json",
   "benchmarks_matrix_24axes": "https://aikitllc.github.io/alien-pit/benchmarks/mutation_matrix_24axes.json",
+  "benchmarks_rounds_10_log": "https://aikitllc.github.io/alien-pit/benchmarks/rounds_10_log.json",
   "capabilities": [
-    "mutation-scanning",
+    "mutation-scanning-15-families",
     "directory-hotspot-ranking",
     "unified-diff-filtering",
+    "diff-caller-expansion",
     "single-mutant-patching",
-    "multi-wave-mutant-schemata",
+    "equivalent-mutant-pruning",
+    "block-and-file-suppression",
+    "coverage-instrumentation",
+    "per-test-coverage-selection",
+    "balanced-bst-schemata",
     "in-process-schemata",
     "parallel-cow-staging",
-    "incremental-history-cache",
-    "annotated-html-report",
-    "baseline-score-ratchet",
-    "sarif-2.1.0",
-    "inline-pit-ignore",
-    "zero-import-wasm",
-    "c99-c-abi-v2",
-    "native-binary-mcp-server",
-    "mcp-stdio-server"
+    "ci-round-robin-sharding",
+    "transitive-merkle-history-cache",
+    "interactive-html-dashboard",
+    "sarif-2.1.0-15-rules",
+    "junit-xml",
+    "lcov-coverage",
+    "svg-badge",
+    "pr-comment-markdown",
+    "survivor-triage-p0-p1-p2",
+    "report-diff-regression",
+    "granular-quality-ratchets",
+    "sha256-attestation",
+    "zero-import-wasm-v3",
+    "c99-c-abi-v3",
+    "safe-rust-binding",
+    "reusable-github-action",
+    "native-binary-mcp-server-v2",
+    "wasm-mcp-server-v2"
   ],
   "mutator_families": [
     "boundary",
@@ -40,19 +60,76 @@
     "branch",
     "eq_neg",
     "const_num",
-    "return_val"
+    "return_val",
+    "incr_decr",
+    "negate_arith",
+    "arg_swap",
+    "str_const",
+    "float_const",
+    "cond_drop"
   ],
   "kinds_presets": {
     "fast": ["boundary", "cond_neg"],
     "standard": ["boundary", "cond_neg", "arith", "bitwise", "bool_const", "branch"],
-    "strong": ["boundary", "cond_neg", "arith", "bitwise", "bool_const", "branch", "eq_neg", "const_num", "return_val"],
-    "all": ["boundary", "cond_neg", "arith", "bitwise", "bool_const", "branch", "eq_neg", "const_num", "return_val"]
+    "strong": [
+      "boundary",
+      "cond_neg",
+      "arith",
+      "bitwise",
+      "bool_const",
+      "branch",
+      "eq_neg",
+      "const_num",
+      "return_val"
+    ],
+    "all": [
+      "boundary",
+      "cond_neg",
+      "arith",
+      "bitwise",
+      "bool_const",
+      "branch",
+      "eq_neg",
+      "const_num",
+      "return_val",
+      "incr_decr",
+      "negate_arith",
+      "arg_swap",
+      "str_const",
+      "float_const",
+      "cond_drop"
+    ]
+  },
+  "c_abi": {
+    "version": 3,
+    "header": "include/alien_pit.h",
+    "symbols": 13,
+    "asan_ubsan_passed": 159,
+    "asan_ubsan_failed": 0,
+    "exports": [
+      "pit_abi_version",
+      "pit_count_mutants",
+      "pit_scan_json",
+      "pit_apply_mutant_at",
+      "pit_emit_schemata_src",
+      "pit_scan_diff_json",
+      "pit_score_bps",
+      "pit_version_str",
+      "pit_count_equivalents",
+      "pit_equivalents_json",
+      "pit_instrument_cov",
+      "pit_diff_reports_json",
+      "pit_shard_count"
+    ]
   },
   "wasm": {
     "url": "https://aikitllc.github.io/alien-pit/alien-pit.wasm",
-    "abi_version": 2,
-    "raw_bytes": 77457,
-    "gzip9_bytes": 32752,
+    "abi_version": 3,
+    "raw_bytes": 116709,
+    "gzip9_bytes": 46500,
+    "r7_pre_r9_raw_bytes": 114105,
+    "r7_pre_r9_gzip9_bytes": 45354,
+    "budget_kib": 128,
     "host_imports": 0,
     "traps": 0,
     "reuse_500x_delta_kib": 0,
@@ -63,35 +140,51 @@
       "pit_wasm_apply_mutant",
       "pit_wasm_emit_schemata",
       "pit_wasm_scan_diff_json",
-      "pit_wasm_score_bps"
+      "pit_wasm_score_bps",
+      "pit_wasm_count_equivalents",
+      "pit_wasm_equivalents_json",
+      "pit_wasm_instrument_cov",
+      "pit_wasm_diff_reports_json",
+      "pit_wasm_shard_count"
     ]
   },
   "mcp": {
+    "registry_id": "io.github.aikitllc/alien-pit",
+    "registry_manifest": "server.json",
+    "discovery_card": "site/.well-known/mcp.json",
     "native_binary": {
       "command": "alien-pit",
       "args": ["mcp"],
       "server_name": "alien-pit-native-mcp",
-      "version": "1.1.0",
+      "version": "2.0.0",
       "transport": "stdio",
-      "framing": "ndjson-jsonrpc-2.0",
+      "framing": ["ndjson-jsonrpc-2.0", "content-length"],
+      "max_frame_bytes": 8388608,
       "protocol_version": "2024-11-05",
       "runtime_dependencies": 0,
       "node_required": false,
       "wasm_required": false,
-      "median_3req_ms": 4.86
+      "median_3req_ms": 4.86,
+      "tool_count": 12,
+      "resource_count": 3,
+      "prompt_count": 3
     },
     "package": "@aikitllc/alien-pit",
     "bin": "alien-pit-mcp",
     "entry": "mcp/server.mjs",
     "transport": "stdio",
-    "framing": "ndjson-jsonrpc-2.0",
+    "framing": ["ndjson-jsonrpc-2.0", "content-length"],
+    "max_frame_bytes": 8388608,
     "protocol_version": "2024-11-05",
     "runtime_dependencies": 0,
+    "tool_count": 12,
+    "resource_count": 5,
+    "prompt_count": 3,
     "tools": [
       {
         "name": "pit_scan",
         "backend": "wasm|native",
-        "summary": "Scan Alien source for mutants across 9 families with optional kinds/limit/fields projection"
+        "summary": "Scan Alien source across 15 families with kinds/limit/fields projection"
       },
       {
         "name": "pit_scan_diff",
@@ -101,17 +194,42 @@
       {
         "name": "pit_apply_mutant",
         "backend": "wasm|native",
-        "summary": "Apply 1-based mutant_id and return the mutated Alien source"
+        "summary": "Apply 1-based mutant_id and return exact patched Alien source"
       },
       {
         "name": "pit_emit_schemata",
         "backend": "wasm|native",
-        "summary": "Emit 1-compile Full-Call Mutant Schemata wrapping all eligible sites"
+        "summary": "Emit 1-compile Balanced O(log K) BST Mutant Schemata wrapping eligible sites"
       },
       {
         "name": "pit_score",
         "backend": "wasm|native",
-        "summary": "Compute PITest mutation score in basis points (0..10000) and threshold pass"
+        "summary": "Compute PITest mutation score in basis points (0..10000) with i32 overflow guards"
+      },
+      {
+        "name": "pit_equivalents",
+        "backend": "wasm|native",
+        "summary": "List provably equivalent mutants with static mathematical proof reason tags"
+      },
+      {
+        "name": "pit_coverage",
+        "backend": "wasm|native",
+        "summary": "Instrument executable def/def- bodies with validated probe_fn or summarize coverage_map JSON"
+      },
+      {
+        "name": "pit_triage",
+        "backend": "wasm|native",
+        "summary": "Rank survivors and NO_COVERAGE by P0/P1/P2 with repro_cmd and suggested_assert"
+      },
+      {
+        "name": "pit_diff_report",
+        "backend": "wasm|native",
+        "summary": "Diff two JSON v2/v3 reports for score delta, survivor churn, and regression status"
+      },
+      {
+        "name": "pit_shard_plan",
+        "backend": "wasm|native",
+        "summary": "Compute deterministic round-robin CI shard counts (K/N) over mutation sites"
       },
       {
         "name": "pit_scan_dir",
@@ -121,23 +239,25 @@
       {
         "name": "pit_run",
         "backend": "cli|native",
-        "summary": "Run mutation testing (parallel-stage, schemata, in-process, or patch) with history_file/html_out returning JSON v2 + exit_code"
+        "summary": "Run mutation testing (parallel-stage, schemata, in-process {IDS}, patch) with equivalents, coverage, sharding, Merkle history, HTML/JUnit/LCOV/SVG/PR-comment/SARIF, and JSON v2/v3"
       }
     ],
     "resources": [
       "alien-pit://llms.txt",
       "alien-pit://agents.md",
       "alien-pit://skill.md",
-      "alien-pit://schema/report-v2.json"
+      "alien-pit://schema/report-v2.json",
+      "alien-pit://schema/report-v3.json"
     ],
     "prompts": [
       "kill-survivors",
-      "pr-diff-gate"
+      "pr-diff-gate",
+      "coverage-audit"
     ]
   },
   "exit_codes": {
-    "0": "pass (meets_threshold && baseline_ok && !all_unviable)",
-    "1": "fail-closed error (invalid args, missing file/dir, IO error, bad baseline/diff-base/test-file, baseline build/test fail)",
-    "2": "quality gate failed (score_bps < min_score, baseline regression > max_drop_bps, or all_unviable == true)"
+    "0": "pass (meets_threshold && all granular ratchets pass && baseline_ok && !all_unviable)",
+    "1": "fail-closed error (invalid args, missing/symlink/corrupt path, injection rejected, bad coverage-map/baseline/diff-base/shard, baseline build/test fail)",
+    "2": "quality gate failed (score_bps < min_score, min_family_score/min_test_strength/max_survivors/fail_on_no_coverage/max_unviable_rate_bps violated, baseline regression > max_drop_bps, or all_unviable == true)"
   }
 }
