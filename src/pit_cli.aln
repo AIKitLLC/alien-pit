@@ -485,16 +485,24 @@
       (let ((ms (fx/ dns 1000000)))
         (if (fx= ms 0) 1 ms)))))
 
+;; Keep "/" and "./" intact and slice only after finding the boundary.
+(def- path-end ((p str) (n i64)) -> i64
+  (if (and (fx> n 1) (fx= (byte p (fx- n 1)) 47))
+    (path-end p (fx- n 1))
+    n))
+
 (def- strip-trailing-slashes ((p str)) -> str
-  (let ((n (len p)))
-    (if (and (fx> n 1) (fx= (byte p (fx- n 1)) 47))
-      (strip-trailing-slashes (sub p 0 (fx- n 1)))
-      p)))
+  (let ((end (path-end p (len p))))
+    (if (fx= end (len p)) p (sub p 0 end))))
+
+(def- path-start ((p str) (i i64) (n i64)) -> i64
+  (if (and (fx< (fx+ i 2) n) (fx= (byte p i) 46) (fx= (byte p (fx+ i 1)) 47))
+    (path-start p (fx+ i 2) n)
+    i))
 
 (def- strip-leading-dot-slash ((p str)) -> str
-  (if (and (fx> (len p) 2) (str-starts-with? p "./"))
-    (strip-leading-dot-slash (sub p 2 (len p)))
-    p))
+  (let ((start (path-start p 0 (len p))))
+    (if (fx= start 0) p (sub p start (len p)))))
 
 (def- last-slash-idx ((p str) (i i64)) -> i64
   (cond
@@ -712,27 +720,57 @@
      (vec t (at (pvec-ref rows i) 1) (at (pvec-ref rows i) 2)))
     (t (lookup-res rows id (fx+ i 1) n))))
 
-(def- join-ids-csv ((sites (pvec pit/MutantSite)) (i i64) (n i64) (acc str)) -> str
-  (if (fx>= i n)
-    acc
-    (let ((id-s (number-to-string (pit/mutantsite-id (pvec-ref sites i)))))
-      (join-ids-csv sites (fx+ i 1) n (if (fx= i 0) id-s (cat acc "," id-s))))))
+(def- csv-add ((sb !strbuf) (comma bool) (v str)) -> !strbuf
+  (strbuf-push-str! (if comma (strbuf-push-byte! sb 44) sb) v))
 
-(def- replace-token-loop ((s str) (tok str) (val str) (i i64) (n i64) (tn i64) (acc str)) -> str
-  (cond
-    ((fx>= i n) acc)
-    ((and (fx<= (fx+ i tn) n) (equal (sub s i (fx+ i tn)) tok))
-     (replace-token-loop s tok val (fx+ i tn) n tn (cat acc val)))
-    (t (replace-token-loop s tok val (fx+ i 1) n tn (cat acc (sub s i (fx+ i 1)))))))
+(def- join-ids-csv ((sites (pvec pit/MutantSite)) (i i64) (n i64) (sb !strbuf)) -> str
+  (if (fx>= i n)
+    (strbuf-to-str sb)
+    (let ((id-s (number-to-string (pit/mutantsite-id (pvec-ref sites i)))))
+      (join-ids-csv sites (fx+ i 1) n (csv-add sb (fx> i 0) id-s)))))
+
+;; All three placeholders start with "{". Only compare at possible starts.
+(def- next-placeholder ((s str) (tok str) (i i64) (limit i64) (tn i64)) -> i64
+  (let ((pos (find-byte-from s 123 i limit)))
+    (cond
+      ((fx< pos 0) -1)
+      ((equal (sub s pos (fx+ pos tn)) tok) pos)
+      (t (next-placeholder s tok (fx+ pos 1) limit tn)))))
+
+(def- replace-more ((s str) (tok str) (val str) (start i64) (pos i64)
+                    (limit i64) (tn i64) (sb !strbuf)) -> str
+  (let* ((end (if (fx< pos 0) (len s) pos))
+         ((part !strbuf) (if (fx> end start) (strbuf-push-str! sb (sub s start end)) sb)))
+    (if (fx< pos 0)
+      (strbuf-to-str part)
+      (let ((next (fx+ pos tn)))
+        (replace-more s tok val next (next-placeholder s tok next limit tn)
+                      limit tn (strbuf-push-str! part val))))))
+
+;; Search only the original command. Values may contain literal placeholders.
+(def- replace-placeholder ((s str) (tok str) (val str)) -> str
+  (let* ((tn (len tok))
+         (limit (fx+ (fx- (len s) tn) 1))
+         (pos (next-placeholder s tok 0 limit tn)))
+    (if (fx< pos 0)
+      s
+      (let* ((next (fx+ pos tn))
+             (second (next-placeholder s tok next limit tn))
+             (prefix (sub s 0 pos)))
+        (if (fx< second 0)
+          (cat prefix val (sub s next (len s)))
+          (let* (((sb !strbuf) (strbuf-new (len s)))
+                 ((part !strbuf) (strbuf-push-str! sb prefix)))
+            (replace-more s tok val next second limit tn (strbuf-push-str! part val))))))))
 
 (def- replace-id-token ((cmd str) (id-s str)) -> str
-  (replace-token-loop cmd "{ID}" id-s 0 (len cmd) 4 ""))
+  (replace-placeholder cmd "{ID}" id-s))
 
 (def- replace-ids-token ((cmd str) (ids-s str)) -> str
-  (replace-token-loop cmd "{IDS}" ids-s 0 (len cmd) 5 ""))
+  (replace-placeholder cmd "{IDS}" ids-s))
 
 (def- replace-tests-token ((cmd str) (tests-s str)) -> str
-  (replace-token-loop cmd "{TESTS}" tests-s 0 (len cmd) 7 ""))
+  (replace-placeholder cmd "{TESTS}" tests-s))
 
 (def- replace-cmd-0 ((cmd str)) -> str
   (replace-tests-token (replace-ids-token (replace-id-token cmd "0") "0") ""))
@@ -747,7 +785,7 @@
          (wn (pvec-len sites))
          (raw-to (fx* ts (if (fx<= wn 0) 1 wn)))
          (eff-to (if (fx> raw-to 300) 300 raw-to))
-         (ids-csv (join-ids-csv sites 0 wn ""))
+         (ids-csv (join-ids-csv sites 0 wn (strbuf-new 64)))
          (cmd-run (replace-ids-token (replace-id-token test-cmd "0") ids-csv))
          (script "use POSIX qw(:sys_wait_h); use Time::HiRes qw(time); my ($t,$ev,$rt,$bf,$c)=@ARGV; my $pp0=getppid(); if(defined($ev) && $ev ne ''){ $ENV{$ev}='0'; } my $p=fork(); if(!defined $p){ exit 127; } if($p==0){ setpgrp(0,0); open(STDIN,'<','/dev/null'); open(STDERR,'>','/dev/null'); exec('/bin/sh','-c',$c); exit 127; } my $restore=sub{ if(defined($rt) && $rt ne '' && defined($bf) && $bf ne '' && -f $bf){ if(open(my $in,'<',$bf)){ binmode($in); local $/; my $d=<$in>; close($in); if(open(my $out,'>',$rt)){ binmode($out); print $out $d; close($out); } } } }; my $abort=sub{ kill(-9,$p); waitpid($p,0); $restore->(); unlink($bf) if defined($bf) && $bf ne ''; exit 130; }; $SIG{INT}=$abort; $SIG{TERM}=$abort; my $dl=time()+$t; while(1){ my $r=waitpid($p,WNOHANG); if($r==$p){ my $s=$?; exit(($s & 127) ? (128+($s & 127)) : ($s >> 8)); } if($r<0){ exit 1; } if(getppid()!=$pp0){ $abort->(); } if(time()>=$dl){ kill(-9,$p); waitpid($p,0); exit 124; } select(undef,undef,undef,0.005); }")
          (ex (sys-exec (list "perl" "-e" script (number-to-string eff-to)
@@ -765,7 +803,7 @@
   -> (pvec (tuple i64 i64 i64)) (!exec !try)
   (let* ((ts (if (fx<= timeout-s 0) 5 timeout-s))
          (jn (if (fx<= jobs 0) 1 jobs))
-         (ids-csv (join-ids-csv sites 0 (pvec-len sites) ""))
+         (ids-csv (join-ids-csv sites 0 (pvec-len sites) (strbuf-new 64)))
          (script "use POSIX qw(:sys_wait_h); use Time::HiRes qw(time); my ($t,$j,$ev,$cmd,$csv,$rt,$bf)=@ARGV; my $pp0=getppid(); my @ids=grep{$_ ne ''} split(/,/,$csv); my %pid2id; my %pid2t0; my %pid2dl; my $idx=0; my $restore=sub{ if(defined($rt) && $rt ne '' && defined($bf) && $bf ne '' && -f $bf){ if(open(my $in,'<',$bf)){ binmode($in); local $/; my $d=<$in>; close($in); if(open(my $out,'>',$rt)){ binmode($out); print $out $d; close($out); } } } }; my $abort=sub{ for my $wp (keys %pid2id){ kill(-9,$wp); waitpid($wp,0); } $restore->(); unlink($bf) if defined($bf) && $bf ne ''; exit 130; }; $SIG{INT}=$abort; $SIG{TERM}=$abort; my $spawn=sub{ my $id=shift; my $p=fork(); if(!defined $p){ return -1; } if($p==0){ setpgrp(0,0); $SIG{INT}=$SIG{TERM}='DEFAULT'; $ENV{$ev}=$id; my $rcmd=$cmd; $rcmd =~ s/\\{ID\\}/$id/g; open(STDIN,'<','/dev/null'); open(STDOUT,'>','/dev/null'); open(STDERR,'>','/dev/null'); exec('/bin/sh','-c',$rcmd); exit 127; } return $p; }; while($idx < scalar(@ids) || scalar(keys %pid2id) > 0){ if(getppid()!=$pp0){ $abort->(); } while($idx < scalar(@ids) && scalar(keys %pid2id) < $j){ my $id=$ids[$idx++]; my $t0=time(); my $p=$spawn->($id); if($p>0){ $pid2id{$p}=$id; $pid2t0{$p}=$t0; $pid2dl{$p}=$t0+$t; } } my $prog=0; while(1){ my $done=waitpid(-1,WNOHANG); last if $done<=0; $prog=1; if(exists $pid2id{$done}){ my $id=delete $pid2id{$done}; my $t0=delete $pid2t0{$done}; delete $pid2dl{$done}; my $s=$?; my $rc=($s & 127) ? (128+($s & 127)) : ($s >> 8); my $ms=int((time()-$t0)*1000.0+0.5); $ms=1 if $ms<=0; print \"__PIT_RES__:$id:$rc:$ms\\n\"; } } my $now=time(); for my $wp (keys %pid2id){ if($now >= $pid2dl{$wp}){ $prog=1; kill(-9,$wp); waitpid($wp,0); my $id=delete $pid2id{$wp}; my $t0=delete $pid2t0{$wp}; delete $pid2dl{$wp}; my $ms=int(($now-$t0)*1000.0+0.5); $ms=1 if $ms<=0; print \"__PIT_RES__:$id:124:$ms\\n\"; } } if(!$prog && scalar(keys %pid2id) > 0){ select(undef,undef,undef,0.005); } }")
          (ex (sys-exec (list "perl" "-e" script (number-to-string ts) (number-to-string jn)
                              env-var test-cmd ids-csv restore-target backup-file) "")))
@@ -776,9 +814,9 @@
 
 ;; Writes mutant patch files into `patch-dir`. Fails closed on any write error.
 (def- write-patch-files-loop ((orig-src str) (sites (pvec pit/MutantSite)) (patch-dir str)
-                              (i i64) (n i64) (acc str)) -> (pair bool str) (!fs !try)
+                              (i i64) (n i64) (comma bool) (sb !strbuf)) -> (pair bool str) (!fs !try)
   (if (fx>= i n)
-    (cons t acc)
+    (cons t (strbuf-to-str sb))
     (let* ((ms (pvec-ref sites i))
            (id-s (number-to-string (pit/mutantsite-id ms)))
            (patched (pit/pit-apply-mutant orig-src ms))
@@ -788,8 +826,8 @@
           (if (not (car wr))
             (cons nil (cdr wr))
             (write-patch-files-loop orig-src sites patch-dir (fx+ i 1) n
-                                    (if (fx= (len acc) 0) id-s (cat acc "," id-s)))))
-        (write-patch-files-loop orig-src sites patch-dir (fx+ i 1) n acc)))))
+                                    t (csv-add sb comma id-s))))
+        (write-patch-files-loop orig-src sites patch-dir (fx+ i 1) n comma sb)))))
 
 ;; Runs N-compile pure-module mutants in parallel using isolated per-mutant staging directories.
 ;; Resolves symlinks on `stage-dir`, excludes heavy top-level dirs (`stage-excludes-csv`),
@@ -810,7 +848,7 @@
              (pdir (trim-str raw-pdir)))
         (if (fx<= (len pdir) 0)
           (vec nil (pvec-empty) "ERROR: mktemp -d returned empty path")
-          (let ((wp (write-patch-files-loop orig-src sites pdir 0 (pvec-len sites) "")))
+          (let ((wp (write-patch-files-loop orig-src sites pdir 0 (pvec-len sites) nil (strbuf-new 64))))
             (if (not (car wp))
               (progn
                 (sys-exec (list "rm" "-rf" pdir) "")
@@ -1067,7 +1105,7 @@
                         (car (validate-cov-tests-loop ts-sel 0 (pvec-len ts-sel)))
                         t))
                (tests-csv (if (and cov-enabled ts-ok)
-                            (join-str-pvec-csv ts-sel 0 (pvec-len ts-sel) "")
+                            (join-str-pvec-csv ts-sel 0 (pvec-len ts-sel) nil (strbuf-new 64))
                             ""))
                (eff-tcmd (replace-tests-token test-cmd tests-csv))
                (tev (if cov-enabled "ALIEN_PIT_TESTS" ""))
@@ -3103,17 +3141,13 @@
                        (vec nil nil (pvec-empty) (at ex 2)))))))))
           (t (vec nil nil (pvec-empty) "'kinds' must be an array of strings or CSV string")))))))
 
-(def- join-str-pvec-csv ((xs (pvec str)) (i i64) (n i64) (acc str)) -> str
+(def- join-str-pvec-csv ((xs (pvec str)) (i i64) (n i64) (comma bool) (sb !strbuf)) -> str
   (if (fx>= i n)
-    acc
+    (strbuf-to-str sb)
     (let ((v (trim-str (pvec-ref xs i))))
-      (join-str-pvec-csv xs
-        (fx+ i 1)
-        n
-        (cond
-          ((fx<= (len v) 0) acc)
-          ((fx<= (len acc) 0) v)
-          (t (cat acc "," v)))))))
+      (if (fx<= (len v) 0)
+        (join-str-pvec-csv xs (fx+ i 1) n comma sb)
+        (join-str-pvec-csv xs (fx+ i 1) n t (csv-add sb comma v))))))
 
 ;; Parses optional `kinds` argument as a CSV string for CLI flag forwarding.
 (def- mcp-parse-kinds-csv ((args-obj str)) -> (tuple bool bool str str)
@@ -3133,7 +3167,7 @@
            (let ((pa (j-parse-str-arr raw)))
              (if (not (car pa))
                (vec nil nil "" "'kinds' must be an array of strings or CSV string")
-               (let ((csv (join-str-pvec-csv (cdr pa) 0 (pvec-len (cdr pa)) "")))
+               (let ((csv (join-str-pvec-csv (cdr pa) 0 (pvec-len (cdr pa)) nil (strbuf-new 64))))
                  (if (fx<= (len csv) 0)
                    (vec t nil "" "")
                    (vec t t csv ""))))))
@@ -4333,7 +4367,23 @@
                       "        (t (if (and (fx>= x 0) t) (fx+ x 0) (fxand x 255)))))))\n"))
          (sites (pit/pit-discover-mutants sample))
          (n (pvec-len sites))
-         (p1 (check "discovers mutants > 0" (fx> n 8) pf0))
+         (pt1 (check "unchanged partial placeholder" (equal (replace-id-token "{IDS}{ID" "42") "{IDS}{ID") pf0))
+         (pt2 (check "adjacent replacements preserve literals"
+                     (equal (replace-tests-token "{TESTS}{TESTS}!" "{TESTS}a") "{TESTS}a{TESTS}a!") pt1))
+         (pt3 (check "single id list" (equal (replace-ids-token "x{IDS}" "1,2") "x1,2") pt2))
+         (pt4 (check "empty replacement" (equal (replace-id-token "{ID}x{ID}" "") "x") pt3))
+         (csv-xs (pvec-push (pvec-push (pvec-push (pvec-empty) " a ") " ") "b"))
+         (pt5 (check "skip empty CSV fields"
+                     (equal (join-str-pvec-csv csv-xs 0 3 nil (strbuf-new 8)) "a,b") pt4))
+         (pt6 (check "preserve root" (equal (strip-trailing-slashes "////") "/") pt5))
+         (pt7 (check "preserve relative root" (equal (strip-leading-dot-slash "././") "./") pt6))
+         (pt8 (check "normalize path boundaries"
+                     (equal (strip-leading-dot-slash (strip-trailing-slashes "././dir/name///")) "dir/name") pt7))
+         (pt9 (check "ordered site IDs"
+                     (equal (join-ids-csv sites 0 2 (strbuf-new 8))
+                            (cat (number-to-string (pit/mutantsite-id (pvec-ref sites 0))) ","
+                                 (number-to-string (pit/mutantsite-id (pvec-ref sites 1))))) pt8))
+         (p1 (check "discovers mutants > 0" (fx> n 8) pt9))
          (p2 (check "skips comment & string operators (all sites inside clamp)"
                     (equal (pit/mutantsite-fn-name (pvec-ref sites 0)) "clamp") p1))
          (p3 (check "boundary fx< -> fx<=" (has-mutation? sites "fx<" "fx<=" 0 n) p2))
