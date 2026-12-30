@@ -1238,25 +1238,89 @@
 ;; ------------------------------------------------------------------
 ;; Incremental Content-Hash History Cache Helpers
 ;; ------------------------------------------------------------------
-(def- lookup-fn-hash-loop ((fn-hashes (pvec (pair str str))) (fname str) (i i64) (n i64) (acc str)) -> str
+(type FnRows (pvec (pair str str)))
+(type FnLookup (pair FnRows (map str str)))
+(type HistoryLookup (pair (pvec pit/PitHistoryEntry) (map str i64)))
+
+;; Hashes are nonempty hex strings. Duplicate definitions contribute in
+;; source order, even if unrelated functions occur between definitions.
+(def- join-fn-tail ((xs (list str)) (sb !strbuf)) -> str
+  (if (null xs)
+    (strbuf-to-str sb)
+    (join-fn-tail (cdr xs) (csv-add sb t (car xs)))))
+
+(def- join-fn-group ((xs (list str))) -> str
+  (cond
+    ((null xs) "")
+    ((null (cdr xs)) (car xs))
+    (t (join-fn-tail (cdr xs) (strbuf-push-str! (strbuf-new 64) (car xs))))))
+
+(def- finish-fn-groups ((names (list str)) (groups (map str (list str))) (out (map str str))) -> (map str str)
+  (if (null names)
+    out
+    (let ((k (car names)))
+      (finish-fn-groups (cdr names) groups (put out k (join-fn-group (get groups k)))))))
+
+;; Walk backwards so cons preserves source order. Allocate extra lists
+;; only for names seen more than once.
+(def- index-fn-rows ((rows FnRows) (i i64) (out (map str str))
+                     (groups (map str (list str))) (names (list str))) -> (map str str)
+  (if (fx< i 0)
+    (finish-fn-groups names groups out)
+    (let* ((row (pvec-ref rows i)) (k (car row)) (v (cdr row)) (j (fx- i 1)))
+      (cond
+        ((not (has out k)) (index-fn-rows rows j (put out k v) groups names))
+        ((has groups k) (index-fn-rows rows j out (put groups k (cons v (get groups k))) names))
+        (t (index-fn-rows rows j out (put groups k (list v (get out k))) (cons k names)))))))
+
+(def- scan-fn-rows ((rows FnRows) (i i64) (name str) (matches (list str))) -> str
+  (if (fx< i 0)
+    (join-fn-group matches)
+    (let ((row (pvec-ref rows i)))
+      (scan-fn-rows rows (fx- i 1) name
+                    (if (equal (car row) name) (cons (cdr row) matches) matches)))))
+
+(def- prepare-fn-lookup ((rows FnRows) (queries i64)) -> FnLookup
+  (let ((n (pvec-len rows)))
+    (if (or (fx<= n 8) (fx<= queries 4))
+      (cons rows (map))
+      (cons (pvec-empty) (index-fn-rows rows (fx- n 1) (map) (map) nil)))))
+
+(def- lookup-fn-hash ((idx FnLookup) (name str)) -> str
+  (let ((n (pvec-len (car idx))))
+    (if (fx= n 0)
+      (get-or (cdr idx) name "")
+      (scan-fn-rows (car idx) (fx- n 1) name nil))))
+
+;; Forward insertion gives the same latest-entry precedence as the
+;; core's reverse scan. Keep the original vector for history output.
+(def- index-statuses ((rows (pvec pit/PitHistoryEntry)) (i i64) (n i64) (acc (map str i64))) -> (map str i64)
   (if (fx>= i n)
     acc
-    (let ((p (pvec-ref fn-hashes i)))
-      (if (equal (car p) fname)
-        (lookup-fn-hash-loop fn-hashes fname (fx+ i 1) n
-                             (if (fx<= (len acc) 0) (cdr p) (cat acc "," (cdr p))))
-        (lookup-fn-hash-loop fn-hashes fname (fx+ i 1) n acc)))))
+    (let ((row (pvec-ref rows i)))
+      (index-statuses rows (fx+ i 1) n (put acc (pit/pithistoryentry-key row) (pit/pithistoryentry-status row))))))
+
+(def- prepare-history-lookup ((rows (pvec pit/PitHistoryEntry)) (queries i64)) -> HistoryLookup
+  (let ((n (pvec-len rows)))
+    (if (or (fx<= n 8) (fx<= queries 4))
+      (cons rows (map))
+      (cons (pvec-empty) (index-statuses rows 0 n (map))))))
+
+(def- lookup-history-status ((idx HistoryLookup) (key str)) -> i64
+  (if (fx= (pvec-len (car idx)) 0)
+    (get-or (cdr idx) key 0)
+    (pit/pit-history-lookup (car idx) key)))
 
 (def- mutant-site-cache-key ((target str) (orig-src str) (ms pit/MutantSite) (test-fp str)
-                             (fn-hashes (pvec (pair str str)))) -> str
-  (let ((fhash (lookup-fn-hash-loop fn-hashes (pit/mutantsite-fn-name ms) 0 (pvec-len fn-hashes) "")))
+                             (fn-hashes FnLookup)) -> str
+  (let ((fhash (lookup-fn-hash fn-hashes (pit/mutantsite-fn-name ms))))
     (pit/pit-mutant-cache-key target orig-src ms
                               (cat test-fp "#c" (number-to-string (pit/mutantsite-col ms))
                                    "#f" fhash))))
 
 (def- partition-cached-sites ((target str) (orig-src str) (test-fp str)
-                              (fn-hashes (pvec (pair str str)))
-                              (hist (pvec pit/PitHistoryEntry))
+                              (fn-hashes FnLookup)
+                              (hist HistoryLookup)
                               (sites (pvec pit/MutantSite)) (i i64) (n i64)
                               (cached (pvec pit/MutantOutcome))
                               (to-run (pvec pit/MutantSite)))
@@ -1265,7 +1329,7 @@
     (cons cached to-run)
     (let* ((ms (pvec-ref sites i))
            (key (mutant-site-cache-key target orig-src ms test-fp fn-hashes))
-           (st (pit/pit-history-lookup hist key)))
+           (st (lookup-history-status hist key)))
       (if (and (fx>= st 1) (fx<= st 5))
         (partition-cached-sites target orig-src test-fp fn-hashes hist sites (fx+ i 1) n
                                 (pvec-push cached (pit/make-mutantoutcome ms st 0)) to-run)
@@ -1312,7 +1376,7 @@
          (merge-outcomes-id-loop cached sorted-new 0 0 cn (pvec-len sorted-new) (pvec-empty)))))))
 
 (def- append-history-outcomes ((target str) (orig-src str) (test-fp str)
-                               (fn-hashes (pvec (pair str str)))
+                               (fn-hashes FnLookup)
                                (outs (pvec pit/MutantOutcome)) (i i64) (n i64)
                                (hist (pvec pit/PitHistoryEntry))) -> (pvec pit/PitHistoryEntry)
   (if (fx>= i n)
@@ -1490,13 +1554,18 @@
     q
     (enqueue-mods-loop dir mods (fx+ i 1) n (cons (cons dir (pvec-ref mods i)) q))))
 
+(def- append-dependency ((sb !strbuf) (name str) (value str)) -> !strbuf
+  (let* (((a !strbuf) (strbuf-push-str! (strbuf-push-byte! sb 124) name))
+         ((b !strbuf) (strbuf-push-byte! a 58)))
+    (strbuf-push-str! b value)))
+
 (def- dep-bfs-loop ((root-dir str) (lib-dirs (pvec str))
                      (queue (list (pair str str)))
                      (visited (pvec str))
                      (visited-cnt i64)
-                     (acc str)) -> str (!fs-ro !try)
+                     (acc !strbuf)) -> str (!fs-ro !try)
   (if (or (null queue) (fx>= visited-cnt 32))
-    (pit/pit-fnv1a-hex acc)
+    (pit/pit-fnv1a-hex (strbuf-to-str acc))
     (let* ((item (car queue))
            (rest (cdr queue))
            (cur-dir (car item))
@@ -1507,17 +1576,17 @@
                (chosen (resolve-mod-path cur-dir root-dir lib-dirs mod)))
           (if (fx<= (len chosen) 0)
             (dep-bfs-loop root-dir lib-dirs rest vis2 (fx+ visited-cnt 1)
-                          (cat acc "|" mod ":MISSING"))
+                          (append-dependency acc mod "MISSING"))
             (let ((rd (xa-try (lambda () -> str (read-file chosen)))))
               (if (not (equal (at rd 0) 'ok))
                 (dep-bfs-loop root-dir lib-dirs rest vis2 (fx+ visited-cnt 1)
-                              (cat acc "|" mod ":UNREADABLE"))
+                              (append-dependency acc mod "UNREADABLE"))
                 (let* ((csrc (at rd 1))
-                       (h (cat mod ":" (pit/pit-fnv1a-hex csrc)))
+                       (h (pit/pit-fnv1a-hex csrc))
                        (child-mods (pit/pit-extract-imports csrc))
                        (q2 (enqueue-mods-loop (path-dirname chosen) child-mods 0 (pvec-len child-mods) rest)))
                   (dep-bfs-loop root-dir lib-dirs q2 vis2 (fx+ visited-cnt 1)
-                                (cat acc "|" h)))))))))))
+                                (append-dependency acc mod h)))))))))))
 
 ;; Transitive Merkle dependency fingerprint (BFS up to 32 modules with cycle guard,
 ;; searching target dir, parent lib/src dirs, and --lib-dir entries from build-cmd).
@@ -1530,10 +1599,10 @@
                          (extract-lib-dirs-loop build-cmd 0 (len build-cmd) nil (pvec-empty))
                          (pvec-empty)))
              (q0 (enqueue-mods-loop root-dir mods 0 (pvec-len mods) nil)))
-        (dep-bfs-loop root-dir lib-dirs q0 (pvec-empty) 0 "")))))
+        (dep-bfs-loop root-dir lib-dirs q0 (pvec-empty) 0 (strbuf-new 128))))))
 
 (def- collect-valid-keys-loop ((target str) (orig-src str) (test-fp str)
-                               (fn-hashes (pvec (pair str str)))
+                               (fn-hashes FnLookup)
                                (sites (pvec pit/MutantSite)) (i i64) (n i64)
                                (acc (pvec str))) -> (pvec str)
   (if (fx>= i n)
@@ -1860,11 +1929,16 @@
                                                  (total (pvec-len sharded))
                                                  (limit (if (and (fx> max-n 0) (fx< max-n total)) max-n total))
                                                  (selected (take-sites sharded limit))
-                                                 (dep-fp (compute-dep-fingerprint target orig-src build-cmd))
-                                                 (fn-hashes (pit/pit-per-fn-hashes orig-src))
+                                                 (dep-fp (if has-hist (compute-dep-fingerprint target orig-src build-cmd) ""))
+                                                 (fn-hashes (if has-hist
+                                                              (prepare-fn-lookup (pit/pit-per-fn-hashes orig-src)
+                                                                (if hist-prune (pvec-len disc-sites) limit))
+                                                              (cons (pvec-empty) (map))))
                                                  (cov-entries (at cov-res 1))
-                                                 (cov-fp (if has-cov (pit/pit-fnv1a-hex (at cov-res 2)) ""))
-                                                 (test-fp (pit/pit-fnv1a-hex (cat build-cmd "|" test-cmd "|" (at tfile-res 1) "|" dep-fp "|" cov-fp)))
+                                                 (cov-fp (if (and has-hist has-cov) (pit/pit-fnv1a-hex (at cov-res 2)) ""))
+                                                 (test-fp (if has-hist
+                                                            (pit/pit-fnv1a-hex (cat build-cmd "|" test-cmd "|" (at tfile-res 1) "|" dep-fp "|" cov-fp))
+                                                            ""))
                                                  (hist-raw (at hist-res 1))
                                                  (has-any-filter (or (at spec 1) (at spec 3) (at spec 5) (at spec 7)))
                                                  (prune-res
@@ -1894,7 +1968,8 @@
                                                                  (fx/ (fx* cov-links-sum 100) (pvec-len cov-eligible))
                                                                  0))
                                                  (part (if has-hist
-                                                         (partition-cached-sites target orig-src test-fp fn-hashes hist-entries
+                                                         (partition-cached-sites target orig-src test-fp fn-hashes
+                                                           (prepare-history-lookup hist-entries (pvec-len cov-eligible))
                                                                                  cov-eligible 0 (pvec-len cov-eligible) (pvec-empty) (pvec-empty))
                                                          (cons (pvec-empty) cov-eligible)))
                                                  (cached-outs0 (car part))
@@ -4353,6 +4428,37 @@
          ((sb13 !strbuf) (strbuf-push-byte! sb12 255)))
     (strbuf-to-str sb13)))
 
+(def- lookup-fixture ((i i64) (rows FnRows) (hist (pvec pit/PitHistoryEntry)))
+  -> (pair FnRows (pvec pit/PitHistoryEntry))
+  (if (fx>= i 12)
+    (cons rows hist)
+    (let ((k (if (fx= (fxmod i 4) 0) "repeat" (number-to-string i))))
+      (lookup-fixture (fx+ i 1)
+                      (pvec-push rows (cons k (number-to-string i)))
+                      (pvec-push hist (pit/make-pithistoryentry k (fx+ 1 (fxmod i 5)) 0))))))
+
+(def- check-cache-lookups ((pf (pair i64 i64))) -> (pair i64 i64) !io
+  (let* ((data (lookup-fixture 0 (pvec-empty) (pvec-empty)))
+         (fns (car data))
+         (hist (cdr data))
+         (scan (prepare-fn-lookup fns 1))
+         (idx (prepare-fn-lookup fns 12))
+         (statuses (prepare-history-lookup hist 12))
+         ((sb !strbuf) (append-dependency (strbuf-new 4) "one" "MISSING"))
+         (p0 (check "dependency delimiters"
+                    (equal (strbuf-to-str (append-dependency sb "two" "xyz")) "|one:MISSING|two:xyz") pf))
+         (p1 (check "history ordered duplicate function names"
+                    (and (equal (lookup-fn-hash idx "repeat") "0,4,8")
+                         (equal (lookup-fn-hash scan "repeat") "0,4,8")) p0))
+         (p2 (check "history distinct and unknown function"
+                    (and (equal (lookup-fn-hash idx "11") "11")
+                         (equal (lookup-fn-hash idx "unknown") "")) p1))
+         (p3 (check "history latest status wins"
+                    (fx= (lookup-history-status statuses "repeat") (pit/pit-history-lookup hist "repeat")) p2)))
+    (check "history missing and single-query paths"
+           (and (fx= (lookup-history-status statuses "missing") 0)
+                (fx= (lookup-history-status (prepare-history-lookup hist 1) "repeat") 4)) p3)))
+
 (def- test-unit ((pf0 (pair i64 i64))) -> (pair i64 i64) (!io !fs-ro !try)
   (let* ((sample (cat ";; comment with (fx< a b) and t nil\n"
                       "(module demo\n"
@@ -4383,7 +4489,7 @@
                      (equal (join-ids-csv sites 0 2 (strbuf-new 8))
                             (cat (number-to-string (pit/mutantsite-id (pvec-ref sites 0))) ","
                                  (number-to-string (pit/mutantsite-id (pvec-ref sites 1))))) pt8))
-         (p1 (check "discovers mutants > 0" (fx> n 8) pt9))
+         (p1 (check "discovers mutants > 0" (fx> n 8) (check-cache-lookups pt9)))
          (p2 (check "skips comment & string operators (all sites inside clamp)"
                     (equal (pit/mutantsite-fn-name (pvec-ref sites 0)) "clamp") p1))
          (p3 (check "boundary fx< -> fx<=" (has-mutation? sites "fx<" "fx<=" 0 n) p2))
