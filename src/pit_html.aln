@@ -729,7 +729,7 @@
   ;; ------------------------------------------------------------------
   ;; Embedded Safe JSON Payload (<script type="application/json">)
   ;; ------------------------------------------------------------------
-  (def- push-mutant-sjson ((sb !strbuf) (src str) (cov (pvec pit/PitCovEntry))
+  (def- push-mutant-sjson ((sb !strbuf) (src str) (cov pit/PitCovLookup)
                            (mo pit/MutantOutcome)) -> !strbuf
     (let* ((ms (pit/mutantoutcome-site mo))
            (st (pit/mutantoutcome-status mo))
@@ -740,7 +740,7 @@
            (rh (repro-hint-for ms))
            (sassert (pit/pit-suggest-assert ms))
            (eqr (pit/pit-equivalent-reason src ms))
-           (tests (pit/pit-select-tests-for-mutant cov ms))
+           (tests (pit/pit-select-cov cov ms))
            ((sb1 !strbuf) (push-str sb "{\"id\":"))
            ((sb2 !strbuf) (push-i64 sb1 (pit/mutantsite-id ms)))
            ((sb3 !strbuf) (push-str sb2 ",\"k\":"))
@@ -771,7 +771,7 @@
            ((sb28 !strbuf) (push-str-arr-sjson sb27 tests 0 (pvec-len tests))))
       (strbuf-push-byte! sb28 125)))
 
-  (def- push-mutants-sjson-loop ((sb !strbuf) (src str) (cov (pvec pit/PitCovEntry))
+  (def- push-mutants-sjson-loop ((sb !strbuf) (src str) (cov pit/PitCovLookup)
                                  (outs (pvec pit/MutantOutcome)) (i i64) (n i64)) -> !strbuf
     (if (fx>= i n)
       sb
@@ -1174,7 +1174,8 @@
                       (cat "</tbody></table></div></section>"
                            "<footer class=\"foot\">Generated offline by alien-pit v2.0.0 &middot; Zero-CDN standalone report</footer>"
                            "</div><script type=\"application/json\" id=\"pit-data\">{\"mutants\":[")))
-           ((sb12 !strbuf) (push-mutants-sjson-loop sb11 src cov sorted-outs 0 on))
+           ((sb12 !strbuf) (push-mutants-sjson-loop sb11 src (pit/pit-prepare-cov cov on)
+                                                    sorted-outs 0 on))
            ((sb13 !strbuf) (push-str sb12 "]}</script>"))
            ((sb14 !strbuf) (push-js sb13)))
       (strbuf-to-str (push-str sb14 "</body></html>")))))

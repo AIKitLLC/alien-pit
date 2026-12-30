@@ -86,6 +86,7 @@
     pit-parse-coverage-json
     pit-coverage-to-json
     pit-select-tests-for-mutant
+    PitCovLookup pit-cov-indexed? pit-prepare-cov pit-select-cov
     pit-coverage-summary
     pit-order-mutants-kill-first
     pit-equivalent-reason
@@ -4649,18 +4650,19 @@
            ((sb1 !strbuf) (push-str-bytes sb0 "{\"entries\":[" 0 12)))
       (cov-json-loop entries 0 n sb1)))
 
-  (def- push-dedup-strs ((dst (pvec str)) (src (pvec str)) (i i64) (n i64)) -> (pvec str)
-    (if (fx>= i n)
-      dst
-      (let ((v (pvec-ref src i)))
-        (if (or (fx<= (len v) 0) (str-in-pvec? dst v 0 (pvec-len dst)))
-          (push-dedup-strs dst src (fx+ i 1) n)
-          (push-dedup-strs (pvec-push dst v) src (fx+ i 1) n)))))
+  (def- add-cov-tests ((ts (pvec str)) (i i64) (acc (pair (pvec str) (map str bool)))) -> (pair (pvec str) (map str bool))
+    (if (fx>= i (pvec-len ts))
+      acc
+      (let ((v (pvec-ref ts i)))
+        (add-cov-tests ts (fx+ i 1)
+                       (if (or (fx= (len v) 0) (has (cdr acc) v))
+                         acc
+                         (cons (pvec-push (car acc) v) (put (cdr acc) v t)))))))
 
   (def- select-cov-loop ((entries (pvec PitCovEntry)) (ms MutantSite)
-                         (i i64) (n i64) (acc (pvec str))) -> (pvec str)
+                         (i i64) (n i64) (acc (pair (pvec str) (map str bool)))) -> (pvec str)
     (if (fx>= i n)
-      acc
+      (car acc)
       (let* ((e (pvec-ref entries i))
              (efn (pitcoventry-fn-name e))
              (eln (pitcoventry-line e))
@@ -4670,25 +4672,104 @@
                       (and (fx<= eln 0) (fx> (len efn) 0) (equal efn mfn)))))
         (if hit
           (let ((ts (pitcoventry-tests e)))
-            (select-cov-loop entries ms (fx+ i 1) n (push-dedup-strs acc ts 0 (pvec-len ts))))
+            (select-cov-loop entries ms (fx+ i 1) n (add-cov-tests ts 0 acc)))
           (select-cov-loop entries ms (fx+ i 1) n acc)))))
 
   ;; Returns deduplicated union of tests covering `ms` via exact line or function-level entries.
   (def pit-select-tests-for-mutant ((entries (pvec PitCovEntry)) (ms MutantSite)) -> (pvec str)
-    (select-cov-loop entries ms 0 (pvec-len entries) (pvec-empty)))
+    (select-cov-loop entries ms 0 (pvec-len entries) (cons (pvec-empty) (map))))
 
-  (def- cov-summary-loop ((entries (pvec PitCovEntry)) (sites (pvec MutantSite))
-                          (i i64) (n i64) (cov i64) (nc i64)) -> (pair i64 i64)
+  ;; Line zero is reserved for function-wide coverage. A positive line
+  ;; with an empty name is a wildcard. The first colon ends the decimal
+  ;; line number, so punctuation in function names is unambiguous.
+  (struct PitCovLookup
+    (rows (pvec PitCovEntry))
+    (index (map str (list i64))))
+
+  (def- cov-key ((line i64) (name str)) -> str
+    (cat (number-to-string line) ":" name))
+
+  (def- cov-row-key ((row PitCovEntry)) -> str
+    (let ((line (pitcoventry-line row)))
+      (cov-key (if (fx> line 0) line 0) (pitcoventry-fn-name row))))
+
+  (def- index-cov ((rows (pvec PitCovEntry)) (i i64) (idx (map str (list i64)))) -> (map str (list i64))
+    (if (fx< i 0)
+      idx
+      (let ((key (cov-row-key (pvec-ref rows i))))
+        (index-cov rows (fx- i 1) (put idx key (cons i (get-or idx key nil)))))))
+
+  ;; Direct scans avoid building an index for small maps or one-off requests.
+  ;; Both paths deduplicate with a set, including large single-row test lists.
+  (def pit-prepare-cov ((rows (pvec PitCovEntry)) (queries i64)) -> PitCovLookup
+    (let ((n (pvec-len rows)))
+      (if (or (fx<= n 8) (fx<= queries 4))
+        (make-pitcovlookup rows (map))
+        (make-pitcovlookup rows (index-cov rows (fx- n 1) (map))))))
+
+  (def pit-cov-indexed? ((lookup PitCovLookup)) -> bool
+    (fx> (map-len (pitcovlookup-index lookup)) 0))
+
+  (def- cov-head ((ids (list i64)) (end i64)) -> i64
+    (if (null ids) end (car ids)))
+
+  ;; Backward indexing produced ascending row numbers. Merge the three
+  ;; disjoint streams so {TESTS} keeps first occurrence order across scopes.
+  (def- merge-cov ((rows (pvec PitCovEntry)) (a (list i64)) (b (list i64)) (c (list i64))
+                  (acc (pair (pvec str) (map str bool)))) -> (pvec str)
+    (let* ((n (pvec-len rows)) (x (cov-head a n)) (y (cov-head b n)) (z (cov-head c n))
+           (xy (if (fx< x y) x y)) (i (if (fx< xy z) xy z)))
+      (if (fx= i n)
+        (car acc)
+        (merge-cov rows (if (fx= i x) (cdr a) a) (if (fx= i y) (cdr b) b) (if (fx= i z) (cdr c) c)
+                   (add-cov-tests (pitcoventry-tests (pvec-ref rows i)) 0 acc)))))
+
+  (def pit-select-cov ((lookup PitCovLookup) (ms MutantSite)) -> (pvec str)
+    (let ((idx (pitcovlookup-index lookup)))
+      (if (fx= (map-len idx) 0)
+        (pit-select-tests-for-mutant (pitcovlookup-rows lookup) ms)
+        (let* ((line (mutantsite-line ms)) (name (mutantsite-fn-name ms))
+               (named (fx> (len name) 0)) (pos (fx> line 0)))
+          (merge-cov (pitcovlookup-rows lookup)
+                     (if (and named pos) (get-or idx (cov-key line name) nil) nil)
+                     (if pos (get-or idx (cov-key line "") nil) nil)
+                     (if named (get-or idx (cov-key 0 name) nil) nil)
+                     (cons (pvec-empty) (map)))))))
+
+  ;; A summary needs only a hit bit, even for a row with many tests.
+  (def- has-test? ((ts (pvec str)) (i i64)) -> bool
     (cond
-      ((fx>= i n) (cons cov nc))
-      ((fx> (pvec-len (pit-select-tests-for-mutant entries (pvec-ref sites i))) 0)
-       (cov-summary-loop entries sites (fx+ i 1) n (fx+ cov 1) nc))
-      (t (cov-summary-loop entries sites (fx+ i 1) n cov (fx+ nc 1)))))
+      ((fx>= i (pvec-len ts)) nil)
+      ((fx> (len (pvec-ref ts i)) 0) t)
+      (t (has-test? ts (fx+ i 1)))))
 
-  ;; Returns `(covered-count . no-coverage-count)` for `sites` against `entries`.
+  (def- covered-keys ((rows (pvec PitCovEntry)) (i i64) (keys (map str bool))) -> (map str bool)
+    (if (fx< i 0)
+      keys
+      (let* ((row (pvec-ref rows i))
+             (key (cov-row-key row)))
+        (covered-keys rows (fx- i 1)
+                      (if (or (has keys key) (not (has-test? (pitcoventry-tests row) 0)))
+                        keys (put keys key t))))))
+
+  (def- covered? ((keys (map str bool)) (ms MutantSite)) -> bool
+    (let ((line (mutantsite-line ms)) (name (mutantsite-fn-name ms)))
+      (or (and (fx> line 0) (or (has keys (cov-key line name)) (has keys (cov-key line ""))))
+          (and (fx> (len name) 0) (has keys (cov-key 0 name))))))
+
+  (def- cov-summary-loop ((keys (map str bool)) (sites (pvec MutantSite))
+                          (i i64) (cov i64)) -> (pair i64 i64)
+    (if (fx>= i (pvec-len sites))
+      (cons cov (fx- i cov))
+      (cov-summary-loop keys sites (fx+ i 1)
+                        (if (covered? keys (pvec-ref sites i)) (fx+ cov 1) cov))))
+
+  ;; Returns covered and uncovered counts for sites against entries.
   (def pit-coverage-summary ((entries (pvec PitCovEntry)) (sites (pvec MutantSite)))
     -> (pair i64 i64)
-    (cov-summary-loop entries sites 0 (pvec-len sites) 0 0))
+    (if (or (fx= (pvec-len sites) 0) (fx= (pvec-len entries) 0))
+      (cons 0 (pvec-len sites))
+      (cov-summary-loop (covered-keys entries (fx- (pvec-len entries) 1) (map)) sites 0 0)))
 
   ;; ---- Test Strength, Effective Score & Suggested Assertions ----
   (def- strength-loop ((outs (pvec MutantOutcome)) (i i64) (n i64)
@@ -4973,14 +5054,14 @@
       (strbuf-to-str sb2)))
 
   (def- survivor-v3-json ((target str) (src str) (mo MutantOutcome)
-                          (cov-entries (pvec PitCovEntry))) -> str
+                          (cov-entries PitCovLookup)) -> str
     (let* ((ms (mutantoutcome-site mo))
            (st (mutantoutcome-status mo))
            (st-str (if (fx= st (PIT-STATUS-NO-COVERAGE)) "no_coverage" "survived"))
            (sline (pit-extract-source-line src (mutantsite-start ms) 240))
            (rh (repro-hint-for ms))
            (rcmd (cat "alien-pit run --target " target " " rh))
-           (ctests (pit-select-tests-for-mutant cov-entries ms)))
+           (ctests (pit-select-cov cov-entries ms)))
       (cat "{\"id\":" (number-to-string (mutantsite-id ms))
            ",\"kind\":" (json-quote (pit-kind-name (mutantsite-kind ms)))
            ",\"line\":" (number-to-string (mutantsite-line ms))
@@ -5000,7 +5081,7 @@
            ",\"suggested_assert\":" (json-quote (pit-suggest-assert ms)) "}")))
 
   (def- survived-v3-json-loop ((target str) (src str) (outs (pvec MutantOutcome))
-                               (cov-entries (pvec PitCovEntry))
+                               (cov-entries PitCovLookup)
                                (i i64) (n i64) (emitted i64) (sb !strbuf)) -> str
     (if (fx>= i n)
       (strbuf-to-str (strbuf-push-byte! sb 93))
@@ -5064,7 +5145,9 @@
            ((sb0 !strbuf) (strbuf-new 512))
            ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
            (surv-arr (survived-v3-json-loop target (pitrunmeta-src meta) outs
-                                            (pitmetav3-cov-entries v3) 0 on 0 sb1)))
+                                            (pit-prepare-cov (pitmetav3-cov-entries v3)
+                                                             (fx+ surv-only nc))
+                                            0 on 0 sb1)))
       (cat "{\"target\":" (json-quote target)
            ",\"total\":" (number-to-string (pitsummary-total sum))
            ",\"killed\":" (number-to-string (pitsummary-killed sum))
