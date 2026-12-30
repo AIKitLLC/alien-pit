@@ -485,16 +485,24 @@
       (let ((ms (fx/ dns 1000000)))
         (if (fx= ms 0) 1 ms)))))
 
+;; Keep "/" and "./" intact and slice only after finding the boundary.
+(def- path-end ((p str) (n i64)) -> i64
+  (if (and (fx> n 1) (fx= (byte p (fx- n 1)) 47))
+    (path-end p (fx- n 1))
+    n))
+
 (def- strip-trailing-slashes ((p str)) -> str
-  (let ((n (len p)))
-    (if (and (fx> n 1) (fx= (byte p (fx- n 1)) 47))
-      (strip-trailing-slashes (sub p 0 (fx- n 1)))
-      p)))
+  (let ((end (path-end p (len p))))
+    (if (fx= end (len p)) p (sub p 0 end))))
+
+(def- path-start ((p str) (i i64) (n i64)) -> i64
+  (if (and (fx< (fx+ i 2) n) (fx= (byte p i) 46) (fx= (byte p (fx+ i 1)) 47))
+    (path-start p (fx+ i 2) n)
+    i))
 
 (def- strip-leading-dot-slash ((p str)) -> str
-  (if (and (fx> (len p) 2) (str-starts-with? p "./"))
-    (strip-leading-dot-slash (sub p 2 (len p)))
-    p))
+  (let ((start (path-start p 0 (len p))))
+    (if (fx= start 0) p (sub p start (len p)))))
 
 (def- last-slash-idx ((p str) (i i64)) -> i64
   (cond
@@ -712,27 +720,57 @@
      (vec t (at (pvec-ref rows i) 1) (at (pvec-ref rows i) 2)))
     (t (lookup-res rows id (fx+ i 1) n))))
 
-(def- join-ids-csv ((sites (pvec pit/MutantSite)) (i i64) (n i64) (acc str)) -> str
-  (if (fx>= i n)
-    acc
-    (let ((id-s (number-to-string (pit/mutantsite-id (pvec-ref sites i)))))
-      (join-ids-csv sites (fx+ i 1) n (if (fx= i 0) id-s (cat acc "," id-s))))))
+(def- csv-add ((sb !strbuf) (comma bool) (v str)) -> !strbuf
+  (strbuf-push-str! (if comma (strbuf-push-byte! sb 44) sb) v))
 
-(def- replace-token-loop ((s str) (tok str) (val str) (i i64) (n i64) (tn i64) (acc str)) -> str
-  (cond
-    ((fx>= i n) acc)
-    ((and (fx<= (fx+ i tn) n) (equal (sub s i (fx+ i tn)) tok))
-     (replace-token-loop s tok val (fx+ i tn) n tn (cat acc val)))
-    (t (replace-token-loop s tok val (fx+ i 1) n tn (cat acc (sub s i (fx+ i 1)))))))
+(def- join-ids-csv ((sites (pvec pit/MutantSite)) (i i64) (n i64) (sb !strbuf)) -> str
+  (if (fx>= i n)
+    (strbuf-to-str sb)
+    (let ((id-s (number-to-string (pit/mutantsite-id (pvec-ref sites i)))))
+      (join-ids-csv sites (fx+ i 1) n (csv-add sb (fx> i 0) id-s)))))
+
+;; All three placeholders start with "{". Only compare at possible starts.
+(def- next-placeholder ((s str) (tok str) (i i64) (limit i64) (tn i64)) -> i64
+  (let ((pos (find-byte-from s 123 i limit)))
+    (cond
+      ((fx< pos 0) -1)
+      ((equal (sub s pos (fx+ pos tn)) tok) pos)
+      (t (next-placeholder s tok (fx+ pos 1) limit tn)))))
+
+(def- replace-more ((s str) (tok str) (val str) (start i64) (pos i64)
+                    (limit i64) (tn i64) (sb !strbuf)) -> str
+  (let* ((end (if (fx< pos 0) (len s) pos))
+         ((part !strbuf) (if (fx> end start) (strbuf-push-str! sb (sub s start end)) sb)))
+    (if (fx< pos 0)
+      (strbuf-to-str part)
+      (let ((next (fx+ pos tn)))
+        (replace-more s tok val next (next-placeholder s tok next limit tn)
+                      limit tn (strbuf-push-str! part val))))))
+
+;; Search only the original command. Values may contain literal placeholders.
+(def- replace-placeholder ((s str) (tok str) (val str)) -> str
+  (let* ((tn (len tok))
+         (limit (fx+ (fx- (len s) tn) 1))
+         (pos (next-placeholder s tok 0 limit tn)))
+    (if (fx< pos 0)
+      s
+      (let* ((next (fx+ pos tn))
+             (second (next-placeholder s tok next limit tn))
+             (prefix (sub s 0 pos)))
+        (if (fx< second 0)
+          (cat prefix val (sub s next (len s)))
+          (let* (((sb !strbuf) (strbuf-new (len s)))
+                 ((part !strbuf) (strbuf-push-str! sb prefix)))
+            (replace-more s tok val next second limit tn (strbuf-push-str! part val))))))))
 
 (def- replace-id-token ((cmd str) (id-s str)) -> str
-  (replace-token-loop cmd "{ID}" id-s 0 (len cmd) 4 ""))
+  (replace-placeholder cmd "{ID}" id-s))
 
 (def- replace-ids-token ((cmd str) (ids-s str)) -> str
-  (replace-token-loop cmd "{IDS}" ids-s 0 (len cmd) 5 ""))
+  (replace-placeholder cmd "{IDS}" ids-s))
 
 (def- replace-tests-token ((cmd str) (tests-s str)) -> str
-  (replace-token-loop cmd "{TESTS}" tests-s 0 (len cmd) 7 ""))
+  (replace-placeholder cmd "{TESTS}" tests-s))
 
 (def- replace-cmd-0 ((cmd str)) -> str
   (replace-tests-token (replace-ids-token (replace-id-token cmd "0") "0") ""))
@@ -747,7 +785,7 @@
          (wn (pvec-len sites))
          (raw-to (fx* ts (if (fx<= wn 0) 1 wn)))
          (eff-to (if (fx> raw-to 300) 300 raw-to))
-         (ids-csv (join-ids-csv sites 0 wn ""))
+         (ids-csv (join-ids-csv sites 0 wn (strbuf-new 64)))
          (cmd-run (replace-ids-token (replace-id-token test-cmd "0") ids-csv))
          (script "use POSIX qw(:sys_wait_h); use Time::HiRes qw(time); my ($t,$ev,$rt,$bf,$c)=@ARGV; my $pp0=getppid(); if(defined($ev) && $ev ne ''){ $ENV{$ev}='0'; } my $p=fork(); if(!defined $p){ exit 127; } if($p==0){ setpgrp(0,0); open(STDIN,'<','/dev/null'); open(STDERR,'>','/dev/null'); exec('/bin/sh','-c',$c); exit 127; } my $restore=sub{ if(defined($rt) && $rt ne '' && defined($bf) && $bf ne '' && -f $bf){ if(open(my $in,'<',$bf)){ binmode($in); local $/; my $d=<$in>; close($in); if(open(my $out,'>',$rt)){ binmode($out); print $out $d; close($out); } } } }; my $abort=sub{ kill(-9,$p); waitpid($p,0); $restore->(); unlink($bf) if defined($bf) && $bf ne ''; exit 130; }; $SIG{INT}=$abort; $SIG{TERM}=$abort; my $dl=time()+$t; while(1){ my $r=waitpid($p,WNOHANG); if($r==$p){ my $s=$?; exit(($s & 127) ? (128+($s & 127)) : ($s >> 8)); } if($r<0){ exit 1; } if(getppid()!=$pp0){ $abort->(); } if(time()>=$dl){ kill(-9,$p); waitpid($p,0); exit 124; } select(undef,undef,undef,0.005); }")
          (ex (sys-exec (list "perl" "-e" script (number-to-string eff-to)
@@ -765,7 +803,7 @@
   -> (pvec (tuple i64 i64 i64)) (!exec !try)
   (let* ((ts (if (fx<= timeout-s 0) 5 timeout-s))
          (jn (if (fx<= jobs 0) 1 jobs))
-         (ids-csv (join-ids-csv sites 0 (pvec-len sites) ""))
+         (ids-csv (join-ids-csv sites 0 (pvec-len sites) (strbuf-new 64)))
          (script "use POSIX qw(:sys_wait_h); use Time::HiRes qw(time); my ($t,$j,$ev,$cmd,$csv,$rt,$bf)=@ARGV; my $pp0=getppid(); my @ids=grep{$_ ne ''} split(/,/,$csv); my %pid2id; my %pid2t0; my %pid2dl; my $idx=0; my $restore=sub{ if(defined($rt) && $rt ne '' && defined($bf) && $bf ne '' && -f $bf){ if(open(my $in,'<',$bf)){ binmode($in); local $/; my $d=<$in>; close($in); if(open(my $out,'>',$rt)){ binmode($out); print $out $d; close($out); } } } }; my $abort=sub{ for my $wp (keys %pid2id){ kill(-9,$wp); waitpid($wp,0); } $restore->(); unlink($bf) if defined($bf) && $bf ne ''; exit 130; }; $SIG{INT}=$abort; $SIG{TERM}=$abort; my $spawn=sub{ my $id=shift; my $p=fork(); if(!defined $p){ return -1; } if($p==0){ setpgrp(0,0); $SIG{INT}=$SIG{TERM}='DEFAULT'; $ENV{$ev}=$id; my $rcmd=$cmd; $rcmd =~ s/\\{ID\\}/$id/g; open(STDIN,'<','/dev/null'); open(STDOUT,'>','/dev/null'); open(STDERR,'>','/dev/null'); exec('/bin/sh','-c',$rcmd); exit 127; } return $p; }; while($idx < scalar(@ids) || scalar(keys %pid2id) > 0){ if(getppid()!=$pp0){ $abort->(); } while($idx < scalar(@ids) && scalar(keys %pid2id) < $j){ my $id=$ids[$idx++]; my $t0=time(); my $p=$spawn->($id); if($p>0){ $pid2id{$p}=$id; $pid2t0{$p}=$t0; $pid2dl{$p}=$t0+$t; } } my $prog=0; while(1){ my $done=waitpid(-1,WNOHANG); last if $done<=0; $prog=1; if(exists $pid2id{$done}){ my $id=delete $pid2id{$done}; my $t0=delete $pid2t0{$done}; delete $pid2dl{$done}; my $s=$?; my $rc=($s & 127) ? (128+($s & 127)) : ($s >> 8); my $ms=int((time()-$t0)*1000.0+0.5); $ms=1 if $ms<=0; print \"__PIT_RES__:$id:$rc:$ms\\n\"; } } my $now=time(); for my $wp (keys %pid2id){ if($now >= $pid2dl{$wp}){ $prog=1; kill(-9,$wp); waitpid($wp,0); my $id=delete $pid2id{$wp}; my $t0=delete $pid2t0{$wp}; delete $pid2dl{$wp}; my $ms=int(($now-$t0)*1000.0+0.5); $ms=1 if $ms<=0; print \"__PIT_RES__:$id:124:$ms\\n\"; } } if(!$prog && scalar(keys %pid2id) > 0){ select(undef,undef,undef,0.005); } }")
          (ex (sys-exec (list "perl" "-e" script (number-to-string ts) (number-to-string jn)
                              env-var test-cmd ids-csv restore-target backup-file) "")))
@@ -776,9 +814,9 @@
 
 ;; Writes mutant patch files into `patch-dir`. Fails closed on any write error.
 (def- write-patch-files-loop ((orig-src str) (sites (pvec pit/MutantSite)) (patch-dir str)
-                              (i i64) (n i64) (acc str)) -> (pair bool str) (!fs !try)
+                              (i i64) (n i64) (comma bool) (sb !strbuf)) -> (pair bool str) (!fs !try)
   (if (fx>= i n)
-    (cons t acc)
+    (cons t (strbuf-to-str sb))
     (let* ((ms (pvec-ref sites i))
            (id-s (number-to-string (pit/mutantsite-id ms)))
            (patched (pit/pit-apply-mutant orig-src ms))
@@ -788,8 +826,8 @@
           (if (not (car wr))
             (cons nil (cdr wr))
             (write-patch-files-loop orig-src sites patch-dir (fx+ i 1) n
-                                    (if (fx= (len acc) 0) id-s (cat acc "," id-s)))))
-        (write-patch-files-loop orig-src sites patch-dir (fx+ i 1) n acc)))))
+                                    t (csv-add sb comma id-s))))
+        (write-patch-files-loop orig-src sites patch-dir (fx+ i 1) n comma sb)))))
 
 ;; Runs N-compile pure-module mutants in parallel using isolated per-mutant staging directories.
 ;; Resolves symlinks on `stage-dir`, excludes heavy top-level dirs (`stage-excludes-csv`),
@@ -810,7 +848,7 @@
              (pdir (trim-str raw-pdir)))
         (if (fx<= (len pdir) 0)
           (vec nil (pvec-empty) "ERROR: mktemp -d returned empty path")
-          (let ((wp (write-patch-files-loop orig-src sites pdir 0 (pvec-len sites) "")))
+          (let ((wp (write-patch-files-loop orig-src sites pdir 0 (pvec-len sites) nil (strbuf-new 64))))
             (if (not (car wp))
               (progn
                 (sys-exec (list "rm" "-rf" pdir) "")
@@ -1046,7 +1084,7 @@
                          (sites (pvec pit/MutantSite))
                          (build-cmd str) (test-cmd str) (env-var str)
                          (timeout-s i64) (silent bool)
-                         (cov-enabled bool) (cov-entries (pvec pit/PitCovEntry))
+                         (cov-enabled bool) (cov-entries pit/PitCovLookup)
                          (fail-fast bool)
                          (i i64) (limit i64) (acc (pvec pit/MutantOutcome))) -> (pvec pit/MutantOutcome) (!io !fs !exec !try)
   (if (fx>= i limit)
@@ -1061,13 +1099,13 @@
                              (pvec-push acc (pit/make-mutantoutcome ms (pit/PIT-STATUS-UNVIABLE) 0))))
         (let* ((m0 (sys-time-ns))
                (ts-sel (if cov-enabled
-                         (pit/pit-select-tests-for-mutant cov-entries ms)
+                         (pit/pit-select-cov cov-entries ms)
                          (pvec-empty)))
                (ts-ok (if cov-enabled
                         (car (validate-cov-tests-loop ts-sel 0 (pvec-len ts-sel)))
                         t))
                (tests-csv (if (and cov-enabled ts-ok)
-                            (join-str-pvec-csv ts-sel 0 (pvec-len ts-sel) "")
+                            (join-str-pvec-csv ts-sel 0 (pvec-len ts-sel) nil (strbuf-new 64))
                             ""))
                (eff-tcmd (replace-tests-token test-cmd tests-csv))
                (tev (if cov-enabled "ALIEN_PIT_TESTS" ""))
@@ -1143,7 +1181,7 @@
       (if (fx> (pvec-len tail-sites) 0)
         (eval-mutants-loop target orig-src backup-file tail-sites build-cmd
                            (replace-cmd-0 test-cmd) env-var timeout-s silent
-                           nil (pvec-empty) nil
+                           nil (pit/pit-prepare-cov (pvec-empty) 0) nil
                            0 (pvec-len tail-sites) acc)
         acc))
     (let* ((w (pit/pit-emit-schemata-wave-ex orig-src remaining id-expr))
@@ -1157,7 +1195,7 @@
           (if (fx> (pvec-len tail-sites) 0)
             (eval-mutants-loop target orig-src backup-file tail-sites build-cmd
                                (replace-cmd-0 test-cmd) env-var timeout-s silent
-                               nil (pvec-empty) nil
+                               nil (pit/pit-prepare-cov (pvec-empty) 0) nil
                                0 (pvec-len tail-sites) acc)
             acc))
         (let* ((use-inproc (and in-process (str-contains? test-cmd "{IDS}")))
@@ -1185,7 +1223,7 @@
                                      (number-to-string sanity-rc) "); falling back to single-mutant patch")))
                      (eval-mutants-loop target orig-src backup-file em-sites build-cmd
                                         (replace-cmd-0 test-cmd) env-var timeout-s silent
-                                        nil (pvec-empty) nil
+                                        nil (pit/pit-prepare-cov (pvec-empty) 0) nil
                                         0 (pvec-len em-sites) acc))
                    (let ((res-rows (if use-inproc
                                      (run-schemata-in-process em-sites env-var test-cmd timeout-s
@@ -1200,25 +1238,89 @@
 ;; ------------------------------------------------------------------
 ;; Incremental Content-Hash History Cache Helpers
 ;; ------------------------------------------------------------------
-(def- lookup-fn-hash-loop ((fn-hashes (pvec (pair str str))) (fname str) (i i64) (n i64) (acc str)) -> str
+(type FnRows (pvec (pair str str)))
+(type FnLookup (pair FnRows (map str str)))
+(type HistoryLookup (pair (pvec pit/PitHistoryEntry) (map str i64)))
+
+;; Hashes are nonempty hex strings. Duplicate definitions contribute in
+;; source order, even if unrelated functions occur between definitions.
+(def- join-fn-tail ((xs (list str)) (sb !strbuf)) -> str
+  (if (null xs)
+    (strbuf-to-str sb)
+    (join-fn-tail (cdr xs) (csv-add sb t (car xs)))))
+
+(def- join-fn-group ((xs (list str))) -> str
+  (cond
+    ((null xs) "")
+    ((null (cdr xs)) (car xs))
+    (t (join-fn-tail (cdr xs) (strbuf-push-str! (strbuf-new 64) (car xs))))))
+
+(def- finish-fn-groups ((names (list str)) (groups (map str (list str))) (out (map str str))) -> (map str str)
+  (if (null names)
+    out
+    (let ((k (car names)))
+      (finish-fn-groups (cdr names) groups (put out k (join-fn-group (get groups k)))))))
+
+;; Walk backwards so cons preserves source order. Allocate extra lists
+;; only for names seen more than once.
+(def- index-fn-rows ((rows FnRows) (i i64) (out (map str str))
+                     (groups (map str (list str))) (names (list str))) -> (map str str)
+  (if (fx< i 0)
+    (finish-fn-groups names groups out)
+    (let* ((row (pvec-ref rows i)) (k (car row)) (v (cdr row)) (j (fx- i 1)))
+      (cond
+        ((not (has out k)) (index-fn-rows rows j (put out k v) groups names))
+        ((has groups k) (index-fn-rows rows j out (put groups k (cons v (get groups k))) names))
+        (t (index-fn-rows rows j out (put groups k (list v (get out k))) (cons k names)))))))
+
+(def- scan-fn-rows ((rows FnRows) (i i64) (name str) (matches (list str))) -> str
+  (if (fx< i 0)
+    (join-fn-group matches)
+    (let ((row (pvec-ref rows i)))
+      (scan-fn-rows rows (fx- i 1) name
+                    (if (equal (car row) name) (cons (cdr row) matches) matches)))))
+
+(def- prepare-fn-lookup ((rows FnRows) (queries i64)) -> FnLookup
+  (let ((n (pvec-len rows)))
+    (if (or (fx<= n 8) (fx<= queries 4))
+      (cons rows (map))
+      (cons (pvec-empty) (index-fn-rows rows (fx- n 1) (map) (map) nil)))))
+
+(def- lookup-fn-hash ((idx FnLookup) (name str)) -> str
+  (let ((n (pvec-len (car idx))))
+    (if (fx= n 0)
+      (get-or (cdr idx) name "")
+      (scan-fn-rows (car idx) (fx- n 1) name nil))))
+
+;; Forward insertion gives the same latest-entry precedence as the
+;; core's reverse scan. Keep the original vector for history output.
+(def- index-statuses ((rows (pvec pit/PitHistoryEntry)) (i i64) (n i64) (acc (map str i64))) -> (map str i64)
   (if (fx>= i n)
     acc
-    (let ((p (pvec-ref fn-hashes i)))
-      (if (equal (car p) fname)
-        (lookup-fn-hash-loop fn-hashes fname (fx+ i 1) n
-                             (if (fx<= (len acc) 0) (cdr p) (cat acc "," (cdr p))))
-        (lookup-fn-hash-loop fn-hashes fname (fx+ i 1) n acc)))))
+    (let ((row (pvec-ref rows i)))
+      (index-statuses rows (fx+ i 1) n (put acc (pit/pithistoryentry-key row) (pit/pithistoryentry-status row))))))
+
+(def- prepare-history-lookup ((rows (pvec pit/PitHistoryEntry)) (queries i64)) -> HistoryLookup
+  (let ((n (pvec-len rows)))
+    (if (or (fx<= n 8) (fx<= queries 4))
+      (cons rows (map))
+      (cons (pvec-empty) (index-statuses rows 0 n (map))))))
+
+(def- lookup-history-status ((idx HistoryLookup) (key str)) -> i64
+  (if (fx= (pvec-len (car idx)) 0)
+    (get-or (cdr idx) key 0)
+    (pit/pit-history-lookup (car idx) key)))
 
 (def- mutant-site-cache-key ((target str) (orig-src str) (ms pit/MutantSite) (test-fp str)
-                             (fn-hashes (pvec (pair str str)))) -> str
-  (let ((fhash (lookup-fn-hash-loop fn-hashes (pit/mutantsite-fn-name ms) 0 (pvec-len fn-hashes) "")))
+                             (fn-hashes FnLookup)) -> str
+  (let ((fhash (lookup-fn-hash fn-hashes (pit/mutantsite-fn-name ms))))
     (pit/pit-mutant-cache-key target orig-src ms
                               (cat test-fp "#c" (number-to-string (pit/mutantsite-col ms))
                                    "#f" fhash))))
 
 (def- partition-cached-sites ((target str) (orig-src str) (test-fp str)
-                              (fn-hashes (pvec (pair str str)))
-                              (hist (pvec pit/PitHistoryEntry))
+                              (fn-hashes FnLookup)
+                              (hist HistoryLookup)
                               (sites (pvec pit/MutantSite)) (i i64) (n i64)
                               (cached (pvec pit/MutantOutcome))
                               (to-run (pvec pit/MutantSite)))
@@ -1227,7 +1329,7 @@
     (cons cached to-run)
     (let* ((ms (pvec-ref sites i))
            (key (mutant-site-cache-key target orig-src ms test-fp fn-hashes))
-           (st (pit/pit-history-lookup hist key)))
+           (st (lookup-history-status hist key)))
       (if (and (fx>= st 1) (fx<= st 5))
         (partition-cached-sites target orig-src test-fp fn-hashes hist sites (fx+ i 1) n
                                 (pvec-push cached (pit/make-mutantoutcome ms st 0)) to-run)
@@ -1274,7 +1376,7 @@
          (merge-outcomes-id-loop cached sorted-new 0 0 cn (pvec-len sorted-new) (pvec-empty)))))))
 
 (def- append-history-outcomes ((target str) (orig-src str) (test-fp str)
-                               (fn-hashes (pvec (pair str str)))
+                               (fn-hashes FnLookup)
                                (outs (pvec pit/MutantOutcome)) (i i64) (n i64)
                                (hist (pvec pit/PitHistoryEntry))) -> (pvec pit/PitHistoryEntry)
   (if (fx>= i n)
@@ -1452,13 +1554,18 @@
     q
     (enqueue-mods-loop dir mods (fx+ i 1) n (cons (cons dir (pvec-ref mods i)) q))))
 
+(def- append-dependency ((sb !strbuf) (name str) (value str)) -> !strbuf
+  (let* (((a !strbuf) (strbuf-push-str! (strbuf-push-byte! sb 124) name))
+         ((b !strbuf) (strbuf-push-byte! a 58)))
+    (strbuf-push-str! b value)))
+
 (def- dep-bfs-loop ((root-dir str) (lib-dirs (pvec str))
                      (queue (list (pair str str)))
                      (visited (pvec str))
                      (visited-cnt i64)
-                     (acc str)) -> str (!fs-ro !try)
+                     (acc !strbuf)) -> str (!fs-ro !try)
   (if (or (null queue) (fx>= visited-cnt 32))
-    (pit/pit-fnv1a-hex acc)
+    (pit/pit-fnv1a-hex (strbuf-to-str acc))
     (let* ((item (car queue))
            (rest (cdr queue))
            (cur-dir (car item))
@@ -1469,17 +1576,17 @@
                (chosen (resolve-mod-path cur-dir root-dir lib-dirs mod)))
           (if (fx<= (len chosen) 0)
             (dep-bfs-loop root-dir lib-dirs rest vis2 (fx+ visited-cnt 1)
-                          (cat acc "|" mod ":MISSING"))
+                          (append-dependency acc mod "MISSING"))
             (let ((rd (xa-try (lambda () -> str (read-file chosen)))))
               (if (not (equal (at rd 0) 'ok))
                 (dep-bfs-loop root-dir lib-dirs rest vis2 (fx+ visited-cnt 1)
-                              (cat acc "|" mod ":UNREADABLE"))
+                              (append-dependency acc mod "UNREADABLE"))
                 (let* ((csrc (at rd 1))
-                       (h (cat mod ":" (pit/pit-fnv1a-hex csrc)))
+                       (h (pit/pit-fnv1a-hex csrc))
                        (child-mods (pit/pit-extract-imports csrc))
                        (q2 (enqueue-mods-loop (path-dirname chosen) child-mods 0 (pvec-len child-mods) rest)))
                   (dep-bfs-loop root-dir lib-dirs q2 vis2 (fx+ visited-cnt 1)
-                                (cat acc "|" h)))))))))))
+                                (append-dependency acc mod h)))))))))))
 
 ;; Transitive Merkle dependency fingerprint (BFS up to 32 modules with cycle guard,
 ;; searching target dir, parent lib/src dirs, and --lib-dir entries from build-cmd).
@@ -1492,10 +1599,10 @@
                          (extract-lib-dirs-loop build-cmd 0 (len build-cmd) nil (pvec-empty))
                          (pvec-empty)))
              (q0 (enqueue-mods-loop root-dir mods 0 (pvec-len mods) nil)))
-        (dep-bfs-loop root-dir lib-dirs q0 (pvec-empty) 0 "")))))
+        (dep-bfs-loop root-dir lib-dirs q0 (pvec-empty) 0 (strbuf-new 128))))))
 
 (def- collect-valid-keys-loop ((target str) (orig-src str) (test-fp str)
-                               (fn-hashes (pvec (pair str str)))
+                               (fn-hashes FnLookup)
                                (sites (pvec pit/MutantSite)) (i i64) (n i64)
                                (acc (pvec str))) -> (pvec str)
   (if (fx>= i n)
@@ -1505,14 +1612,14 @@
 
 ;; Partitions sites against coverage map: returns `(no-cov-outcomes . covered-sites)`.
 ;; Uncovered mutants are classified `PIT-STATUS-NO-COVERAGE` in 0 ms without executing tests.
-(def- partition-cov-sites ((cov (pvec pit/PitCovEntry)) (sites (pvec pit/MutantSite))
+(def- partition-cov-sites ((cov pit/PitCovLookup) (sites (pvec pit/MutantSite))
                            (i i64) (n i64)
                            (nc-outs (pvec pit/MutantOutcome)) (cov-sites (pvec pit/MutantSite))
                            (links-sum i64)) -> (tuple (pvec pit/MutantOutcome) (pvec pit/MutantSite) i64)
   (if (fx>= i n)
     (vec nc-outs cov-sites links-sum)
     (let* ((ms (pvec-ref sites i))
-           (ts (pit/pit-select-tests-for-mutant cov ms))
+           (ts (pit/pit-select-cov cov ms))
            (tn (pvec-len ts)))
       (if (fx<= tn 0)
         (partition-cov-sites cov sites (fx+ i 1) n
@@ -1521,17 +1628,17 @@
         (partition-cov-sites cov sites (fx+ i 1) n nc-outs
                              (pvec-push cov-sites ms) (fx+ links-sum tn))))))
 
-(def- count-unique-cov-tests-inner ((ts (pvec str)) (j i64) (m i64) (seen (pvec str))) -> (pvec str)
+(def- count-unique-cov-tests-inner ((ts (pvec str)) (j i64) (m i64) (seen (map str bool))) -> (map str bool)
   (if (fx>= j m)
     seen
     (let ((nm (pvec-ref ts j)))
-      (if (or (fx<= (len nm) 0) (str-in-pvec? seen nm 0 (pvec-len seen)))
+      (if (or (fx<= (len nm) 0) (has seen nm))
         (count-unique-cov-tests-inner ts (fx+ j 1) m seen)
-        (count-unique-cov-tests-inner ts (fx+ j 1) m (pvec-push seen nm))))))
+        (count-unique-cov-tests-inner ts (fx+ j 1) m (put seen nm t))))))
 
-(def- count-unique-cov-tests ((cov (pvec pit/PitCovEntry)) (i i64) (n i64) (seen (pvec str))) -> i64
+(def- count-unique-cov-tests ((cov (pvec pit/PitCovEntry)) (i i64) (n i64) (seen (map str bool))) -> i64
   (if (fx>= i n)
-    (pvec-len seen)
+    (map-len seen)
     (let ((ts (pit/pitcoventry-tests (pvec-ref cov i))))
       (count-unique-cov-tests cov (fx+ i 1) n
                               (count-unique-cov-tests-inner ts 0 (pvec-len ts) seen)))))
@@ -1822,11 +1929,16 @@
                                                  (total (pvec-len sharded))
                                                  (limit (if (and (fx> max-n 0) (fx< max-n total)) max-n total))
                                                  (selected (take-sites sharded limit))
-                                                 (dep-fp (compute-dep-fingerprint target orig-src build-cmd))
-                                                 (fn-hashes (pit/pit-per-fn-hashes orig-src))
+                                                 (dep-fp (if has-hist (compute-dep-fingerprint target orig-src build-cmd) ""))
+                                                 (fn-hashes (if has-hist
+                                                              (prepare-fn-lookup (pit/pit-per-fn-hashes orig-src)
+                                                                (if hist-prune (pvec-len disc-sites) limit))
+                                                              (cons (pvec-empty) (map))))
                                                  (cov-entries (at cov-res 1))
-                                                 (cov-fp (if has-cov (pit/pit-fnv1a-hex (at cov-res 2)) ""))
-                                                 (test-fp (pit/pit-fnv1a-hex (cat build-cmd "|" test-cmd "|" (at tfile-res 1) "|" dep-fp "|" cov-fp)))
+                                                 (cov-fp (if (and has-hist has-cov) (pit/pit-fnv1a-hex (at cov-res 2)) ""))
+                                                 (test-fp (if has-hist
+                                                            (pit/pit-fnv1a-hex (cat build-cmd "|" test-cmd "|" (at tfile-res 1) "|" dep-fp "|" cov-fp))
+                                                            ""))
                                                  (hist-raw (at hist-res 1))
                                                  (has-any-filter (or (at spec 1) (at spec 3) (at spec 5) (at spec 7)))
                                                  (prune-res
@@ -1845,18 +1957,20 @@
                                                  (hist-entries (car prune-res))
                                                  (hist-stale (cdr prune-res))
                                                  ;; Coverage gating marks uncovered mutants NO_COVERAGE in 0 ms!
+                                                 (cov-tests-total (if has-cov (count-unique-cov-tests cov-entries 0 (pvec-len cov-entries) (map)) 0))
+                                                 (cov-lookup (pit/pit-prepare-cov cov-entries limit))
                                                  (cov-part (if has-cov
-                                                             (partition-cov-sites cov-entries selected 0 limit (pvec-empty) (pvec-empty) 0)
+                                                             (partition-cov-sites cov-lookup selected 0 limit (pvec-empty) (pvec-empty) 0)
                                                              (vec (pvec-empty) selected 0)))
                                                  (nocov-outs (at cov-part 0))
                                                  (cov-eligible (at cov-part 1))
                                                  (cov-links-sum (at cov-part 2))
-                                                 (cov-tests-total (if has-cov (count-unique-cov-tests cov-entries 0 (pvec-len cov-entries) (pvec-empty)) 0))
                                                  (cov-avg-x100 (if (and has-cov (fx> (pvec-len cov-eligible) 0))
                                                                  (fx/ (fx* cov-links-sum 100) (pvec-len cov-eligible))
                                                                  0))
                                                  (part (if has-hist
-                                                         (partition-cached-sites target orig-src test-fp fn-hashes hist-entries
+                                                         (partition-cached-sites target orig-src test-fp fn-hashes
+                                                           (prepare-history-lookup hist-entries (pvec-len cov-eligible))
                                                                                  cov-eligible 0 (pvec-len cov-eligible) (pvec-empty) (pvec-empty))
                                                          (cons (pvec-empty) cov-eligible)))
                                                  (cached-outs0 (car part))
@@ -1967,7 +2081,7 @@
                                                                          (eval-mutants-loop target orig-src backup-file to-run
                                                                                             build-cmd (replace-ids-token (replace-id-token test-cmd "0") "0")
                                                                                             env-var clamped-to silent
-                                                                                            has-cov cov-entries fail-fast
+                                                                                            has-cov cov-lookup fail-fast
                                                                                             0 run-n (pvec-empty))
                                                                          ""))))))
                                                            ;; ALWAYS restore original target source, remove backup & rebuild baseline cleanly!
@@ -3103,17 +3217,13 @@
                        (vec nil nil (pvec-empty) (at ex 2)))))))))
           (t (vec nil nil (pvec-empty) "'kinds' must be an array of strings or CSV string")))))))
 
-(def- join-str-pvec-csv ((xs (pvec str)) (i i64) (n i64) (acc str)) -> str
+(def- join-str-pvec-csv ((xs (pvec str)) (i i64) (n i64) (comma bool) (sb !strbuf)) -> str
   (if (fx>= i n)
-    acc
+    (strbuf-to-str sb)
     (let ((v (trim-str (pvec-ref xs i))))
-      (join-str-pvec-csv xs
-        (fx+ i 1)
-        n
-        (cond
-          ((fx<= (len v) 0) acc)
-          ((fx<= (len acc) 0) v)
-          (t (cat acc "," v)))))))
+      (if (fx<= (len v) 0)
+        (join-str-pvec-csv xs (fx+ i 1) n comma sb)
+        (join-str-pvec-csv xs (fx+ i 1) n t (csv-add sb comma v))))))
 
 ;; Parses optional `kinds` argument as a CSV string for CLI flag forwarding.
 (def- mcp-parse-kinds-csv ((args-obj str)) -> (tuple bool bool str str)
@@ -3133,7 +3243,7 @@
            (let ((pa (j-parse-str-arr raw)))
              (if (not (car pa))
                (vec nil nil "" "'kinds' must be an array of strings or CSV string")
-               (let ((csv (join-str-pvec-csv (cdr pa) 0 (pvec-len (cdr pa)) "")))
+               (let ((csv (join-str-pvec-csv (cdr pa) 0 (pvec-len (cdr pa)) nil (strbuf-new 64))))
                  (if (fx<= (len csv) 0)
                    (vec t nil "" "")
                    (vec t t csv ""))))))
@@ -4319,6 +4429,66 @@
          ((sb13 !strbuf) (strbuf-push-byte! sb12 255)))
     (strbuf-to-str sb13)))
 
+(def- lookup-fixture ((i i64) (rows FnRows) (hist (pvec pit/PitHistoryEntry)))
+  -> (pair FnRows (pvec pit/PitHistoryEntry))
+  (if (fx>= i 12)
+    (cons rows hist)
+    (let ((k (if (fx= (fxmod i 4) 0) "repeat" (number-to-string i))))
+      (lookup-fixture (fx+ i 1)
+                      (pvec-push rows (cons k (number-to-string i)))
+                      (pvec-push hist (pit/make-pithistoryentry k (fx+ 1 (fxmod i 5)) 0))))))
+
+(def- check-cov-index ((ms pit/MutantSite) (pf (pair i64 i64))) -> (pair i64 i64) !io
+  (let* ((ln (pit/mutantsite-line ms))
+         (fnm (pit/mutantsite-fn-name ms))
+         (a (pit/make-pitcoventry "" ln (pvec-push (pvec-empty) "a")))
+         (b (pit/make-pitcoventry fnm 0 (pvec-push (pvec-push (pvec-empty) "b") "a")))
+         (c (pit/make-pitcoventry fnm ln (pvec-push (pvec-push (pvec-empty) "") "c")))
+         (other (pit/make-pitcoventry "unrelated" ln (pvec-push (pvec-empty) "wrong")))
+         (next (pit/make-pitcoventry fnm (fx+ ln 1) (pvec-push (pvec-empty) "wrong")))
+         (rows (pvec-push (pvec-push (pvec-push (pvec-empty) a) other) b))
+         (more (pvec-push (pvec-push (pvec-push rows next) c) b))
+         (all (pvec-push (pvec-push (pvec-push more c) other) a))
+         (total (count-unique-cov-tests all 0 (pvec-len all) (map)))
+         (idx (pit/pit-prepare-cov all 5))
+         (hit (pit/pit-select-cov idx ms))
+         (ref (pit/pit-select-tests-for-mutant all ms))
+         (p1 (check "coverage lookup switches at the query bound"
+                    (and (fx= total 4) (pit/pit-cov-indexed? idx)
+                         (not (pit/pit-cov-indexed? (pit/pit-prepare-cov all 4)))) pf))
+         (sites (pvec-push (pvec-empty) ms))
+         (empty-test (pit/make-pitcoventry fnm ln (pvec-push (pvec-empty) "")))
+         (miss (pit/pit-coverage-summary (pvec-push (pvec-empty) empty-test) sites))
+         (found (pit/pit-coverage-summary all sites))
+         (p2 (check "coverage summary ignores empty tests and counts overlapping matches once"
+                    (and (fx= (car miss) 0) (fx= (cdr miss) 1)
+                         (fx= (car found) 1) (fx= (cdr found) 0)) p1)))
+    (check "coverage index preserves wildcard, function and exact line order"
+         (and (equal (join-str-pvec-csv hit 0 (pvec-len hit) nil (strbuf-new 16)) "a,b,c")
+              (equal (join-str-pvec-csv ref 0 (pvec-len ref) nil (strbuf-new 16)) "a,b,c")) p2)))
+
+(def- check-cache-lookups ((pf (pair i64 i64))) -> (pair i64 i64) !io
+  (let* ((data (lookup-fixture 0 (pvec-empty) (pvec-empty)))
+         (fns (car data))
+         (hist (cdr data))
+         (scan (prepare-fn-lookup fns 1))
+         (idx (prepare-fn-lookup fns 12))
+         (statuses (prepare-history-lookup hist 12))
+         ((sb !strbuf) (append-dependency (strbuf-new 4) "one" "MISSING"))
+         (p0 (check "dependency delimiters"
+                    (equal (strbuf-to-str (append-dependency sb "two" "xyz")) "|one:MISSING|two:xyz") pf))
+         (p1 (check "history ordered duplicate function names"
+                    (and (equal (lookup-fn-hash idx "repeat") "0,4,8")
+                         (equal (lookup-fn-hash scan "repeat") "0,4,8")) p0))
+         (p2 (check "history distinct and unknown function"
+                    (and (equal (lookup-fn-hash idx "11") "11")
+                         (equal (lookup-fn-hash idx "unknown") "")) p1))
+         (p3 (check "history latest status wins"
+                    (fx= (lookup-history-status statuses "repeat") (pit/pit-history-lookup hist "repeat")) p2)))
+    (check "history missing and single-query paths"
+           (and (fx= (lookup-history-status statuses "missing") 0)
+                (fx= (lookup-history-status (prepare-history-lookup hist 1) "repeat") 4)) p3)))
+
 (def- test-unit ((pf0 (pair i64 i64))) -> (pair i64 i64) (!io !fs-ro !try)
   (let* ((sample (cat ";; comment with (fx< a b) and t nil\n"
                       "(module demo\n"
@@ -4333,7 +4503,23 @@
                       "        (t (if (and (fx>= x 0) t) (fx+ x 0) (fxand x 255)))))))\n"))
          (sites (pit/pit-discover-mutants sample))
          (n (pvec-len sites))
-         (p1 (check "discovers mutants > 0" (fx> n 8) pf0))
+         (pt1 (check "unchanged partial placeholder" (equal (replace-id-token "{IDS}{ID" "42") "{IDS}{ID") pf0))
+         (pt2 (check "adjacent replacements preserve literals"
+                     (equal (replace-tests-token "{TESTS}{TESTS}!" "{TESTS}a") "{TESTS}a{TESTS}a!") pt1))
+         (pt3 (check "single id list" (equal (replace-ids-token "x{IDS}" "1,2") "x1,2") pt2))
+         (pt4 (check "empty replacement" (equal (replace-id-token "{ID}x{ID}" "") "x") pt3))
+         (csv-xs (pvec-push (pvec-push (pvec-push (pvec-empty) " a ") " ") "b"))
+         (pt5 (check "skip empty CSV fields"
+                     (equal (join-str-pvec-csv csv-xs 0 3 nil (strbuf-new 8)) "a,b") pt4))
+         (pt6 (check "preserve root" (equal (strip-trailing-slashes "////") "/") pt5))
+         (pt7 (check "preserve relative root" (equal (strip-leading-dot-slash "././") "./") pt6))
+         (pt8 (check "normalize path boundaries"
+                     (equal (strip-leading-dot-slash (strip-trailing-slashes "././dir/name///")) "dir/name") pt7))
+         (pt9 (check "ordered site IDs"
+                     (equal (join-ids-csv sites 0 2 (strbuf-new 8))
+                            (cat (number-to-string (pit/mutantsite-id (pvec-ref sites 0))) ","
+                                 (number-to-string (pit/mutantsite-id (pvec-ref sites 1))))) pt8))
+         (p1 (check "discovers mutants > 0" (fx> n 8) (check-cov-index (pvec-ref sites 0) (check-cache-lookups pt9))))
          (p2 (check "skips comment & string operators (all sites inside clamp)"
                     (equal (pit/mutantsite-fn-name (pvec-ref sites 0)) "clamp") p1))
          (p3 (check "boundary fx< -> fx<=" (has-mutation? sites "fx<" "fx<=" 0 n) p2))
@@ -4667,7 +4853,7 @@
          ;; v2.0.0: Coverage NO_COVERAGE, test_strength_bps, sharding, caller-expand, LCOV/JUnit/Badge/PR/Triage/Diff
          (cov-js "{\"entries\":[{\"fn\":\"clamp\",\"line\":9,\"tests\":[\"t_lo\"]}]}")
          (cov-ents (pit/pit-parse-coverage-json cov-js))
-         (cov-part (partition-cov-sites cov-ents sites 0 n (pvec-empty) (pvec-empty) 0))
+         (cov-part (partition-cov-sites (pit/pit-prepare-cov cov-ents n) sites 0 n (pvec-empty) (pvec-empty) 0))
          (nc-outs (at cov-part 0))
          (nc-m (pvec-ref nc-outs 0))
          (mix-outs (pvec-push (pvec-push (pvec-empty) (pit/make-mutantoutcome mbnd (pit/PIT-STATUS-KILLED) 3))
