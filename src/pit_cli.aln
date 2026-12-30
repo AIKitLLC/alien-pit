@@ -1080,11 +1080,74 @@
                   " (" (number-to-string elapsed-ms) "ms)"))
       0)))
 
+;; Line zero is reserved for function-wide coverage. A positive line
+;; with an empty name is a wildcard. The first colon ends the decimal
+;; line number, so punctuation in function names is unambiguous.
+(type CovRows (pvec pit/PitCovEntry))
+(type CovIndex (map str (list i64)))
+(type CovLookup (pair CovRows CovIndex))
+(type CovTests (pair (pvec str) (map str bool)))
+
+(def- cov-key ((line i64) (name str)) -> str
+  (cat (number-to-string line) ":" name))
+
+(def- index-cov ((rows CovRows) (i i64) (idx CovIndex)) -> CovIndex
+  (if (fx< i 0)
+    idx
+    (let* ((row (pvec-ref rows i))
+           (line (pit/pitcoventry-line row))
+           (name (pit/pitcoventry-fn-name row))
+           (key (cov-key (if (fx> line 0) line 0) name)))
+      (index-cov rows (fx- i 1) (put idx key (cons i (get-or idx key nil)))))))
+
+;; Bound linear deduplication by the number of distinct tests as well.
+;; Even one coverage row can carry thousands of test names.
+(def- prepare-cov ((rows CovRows) (queries i64) (tests i64)) -> CovLookup
+  (let ((n (pvec-len rows)))
+    (if (or (fx<= queries 0) (and (fx<= tests 8) (or (fx<= n 8) (fx<= queries 4))))
+      (cons rows (map))
+      (cons rows (index-cov rows (fx- n 1) (map))))))
+
+(def- add-cov-tests ((ts (pvec str)) (i i64) (acc CovTests)) -> CovTests
+  (if (fx>= i (pvec-len ts))
+    acc
+    (let ((v (pvec-ref ts i)))
+      (add-cov-tests ts (fx+ i 1)
+                     (if (or (fx= (len v) 0) (has (cdr acc) v))
+                       acc
+                       (cons (pvec-push (car acc) v) (put (cdr acc) v t)))))))
+
+(def- cov-head ((ids (list i64)) (end i64)) -> i64
+  (if (null ids) end (car ids)))
+
+;; Backward indexing produced ascending row numbers. Merge the three
+;; disjoint streams so {TESTS} keeps first occurrence order across scopes.
+(def- merge-cov ((rows CovRows) (a (list i64)) (b (list i64)) (c (list i64))
+                (acc CovTests)) -> (pvec str)
+  (let* ((n (pvec-len rows)) (x (cov-head a n)) (y (cov-head b n)) (z (cov-head c n))
+         (xy (if (fx< x y) x y)) (i (if (fx< xy z) xy z)))
+    (if (fx= i n)
+      (car acc)
+      (merge-cov rows (if (fx= i x) (cdr a) a) (if (fx= i y) (cdr b) b) (if (fx= i z) (cdr c) c)
+                 (add-cov-tests (pit/pitcoventry-tests (pvec-ref rows i)) 0 acc)))))
+
+(def- select-cov ((lookup CovLookup) (ms pit/MutantSite)) -> (pvec str)
+  (let ((idx (cdr lookup)))
+    (if (fx= (map-len idx) 0)
+      (pit/pit-select-tests-for-mutant (car lookup) ms)
+      (let* ((line (pit/mutantsite-line ms)) (name (pit/mutantsite-fn-name ms))
+             (named (fx> (len name) 0)) (pos (fx> line 0)))
+        (merge-cov (car lookup)
+                   (if (and named pos) (get-or idx (cov-key line name) nil) nil)
+                   (if pos (get-or idx (cov-key line "") nil) nil)
+                   (if named (get-or idx (cov-key 0 name) nil) nil)
+                   (cons (pvec-empty) (map)))))))
+
 (def- eval-mutants-loop ((target str) (orig-src str) (backup-file str)
                          (sites (pvec pit/MutantSite))
                          (build-cmd str) (test-cmd str) (env-var str)
                          (timeout-s i64) (silent bool)
-                         (cov-enabled bool) (cov-entries (pvec pit/PitCovEntry))
+                         (cov-enabled bool) (cov-entries CovLookup)
                          (fail-fast bool)
                          (i i64) (limit i64) (acc (pvec pit/MutantOutcome))) -> (pvec pit/MutantOutcome) (!io !fs !exec !try)
   (if (fx>= i limit)
@@ -1099,7 +1162,7 @@
                              (pvec-push acc (pit/make-mutantoutcome ms (pit/PIT-STATUS-UNVIABLE) 0))))
         (let* ((m0 (sys-time-ns))
                (ts-sel (if cov-enabled
-                         (pit/pit-select-tests-for-mutant cov-entries ms)
+                         (select-cov cov-entries ms)
                          (pvec-empty)))
                (ts-ok (if cov-enabled
                         (car (validate-cov-tests-loop ts-sel 0 (pvec-len ts-sel)))
@@ -1181,7 +1244,7 @@
       (if (fx> (pvec-len tail-sites) 0)
         (eval-mutants-loop target orig-src backup-file tail-sites build-cmd
                            (replace-cmd-0 test-cmd) env-var timeout-s silent
-                           nil (pvec-empty) nil
+                           nil (cons (pvec-empty) (map)) nil
                            0 (pvec-len tail-sites) acc)
         acc))
     (let* ((w (pit/pit-emit-schemata-wave-ex orig-src remaining id-expr))
@@ -1195,7 +1258,7 @@
           (if (fx> (pvec-len tail-sites) 0)
             (eval-mutants-loop target orig-src backup-file tail-sites build-cmd
                                (replace-cmd-0 test-cmd) env-var timeout-s silent
-                               nil (pvec-empty) nil
+                               nil (cons (pvec-empty) (map)) nil
                                0 (pvec-len tail-sites) acc)
             acc))
         (let* ((use-inproc (and in-process (str-contains? test-cmd "{IDS}")))
@@ -1223,7 +1286,7 @@
                                      (number-to-string sanity-rc) "); falling back to single-mutant patch")))
                      (eval-mutants-loop target orig-src backup-file em-sites build-cmd
                                         (replace-cmd-0 test-cmd) env-var timeout-s silent
-                                        nil (pvec-empty) nil
+                                        nil (cons (pvec-empty) (map)) nil
                                         0 (pvec-len em-sites) acc))
                    (let ((res-rows (if use-inproc
                                      (run-schemata-in-process em-sites env-var test-cmd timeout-s
@@ -1612,14 +1675,14 @@
 
 ;; Partitions sites against coverage map: returns `(no-cov-outcomes . covered-sites)`.
 ;; Uncovered mutants are classified `PIT-STATUS-NO-COVERAGE` in 0 ms without executing tests.
-(def- partition-cov-sites ((cov (pvec pit/PitCovEntry)) (sites (pvec pit/MutantSite))
+(def- partition-cov-sites ((cov CovLookup) (sites (pvec pit/MutantSite))
                            (i i64) (n i64)
                            (nc-outs (pvec pit/MutantOutcome)) (cov-sites (pvec pit/MutantSite))
                            (links-sum i64)) -> (tuple (pvec pit/MutantOutcome) (pvec pit/MutantSite) i64)
   (if (fx>= i n)
     (vec nc-outs cov-sites links-sum)
     (let* ((ms (pvec-ref sites i))
-           (ts (pit/pit-select-tests-for-mutant cov ms))
+           (ts (select-cov cov ms))
            (tn (pvec-len ts)))
       (if (fx<= tn 0)
         (partition-cov-sites cov sites (fx+ i 1) n
@@ -1628,17 +1691,17 @@
         (partition-cov-sites cov sites (fx+ i 1) n nc-outs
                              (pvec-push cov-sites ms) (fx+ links-sum tn))))))
 
-(def- count-unique-cov-tests-inner ((ts (pvec str)) (j i64) (m i64) (seen (pvec str))) -> (pvec str)
+(def- count-unique-cov-tests-inner ((ts (pvec str)) (j i64) (m i64) (seen (map str bool))) -> (map str bool)
   (if (fx>= j m)
     seen
     (let ((nm (pvec-ref ts j)))
-      (if (or (fx<= (len nm) 0) (str-in-pvec? seen nm 0 (pvec-len seen)))
+      (if (or (fx<= (len nm) 0) (has seen nm))
         (count-unique-cov-tests-inner ts (fx+ j 1) m seen)
-        (count-unique-cov-tests-inner ts (fx+ j 1) m (pvec-push seen nm))))))
+        (count-unique-cov-tests-inner ts (fx+ j 1) m (put seen nm t))))))
 
-(def- count-unique-cov-tests ((cov (pvec pit/PitCovEntry)) (i i64) (n i64) (seen (pvec str))) -> i64
+(def- count-unique-cov-tests ((cov (pvec pit/PitCovEntry)) (i i64) (n i64) (seen (map str bool))) -> i64
   (if (fx>= i n)
-    (pvec-len seen)
+    (map-len seen)
     (let ((ts (pit/pitcoventry-tests (pvec-ref cov i))))
       (count-unique-cov-tests cov (fx+ i 1) n
                               (count-unique-cov-tests-inner ts 0 (pvec-len ts) seen)))))
@@ -1957,13 +2020,14 @@
                                                  (hist-entries (car prune-res))
                                                  (hist-stale (cdr prune-res))
                                                  ;; Coverage gating marks uncovered mutants NO_COVERAGE in 0 ms!
+                                                 (cov-tests-total (if has-cov (count-unique-cov-tests cov-entries 0 (pvec-len cov-entries) (map)) 0))
+                                                 (cov-lookup (prepare-cov cov-entries limit cov-tests-total))
                                                  (cov-part (if has-cov
-                                                             (partition-cov-sites cov-entries selected 0 limit (pvec-empty) (pvec-empty) 0)
+                                                             (partition-cov-sites cov-lookup selected 0 limit (pvec-empty) (pvec-empty) 0)
                                                              (vec (pvec-empty) selected 0)))
                                                  (nocov-outs (at cov-part 0))
                                                  (cov-eligible (at cov-part 1))
                                                  (cov-links-sum (at cov-part 2))
-                                                 (cov-tests-total (if has-cov (count-unique-cov-tests cov-entries 0 (pvec-len cov-entries) (pvec-empty)) 0))
                                                  (cov-avg-x100 (if (and has-cov (fx> (pvec-len cov-eligible) 0))
                                                                  (fx/ (fx* cov-links-sum 100) (pvec-len cov-eligible))
                                                                  0))
@@ -2080,7 +2144,7 @@
                                                                          (eval-mutants-loop target orig-src backup-file to-run
                                                                                             build-cmd (replace-ids-token (replace-id-token test-cmd "0") "0")
                                                                                             env-var clamped-to silent
-                                                                                            has-cov cov-entries fail-fast
+                                                                                            has-cov cov-lookup fail-fast
                                                                                             0 run-n (pvec-empty))
                                                                          ""))))))
                                                            ;; ALWAYS restore original target source, remove backup & rebuild baseline cleanly!
@@ -4437,6 +4501,28 @@
                       (pvec-push rows (cons k (number-to-string i)))
                       (pvec-push hist (pit/make-pithistoryentry k (fx+ 1 (fxmod i 5)) 0))))))
 
+(def- check-cov-index ((ms pit/MutantSite) (pf (pair i64 i64))) -> (pair i64 i64) !io
+  (let* ((ln (pit/mutantsite-line ms))
+         (fnm (pit/mutantsite-fn-name ms))
+         (a (pit/make-pitcoventry "" ln (pvec-push (pvec-empty) "a")))
+         (b (pit/make-pitcoventry fnm 0 (pvec-push (pvec-push (pvec-empty) "b") "a")))
+         (c (pit/make-pitcoventry fnm ln (pvec-push (pvec-push (pvec-empty) "") "c")))
+         (other (pit/make-pitcoventry "unrelated" ln (pvec-push (pvec-empty) "wrong")))
+         (next (pit/make-pitcoventry fnm (fx+ ln 1) (pvec-push (pvec-empty) "wrong")))
+         (rows (pvec-push (pvec-push (pvec-push (pvec-empty) a) other) b))
+         (more (pvec-push (pvec-push (pvec-push rows next) c) b))
+         (all (pvec-push (pvec-push (pvec-push more c) other) a))
+         (total (count-unique-cov-tests all 0 (pvec-len all) (map)))
+         (idx (prepare-cov all 5 total))
+         (hit (select-cov idx ms))
+         (ref (pit/pit-select-tests-for-mutant all ms))
+         (p1 (check "coverage lookup switches at the query bound"
+                    (and (fx= total 4) (fx> (map-len (cdr idx)) 0)
+                         (fx= (map-len (cdr (prepare-cov all 4 total))) 0)) pf)))
+    (check "coverage index preserves wildcard, function and exact line order"
+           (and (equal (join-str-pvec-csv hit 0 (pvec-len hit) nil (strbuf-new 16)) "a,b,c")
+                (equal (join-str-pvec-csv ref 0 (pvec-len ref) nil (strbuf-new 16)) "a,b,c")) p1)))
+
 (def- check-cache-lookups ((pf (pair i64 i64))) -> (pair i64 i64) !io
   (let* ((data (lookup-fixture 0 (pvec-empty) (pvec-empty)))
          (fns (car data))
@@ -4489,7 +4575,7 @@
                      (equal (join-ids-csv sites 0 2 (strbuf-new 8))
                             (cat (number-to-string (pit/mutantsite-id (pvec-ref sites 0))) ","
                                  (number-to-string (pit/mutantsite-id (pvec-ref sites 1))))) pt8))
-         (p1 (check "discovers mutants > 0" (fx> n 8) (check-cache-lookups pt9)))
+         (p1 (check "discovers mutants > 0" (fx> n 8) (check-cov-index (pvec-ref sites 0) (check-cache-lookups pt9))))
          (p2 (check "skips comment & string operators (all sites inside clamp)"
                     (equal (pit/mutantsite-fn-name (pvec-ref sites 0)) "clamp") p1))
          (p3 (check "boundary fx< -> fx<=" (has-mutation? sites "fx<" "fx<=" 0 n) p2))
@@ -4823,7 +4909,7 @@
          ;; v2.0.0: Coverage NO_COVERAGE, test_strength_bps, sharding, caller-expand, LCOV/JUnit/Badge/PR/Triage/Diff
          (cov-js "{\"entries\":[{\"fn\":\"clamp\",\"line\":9,\"tests\":[\"t_lo\"]}]}")
          (cov-ents (pit/pit-parse-coverage-json cov-js))
-         (cov-part (partition-cov-sites cov-ents sites 0 n (pvec-empty) (pvec-empty) 0))
+         (cov-part (partition-cov-sites (prepare-cov cov-ents n 1) sites 0 n (pvec-empty) (pvec-empty) 0))
          (nc-outs (at cov-part 0))
          (nc-m (pvec-ref nc-outs 0))
          (mix-outs (pvec-push (pvec-push (pvec-empty) (pit/make-mutantoutcome mbnd (pit/PIT-STATUS-KILLED) 3))
